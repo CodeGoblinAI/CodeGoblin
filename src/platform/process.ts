@@ -30,6 +30,11 @@ export function spawn(command: string[], opts: SpawnOptions = {}) {
  * was given (spawn hides windows, so it never shares the person's), and costs about ten milliseconds. `&` is
  * cmd's loosest join, so `a && b || c` after it is grouped as it was.
  */
+export function shellCommand(command: string, platform: string = process.platform): { argv: string[]; options: SpawnOptions } {
+  if (platform !== "win32") return { argv: ["/bin/sh", "-c", command], options: {} }
+  return { argv: ["cmd.exe", "/d", "/s", "/c", '"chcp 65001>nul 2>&1 & ' + flattenCmdLines(command) + '"'], options: { windowsVerbatimArguments: true } }
+}
+
 /** Whether a command contains a newline inside single or double quotes, which cmd.exe /c silently cuts off. */
 export function hasQuotedNewline(command: string): boolean {
   let quote: string | undefined
@@ -45,23 +50,27 @@ export function hasQuotedNewline(command: string): boolean {
   return false
 }
 
-function flattenCmdLines(command: string): string {
+/**
+ * A multi-line command as one cmd.exe line. cmd.exe /c stops reading at the first newline and silently drops
+ * the rest with exit code 0, so each line is joined to the next with `&`, which runs them in order as
+ * /bin/sh -c does - except where the lines are one statement split up: inside an `if (` or `for ... (` block
+ * (`( & echo` is a syntax error), and after or before `&&`, `||` or `|`. No space goes before the `&` or the
+ * closing `)`, or `set NAME=value` keeps it as the last character of the value.
+ */
+export function flattenCmdLines(command: string): string {
   if (!command.includes("\n") && !command.includes("\r")) return command
   if (hasQuotedNewline(command)) return command
-  // cmd.exe /c stops reading at the first newline and silently drops the rest with exit code 0.
-  // Joining unquoted lines with & runs each line in order, as /bin/sh -c does.
-  const joined = command
+  const lines = command
     .replace(/\^\r?\n/g, "")
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.length > 0 && !line.startsWith("::") && !/^rem(?:\s|$)/i.test(line))
-    .join(" & ")
+  let joined = lines[0] ?? ""
+  for (const line of lines.slice(1)) {
+    const continues = /(?:\(|&&|\|\||\||&)$/.test(joined) || /^(?:&&|\|\||\||&)/.test(line)
+    joined += continues ? " " + line : line.startsWith(")") ? line : "&" + line
+  }
   return joined || "rem"
-}
-
-export function shellCommand(command: string, platform: string = process.platform): { argv: string[]; options: SpawnOptions } {
-  if (platform !== "win32") return { argv: ["/bin/sh", "-c", command], options: {} }
-  return { argv: ["cmd.exe", "/d", "/s", "/c", '"chcp 65001>nul 2>&1 & ' + flattenCmdLines(command) + '"'], options: { windowsVerbatimArguments: true } }
 }
 
 /** Namespace form, matching how the domain code imports it. */

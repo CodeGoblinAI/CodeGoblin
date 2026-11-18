@@ -4,7 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { runForeground, startJob, stopAllJobs } from "../src/core/jobs"
 import { runTool } from "../src/core/tools"
-import { shellCommand } from "../src/platform/process"
+import { flattenCmdLines, shellCommand } from "../src/platform/process"
 
 /**
  * A command reaches the shell exactly as written.
@@ -57,11 +57,24 @@ test("a background job is started the same way", async () => {
   stopAllJobs(root)
 }, 30_000)
 
+// Joining every line with " & " broke a block split over lines (`if exist x (` then `& echo yes` is a syntax
+// error), a chain split after `&&`, and gave `set NAME=value` a trailing space.
+test("a multi-line command becomes one cmd.exe line that keeps blocks and chains whole", () => {
+  expect(flattenCmdLines("echo first\necho second")).toBe("echo first&echo second")
+  expect(flattenCmdLines("if exist x.txt (\n  echo yes\n) else (\n  echo no\n)")).toBe("if exist x.txt ( echo yes) else ( echo no)")
+  expect(flattenCmdLines("for %f in (*.txt) do (\n  echo %f\n  type %f\n)\necho done")).toBe("for %f in (*.txt) do ( echo %f&type %f)&echo done")
+  expect(flattenCmdLines("npm install &&\nnpm test\n|| echo failed")).toBe("npm install && npm test || echo failed")
+  expect(flattenCmdLines("set NAME=foo\nrem a note\n:: another\necho ^\ndone")).toBe("set NAME=foo&echo done")
+})
+
 test("multi-line commands run every unquoted line, and refuse quoted newlines on Windows instead of silently dropping lines", async () => {
   const out = await run("echo first\necho second")
   expect(out.split("\n").map((s) => s.trim())).toEqual(["first", "second"])
 
   if (windows) {
+    fs.writeFileSync(path.join(root, "x.txt"), "x")
+    expect(await run("if exist x.txt (\n  echo yes\n) else (\n  echo no\n)")).toBe("yes")
+    expect(await run('set CG_SPACE_CHECK=foo\npython -c "import os; print(repr(os.environ[\'CG_SPACE_CHECK\']))"')).toBe("'foo'")
     // Previously this ran only `import math` and exited 0, making a failing assertion appear to pass!
     const refused = await runTool("shell", { command: 'python -c "import math\nassert math.sqrt(4) == 999"' }, root)
     expect(refused).toStartWith("error: cmd.exe cuts off commands at a line break inside quotes")
