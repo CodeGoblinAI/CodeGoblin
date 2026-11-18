@@ -274,14 +274,15 @@ function trimSniffWindow(slice: Buffer, capped: boolean): Buffer {
     const last = even.readUInt16BE(even.length - 2)
     return last >= 0xd800 && last <= 0xdbff ? even.subarray(0, even.length - 2) : even
   }
-  let end = slice.length
-  while (end > 0 && slice.length - end < 3 && (slice[end - 1]! & 0xc0) === 0x80) end--
-  if (end > 0 && slice[end - 1]! >= 0xc0) {
-    const lead = slice[end - 1]!
-    const needed = lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4
-    if (slice.length - (end - 1) < needed) end--
-  }
-  return slice.subarray(0, end)
+  // Back over up to three continuation bytes to the character's first byte; cut only when that character
+  // does not end inside the window. (Cutting a whole one too made the window end on a lone first byte, and a
+  // large file whose 4096th byte finished a character - a third of CJK files - was skipped as binary.)
+  let lead = slice.length - 1
+  while (lead > 0 && slice.length - lead <= 3 && (slice[lead]! & 0xc0) === 0x80) lead--
+  const first = slice[lead]!
+  if (first < 0xc0) return slice
+  const needed = first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4
+  return slice.length - lead < needed ? slice.subarray(0, lead) : slice
 }
 
 /** Whether a file's first bytes are binary - the cheap way to tell a large binary without reading it whole. */

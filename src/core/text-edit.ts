@@ -32,12 +32,55 @@ export function withLineEnding(text: string, ending: string): string {
  * exports and some logs; those were refused as binary (every other byte is zero), found by no search and
  * changed by no edit. A UTF-8 byte order mark is kept off the text, where it was an invisible first character,
  * and put back on writing. Whatever a file was, it is written back the same way.
+ *
+ * A file that is not valid UTF-8 but reads as text - no NULs, almost no control bytes - is an older Windows
+ * file: Notepad before 2019, Visual Studio, Delphi and VB6 projects and Excel's CSV export save "café" and "©"
+ * as one byte each in Windows-1252. Refusing those as binary made read_file refuse them, edit_file refuse them,
+ * and grep answer "no matches" while the text was right there. Windows-1252 gives every one of the 256 byte
+ * values a character, so a file in another 8-bit code page still comes back byte for byte (its accents shown
+ * wrongly, its ASCII intact). An edit that adds a character the file cannot hold is refused, not mangled.
  */
-export type TextEncoding = "utf8" | "utf8-bom" | "utf16le" | "utf16be"
+export type TextEncoding = "utf8" | "utf8-bom" | "utf16le" | "utf16be" | "windows-1252"
 
 const utf8Fatal = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 const utf16leFatal = new TextDecoder("utf-16le", { fatal: true, ignoreBOM: true })
 const utf16beFatal = new TextDecoder("utf-16be", { fatal: true, ignoreBOM: true })
+
+/** Windows-1252's bytes 0x80-0x9F. Every other byte is the Unicode character with the same number (Latin-1). */
+const CP1252_HIGH = [
+  0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f,
+  0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178,
+]
+const CP1252_BACK = new Map(CP1252_HIGH.map((code, index) => [code, 0x80 + index]))
+
+function fromWindows1252(bytes: Buffer): string {
+  return bytes.toString("latin1").replace(/[\x80-\x9f]/g, (char) => String.fromCharCode(CP1252_HIGH[char.charCodeAt(0) - 0x80]!))
+}
+
+function toWindows1252(text: string): Buffer {
+  const out = Buffer.alloc(text.length)
+  for (let at = 0; at < text.length; at++) {
+    const code = text.charCodeAt(at)
+    const byte = code < 0x80 || (code >= 0xa0 && code <= 0xff) ? code : CP1252_BACK.get(code)
+    if (byte === undefined) {
+      const char = String.fromCodePoint(text.codePointAt(at)!)
+      throw new Error(`the file is stored in Windows-1252, which has no "${char}" (U+${text.codePointAt(at)!.toString(16).toUpperCase().padStart(4, "0")}). Use characters it has, or convert the file to UTF-8 first`)
+    }
+    out[at] = byte
+  }
+  return out
+}
+
+/** Whether bytes that are not UTF-8 still read as text: control bytes other than tab, line breaks, form feed and escape are rare in text and common in binary. */
+function readsAsText(bytes: Buffer): boolean {
+  const sample = bytes.subarray(0, 8192)
+  if (sample.subarray(0, 5).toString("latin1") === "%PDF-") return false
+  let controls = 0
+  for (const byte of sample) {
+    if ((byte < 0x20 && byte !== 9 && byte !== 10 && byte !== 12 && byte !== 13 && byte !== 27) || byte === 0x7f) controls++
+  }
+  return controls * 100 <= sample.length
+}
 
 /** A file's text and how it was stored; undefined when it is not valid text (NULs, odd UTF-16, or invalid byte sequences). */
 export function decodeText(bytes: Buffer): { text: string; encoding: TextEncoding } | undefined {
@@ -67,19 +110,23 @@ export function decodeText(bytes: Buffer): { text: string; encoding: TextEncodin
     const text = utf8Fatal.decode(body)
     return text.includes("\0") ? undefined : { text, encoding: hasBom ? "utf8-bom" : "utf8" }
   } catch {
-    return undefined
+    // Not UTF-8. With a UTF-8 byte order mark it is damaged rather than old; without one, an older Windows file.
+    if (hasBom || bytes.includes(0) || !readsAsText(bytes)) return undefined
+    return { text: fromWindows1252(bytes), encoding: "windows-1252" }
   }
 }
 
-/** Text as bytes, stored the way `encoding` says. */
+/** Text as bytes, stored the way `encoding` says. Throws when a Windows-1252 file is given a character it cannot hold. */
 export function encodeText(text: string, encoding: TextEncoding = "utf8"): Buffer {
+  if (encoding === "windows-1252") return toWindows1252(text)
   if (encoding === "utf16le") return Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")])
   if (encoding === "utf16be") return Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(text, "utf16le").swap16()])
   if (encoding === "utf8-bom") return Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text, "utf8")])
   return Buffer.from(text, "utf8")
 }
 
-export const isTextEncoding = (value: unknown): value is TextEncoding => value === "utf8" || value === "utf8-bom" || value === "utf16le" || value === "utf16be"
+export const isTextEncoding = (value: unknown): value is TextEncoding =>
+  value === "utf8" || value === "utf8-bom" || value === "utf16le" || value === "utf16be" || value === "windows-1252"
 
 const count = (text: string, piece: string) => (piece ? text.split(piece).length - 1 : 0)
 const squeezed = (text: string) => text.split(/\s+/).filter(Boolean).join(" ")

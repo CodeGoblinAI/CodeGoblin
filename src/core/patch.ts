@@ -159,13 +159,20 @@ export async function writePatch(root: string, plan: PatchPlan, before?: (relati
     const target = resolveInside(root, write.path)
     assertWritable(path.relative(root, target))
   }
+  // Every file's bytes first: a Windows-1252 file given a character it cannot hold refuses the whole patch,
+  // before the files ahead of it in the patch are written.
+  const bytes = plan.writes.map((write) => {
+    if (write.content === null) return null
+    try { return encodeText(write.content, write.encoding) } catch (error) { throw new Error(`${write.path}: ${error instanceof Error ? error.message : String(error)}`) }
+  })
   for (const write of plan.writes) await before?.(write.path)
-  for (const write of plan.writes) {
+  for (const [index, write] of plan.writes.entries()) {
     const target = resolveInside(root, write.path)
-    if (write.content === null) fs.rmSync(target, { force: true })
+    const content = bytes[index]
+    if (!content) fs.rmSync(target, { force: true })
     else {
       fs.mkdirSync(path.dirname(target), { recursive: true })
-      fs.writeFileSync(target, encodeText(write.content, write.encoding))
+      fs.writeFileSync(target, content)
     }
   }
   return plan.summary.join(NEWLINE)
