@@ -141,4 +141,29 @@ describe("DNS rebinding and compressed stream bounds", () => {
   test("refuses literal IPv6 loopback with brackets", async () => {
     await expect(fetchUrl("http://[::1]:4400/api/commands")).rejects.toThrow("private address")
   })
+
+  // node:https sends no User-Agent, where fetch() sent Bun's; Wikipedia and Reddit answered 403. And pinned to
+  // one address there is no falling back from an unreachable IPv6 one, so an IPv4 one is preferred.
+  test("says who is asking, and connects to an IPv4 address when the host has one", async () => {
+    const srv = http.createServer((req, res) => {
+      res.writeHead(200, { "content-type": "text/plain" })
+      res.end("agent=" + req.headers["user-agent"])
+    })
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r))
+    const port = (srv.address() as { port: number }).port
+    try {
+      const pinned: (string | undefined)[] = []
+      const text = await fetchUrl(`http://dual.stack.invalid:${port}/`, {
+        resolve: async () => ["2606:4700::6810:84e5", "104.16.132.229"],
+        fetch: (url, init, address) => {
+          pinned.push(address)
+          return pinnedFetch(url, init, "127.0.0.1")
+        },
+      })
+      expect(pinned).toEqual(["104.16.132.229"])
+      expect(text).toMatch(/agent=CodeGoblin\/\S+ \(\+https:\/\/github\.com\/CodeGoblinAI\/CodeGoblin\)/)
+    } finally {
+      srv.close()
+    }
+  })
 })

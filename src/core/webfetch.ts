@@ -3,6 +3,7 @@ import http from "node:http"
 import https from "node:https"
 import net from "node:net"
 import zlib from "node:zlib"
+import { InstallationVersion } from "../platform/version"
 
 /**
  * Fetching a page.
@@ -27,6 +28,7 @@ const MAX_TEXT = 24_000
 const MAX_HOPS = 5
 const TIMEOUT_MS = 15_000
 const NEWLINE = String.fromCharCode(10)
+const USER_AGENT = "CodeGoblin/" + InstallationVersion + " (+https://github.com/CodeGoblinAI/CodeGoblin)"
 
 function parseIpv4Octets(text: string): [number, number, number, number] | undefined {
   const parts = text.split(".")
@@ -275,7 +277,9 @@ async function assertPublic(hostname: string, network: Network): Promise<string>
       throw new Error(`refusing to fetch ${hostname}: it resolves to the private address ${address}`)
     }
   }
-  return addresses[0]!
+  // All of them were checked; connect to an IPv4 one when there is one. Pinned to a single address there is no
+  // falling back from IPv6 to IPv4 the way fetch() did, and plenty of machines resolve IPv6 they cannot reach.
+  return addresses.find((address) => net.isIPv4(address)) ?? addresses[0]!
 }
 
 function assertFetchable(url: URL) {
@@ -348,7 +352,9 @@ export async function fetchUrl(raw: string, network: Network = realNetwork): Pro
       {
         redirect: "manual",
         signal: AbortSignal.timeout(TIMEOUT_MS),
-        headers: { accept: "text/html,text/plain,application/json;q=0.9,*/*;q=0.1" },
+        // node:https sends no User-Agent of its own (fetch() sent Bun's), and Wikipedia, Reddit and others
+        // answer a request without one with 403.
+        headers: { accept: "text/html,text/plain,application/json;q=0.9,*/*;q=0.1", "user-agent": USER_AGENT },
       },
       address,
     )
