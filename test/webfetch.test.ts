@@ -142,7 +142,7 @@ describe("DNS rebinding and compressed stream bounds", () => {
     await expect(fetchUrl("http://[::1]:4400/api/commands")).rejects.toThrow("private address")
   })
 
-  // node:https sends no User-Agent, where fetch() sent Bun's; Wikipedia and Reddit answered 403. And pinned to
+  // node:https sends no User-Agent, where fetch() sent Bun's; Wikipedia, GitHub's API and crates.io answered 403. And pinned to
   // one address there is no falling back from an unreachable IPv6 one, so an IPv4 one is preferred.
   test("says who is asking, and connects to an IPv4 address when the host has one", async () => {
     const srv = http.createServer((req, res) => {

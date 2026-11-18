@@ -352,8 +352,8 @@ export async function fetchUrl(raw: string, network: Network = realNetwork): Pro
       {
         redirect: "manual",
         signal: AbortSignal.timeout(TIMEOUT_MS),
-        // node:https sends no User-Agent of its own (fetch() sent Bun's), and Wikipedia, Reddit and others
-        // answer a request without one with 403.
+        // node:https sends no User-Agent of its own (fetch() sent Bun's), and Wikipedia, GitHub's API and
+        // crates.io answer a request without one with 403 - their stated policies, checked live.
         headers: { accept: "text/html,text/plain,application/json;q=0.9,*/*;q=0.1", "user-agent": USER_AGENT },
       },
       address,
