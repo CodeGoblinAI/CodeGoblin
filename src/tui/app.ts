@@ -4567,6 +4567,9 @@ process.stdin.on("data", (chunk) => {
         const offset = pressed.row - pendingHit.firstRow
         const choices = decisionsFor(pending.tool)
         if (offset >= 0 && offset < choices.length) {
+          // A box that appears just as the mouse is pressed - to focus the window, to select text - would be
+          // answered by a click meant for something else, "allow for this session" included, before it was read.
+          if (Date.now() - pendingSince < PENDING_GRACE_MS) continue
           pendingChoice = offset
           answerPending(choices[offset]!.id)
           continue

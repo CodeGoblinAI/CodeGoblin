@@ -267,6 +267,13 @@ try {
   const allowOnce = find(t, "Allow once")
   check("approval box shows 'Allow once'", Boolean(allowOnce))
   if (allowOnce) {
+    // A click the moment the box appears was meant for something else, and answers nothing.
+    await click(t, allowOnce.col + 3, allowOnce.row, 150)
+    check(
+      "a click as the approval box appears answers nothing",
+      !fs.existsSync(path.join(tuiProject, "sample-approved.txt")) && /Allow once/.test(screenOf(t)),
+    )
+    await delay(800)
     await click(t, allowOnce.col + 3, allowOnce.row, 600)
     check(
       "clicking 'Allow once' in approval box executes the tool",
