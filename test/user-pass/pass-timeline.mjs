@@ -17,7 +17,7 @@ try {
   check("TUI: /timestamps puts the time beside each message", /\d\d:\d\d · you/.test(t.screen()), t.screen().split("\n").filter((l) => /· you/.test(l)).slice(-1).join(""))
   t.clear(); t.write("/fold\r"); await delay(700)
   const folded = t.screen()
-  check("TUI: /fold folds the long answer to its first lines", /more lines - \/fold unfolds/.test(folded), folded.split("\n").filter((l) => /more lines/.test(l)).slice(-1).join(""))
+  check("TUI: /fold folds the long answer to its first lines", /more lines - (?:click or )?\/fold unfolds/.test(folded), folded.split("\n").filter((l) => /more lines/.test(l)).slice(-1).join(""))
   t.clear(); t.write("/fold\r"); await delay(500)
   t.clear(); t.write("/timeline\r"); await delay(700)
   const list = t.screen()

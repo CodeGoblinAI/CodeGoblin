@@ -22,7 +22,8 @@ try {
 
   // The folder can be made again: the next save works, and says so.
   fs.rmSync(blocker)
-  t.write("third\r"); await t.until((s) => /being saved again/.test(s), 10000, "recovered")
+  // Waited for in the last whole frame: seen first in the stream, the frame holding it can still be half drawn.
+  t.write("third\r"); await t.until(() => /being saved again/.test(frame()), 10000, "recovered")
   const saved = fs.existsSync(blocker) ? fs.readdirSync(blocker).filter((name) => name.endsWith(".json")) : []
   check("once it can be saved, it is, with everything said so far, and the conversation says so", saved.length === 1 && /being saved again/.test(frame()), saved.join(", "))
   const written = saved.length ? JSON.parse(fs.readFileSync(path.join(blocker, saved[0]), "utf8")) : { messages: [] }
