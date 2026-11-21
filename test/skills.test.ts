@@ -3,7 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { Global } from "../src/platform/paths"
 import { parseFrontmatter } from "../src/core/frontmatter"
-import { listSkills, runSkillTool, skillIndex } from "../src/core/skills"
+import { foreignToolNote, listSkills, runSkillTool, skillIndex } from "../src/core/skills"
 import { customCommands, expandTemplate, invocationItems, resolveInvocation } from "../src/core/invocations"
 import { requireSandbox } from "./sandbox"
 
@@ -131,6 +131,19 @@ describe("the skill tool", () => {
     expect(missing).toContain('no skill named "nope"')
     expect(missing).toContain("alpha")
     expect(missing).not.toContain("beta")
+  })
+})
+
+// ~/.claude/skills holds skills for the Claude apps; the browser one says to load mcp__claude-in-chrome__* tools with
+// ToolSearch. A model looked for that loader for several steps before working out nothing was connected.
+describe("a skill written for another app", () => {
+  test("says which tools it names that may not be here, before the skill", () => {
+    const note = foreignToolNote("Load them with ToolSearch: select:mcp__claude-in-chrome__tabs_context_mcp,mcp__claude-in-chrome__navigate. Or mcp__Claude_Browser__computer.")!
+    expect(note).toContain("ToolSearch (not needed here")
+    expect(note).toContain("mcp__claude-in-chrome__* tools")
+    expect(note).toContain("mcp__Claude_Browser__* tools")
+    expect(note).toContain("Use only tools in your own tool list")
+    expect(foreignToolNote("Run the build, then read the log with read_file.")).toBeUndefined()
   })
 })
 

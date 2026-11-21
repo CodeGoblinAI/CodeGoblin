@@ -162,14 +162,32 @@ export function skillFiles(skill: Skill): string[] {
   return files
 }
 
+/**
+ * A note for a skill written for another app. ~/.claude/skills holds skills for Claude Code and the Claude apps,
+ * and some are about their tools: the browser skill says to load `mcp__claude-in-chrome__*` tools with ToolSearch.
+ * Neither is here, and a model spent several steps looking for the loader before working out from its own tool
+ * list that nothing was connected. Said before the skill rather than hidden: most of such a skill still applies.
+ */
+export function foreignToolNote(body: string): string | undefined {
+  const servers = [...new Set([...body.matchAll(/\bmcp__([A-Za-z0-9_-]+?)__/g)].map((match) => match[1]!))]
+  const named = [
+    ...(/\bToolSearch\b/.test(body) ? ["ToolSearch (not needed here: every tool you have is already in your list)"] : []),
+    ...servers.slice(0, 6).map((server) => `mcp__${server}__* tools`),
+  ]
+  if (!named.length) return undefined
+  return `(Note from CodeGoblin: this skill was written for another app, and names tools that may not exist here - ${named.join(", ")}. Use only tools in your own tool list; where the skill needs one you do not have, say so rather than looking for it.)`
+}
+
 /** A skill as the model reads it: its instructions, where it lives, and what else is in its folder. */
 export function skillContent(skill: Skill): string {
   const files = skillFiles(skill)
   const shown = files.slice(0, FILE_LIST_LIMIT)
+  const note = foreignToolNote(skill.body)
   return [
     `<skill_content name="${skill.name}">`,
     `# Skill: ${skill.name}`,
     "",
+    ...(note ? [note, ""] : []),
     skill.body,
     "",
     `Base directory for this skill: ${skill.dir}`,
