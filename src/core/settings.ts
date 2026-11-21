@@ -56,6 +56,11 @@ export type Settings = {
   voiceLanguage: string
   /** The approval mode the app was last left in, so it opens the same way: ask, approve for me, or full access. */
   approvalMode: ApprovalMode
+  /**
+   * The model's plan, every step of it, above the prompt box. Off (the default) it is one line - how far along it
+   * is and the step it is on - because the plan is mostly the model keeping its own place; a click opens it.
+   */
+  planOpen: boolean
 }
 
 export type ApprovalMode = "ask" | "approve" | "full"
@@ -94,6 +99,7 @@ export const defaults = (): Settings => ({
   voiceHold: true,
   voiceLanguage: "auto",
   approvalMode: "ask",
+  planOpen: false,
 })
 
 export function normalise(raw: unknown): Settings {
@@ -116,6 +122,7 @@ export function normalise(raw: unknown): Settings {
     recents: modelList(value.recents),
     voiceHold: typeof value.voiceHold === "boolean" ? value.voiceHold : base.voiceHold,
     approvalMode: isApprovalMode(value.approvalMode) ? value.approvalMode : base.approvalMode,
+    planOpen: typeof value.planOpen === "boolean" ? value.planOpen : base.planOpen,
     voiceLanguage: typeof value.voiceLanguage === "string" && ["auto", "en", "zh", "yue", "ja", "ko"].includes(value.voiceLanguage) ? value.voiceLanguage : base.voiceLanguage,
   }
 }

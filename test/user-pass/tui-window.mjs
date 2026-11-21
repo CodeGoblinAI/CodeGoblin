@@ -19,6 +19,8 @@ const model = await fakeModel(async (sent) => {
   // "testing" replies the way DeepSeek V4.1 Flash on Experiential Labs did: reasoning, answer, a sliver of reasoning, more answer.
   if (/testing/i.test(text)) return { stream: [{ reasoning: "The user is just testing." }, { text: "All" }, { reasoning: " " }, { text: " good on my end - tools, shell, and files are ready when you need them." }] }
   if (/question/i.test(text)) return { tool: "question", args: { question: "Which runtime should the script target?", options: [{ label: "Bun (Recommended)", description: "what the repo uses" }, { label: "Node" }, { label: "Deno" }] } }
+  // "plan" keeps a four-step plan, to look at it above the prompt box.
+  if (/\bplan\b/i.test(text)) return { tool: "todo_write", args: { todos: [{ content: "Survey the machine", status: "completed" }, { content: "Install the emulator", status: "in_progress" }, { content: "Push the server", status: "pending" }, { content: "Run the list", status: "pending" }] } }
   if (/write|edit|change/i.test(text)) return { tool: "write_file", args: { path: "notes.md", content: "# Notes\n\n- a guard was added\n" } }
   // "watch" runs a command that prints for a few seconds; "forever" one that outlives its (short) wait.
   if (/watch/i.test(text)) return { tool: "shell", args: { command: "bun slow.js --label=a-very-long-argument-that-goes-well-past-sixty-characters-in-total" } }

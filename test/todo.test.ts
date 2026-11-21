@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { parseTodos, summarise, counts, marker } from "../src/core/todo"
+import { parseTodos, summarise, counts, currentStep, marker } from "../src/core/todo"
 
 describe("todo parsing", () => {
   // Models send imperfect JSON; a malformed plan should degrade, not throw.
@@ -43,6 +43,15 @@ describe("todo display", () => {
       { content: "b", status: "in_progress" },
     ])
     expect(counts(todos)).toEqual({ total: 2, done: 1, active: 1 })
+  })
+
+  // A folded plan is one line: the step in progress, else the next one to do, else the last.
+  test("the step a folded plan shows", () => {
+    const steps = (statuses: string[]) => parseTodos(statuses.map((status, index) => ({ content: "s" + index, status })))
+    expect(currentStep(steps(["completed", "in_progress", "pending"]))?.content).toBe("s1")
+    expect(currentStep(steps(["completed", "pending", "pending"]))?.content).toBe("s1")
+    expect(currentStep(steps(["completed", "completed"]))?.content).toBe("s1")
+    expect(currentStep([])).toBeUndefined()
   })
 
   test("markers differ per state", () => {

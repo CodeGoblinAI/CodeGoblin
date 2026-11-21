@@ -729,7 +729,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
   // Preferences live on the server so the TUI and the browser agree about
   // which theme is current rather than each remembering its own.
   if (url.pathname === "/api/settings" && request.method === "POST") {
-    const body = (await request.json()) as { theme?: unknown; thinking?: unknown; effort?: unknown; model?: string; appearance?: unknown; pasteSummary?: unknown; animations?: unknown; diffWrap?: unknown; approvalMode?: unknown }
+    const body = (await request.json()) as { theme?: unknown; thinking?: unknown; effort?: unknown; model?: string; appearance?: unknown; pasteSummary?: unknown; animations?: unknown; diffWrap?: unknown; approvalMode?: unknown; planOpen?: unknown }
     const current = await settingsStore.load()
     if (body.approvalMode !== undefined && !settingsStore.isApprovalMode(body.approvalMode)) return json({ message: "Unknown approval mode" }, 400)
     if (body.effort !== undefined && (!settingsStore.isEffort(body.effort) || !exactSelection(body.model || ""))) return json({ message: "Select a valid model and effort level" }, 400)
@@ -748,6 +748,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
       animations: body.animations ?? current.animations,
       diffWrap: body.diffWrap ?? current.diffWrap,
       approvalMode: body.approvalMode ?? current.approvalMode,
+      planOpen: body.planOpen ?? current.planOpen,
     }
     const next = body.effort !== undefined
       ? settingsStore.withModelEffort(settingsStore.normalise(changed), body.model!, body.effort)

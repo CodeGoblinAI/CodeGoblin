@@ -48,6 +48,11 @@ export function summarise(todos: Todo[]): string {
   return active ? `${progress}  ${active.content}` : progress
 }
 
+/** The step the plan is on: the one in progress, else the next to do, else the last. What a folded plan shows. */
+export function currentStep(todos: Todo[]): Todo | undefined {
+  return todos.find((todo) => todo.status === "in_progress") ?? todos.find((todo) => todo.status === "pending") ?? todos.at(-1)
+}
+
 /** Marker used in both surfaces so the plan reads the same way. */
 export function marker(status: TodoStatus): string {
   if (status === "completed") return "x"

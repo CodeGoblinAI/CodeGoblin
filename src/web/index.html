@@ -308,6 +308,8 @@
   .act-section { margin-bottom: 16px; }
   .act-label { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin-bottom: 6px; display: flex; justify-content: space-between; }
   .act-count { color: var(--goblin); letter-spacing: 0; }
+  .act-toggle { margin-left: 8px; padding: 0; background: none; border: 0; color: var(--muted); font: inherit; text-transform: none; letter-spacing: 0; cursor: pointer; }
+  .act-toggle:hover, .act-toggle:focus-visible { color: var(--text); text-decoration: underline; }
   #review-diff { background: none; border: 1px solid var(--line); border-radius: 4px; color: var(--goblin); cursor: pointer; font: inherit; margin-bottom: 8px; padding: 4px 8px; }
   .act-row { display: flex; gap: 8px; font-size: 12.5px; padding: 4px 0; color: var(--muted); align-items: baseline; }
   .act-row .mark { flex-shrink: 0; width: 12px; }
@@ -380,7 +382,7 @@
 <section class="activity" aria-label="Activity">
   <div class="act-head"><span class="pill" id="act-state">Idle</span> <button id="review-diff" type="button">Review diff</button></div>
   <div class="act-section" id="act-plan" hidden>
-    <div class="act-label">Plan <span class="act-count" id="plan-count"></span></div>
+    <div class="act-label">Plan <span><span class="act-count" id="plan-count"></span><button type="button" class="act-toggle" id="plan-toggle"></button></span></div>
     <div id="plan-list"></div>
   </div>
   <div class="act-section" id="act-running" hidden>

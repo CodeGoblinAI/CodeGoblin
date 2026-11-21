@@ -102,7 +102,11 @@ describe("settings", () => {
       voiceHold: true,
       voiceLanguage: "auto",
       approvalMode: "ask",
+      planOpen: false,
     })
+    // The plan is one line unless it was opened; what was chosen is kept.
+    expect(normalise({ planOpen: true }).planOpen).toBe(true)
+    expect(normalise({ planOpen: "yes" }).planOpen).toBe(false)
     // The approval mode the app was left in is kept; anything that is not one of the three is "ask".
     expect(normalise({ approvalMode: "full" }).approvalMode).toBe("full")
     expect(normalise({ approvalMode: "approve" }).approvalMode).toBe("approve")

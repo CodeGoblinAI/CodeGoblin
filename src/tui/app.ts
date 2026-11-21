@@ -138,7 +138,7 @@ import {
   formatContext,
   type Spend,
 } from "../core/context"
-import { marker, counts, planDone, type Todo } from "../core/todo"
+import { marker, counts, currentStep, planDone, type Todo } from "../core/todo"
 import { Permissions, decisionsFor, MODES, nextMode, askedFor, toolLabel, refusalLabel, decisionHints, type Decision, type PermissionMode } from "../core/permission"
 import { McpManager, withoutServers } from "../core/mcp"
 import { browserStatus, switchBrowser } from "../core/browser"
@@ -635,8 +635,12 @@ const permissions = Permissions.withConfig(
 )
 
 // The plan sits above the composer rather than scrolling away in the
-// transcript, because it is the thing you keep glancing at.
+// transcript. Folded (the default) it is one line - how far along and the step
+// it is on - since it is mostly the model keeping its own place; ten rows of it
+// above the prompt box for a whole task was in the way. A click opens it.
 let plan: Todo[] = []
+/** The screen row of the plan's first line, which a click opens or folds. */
+let planHit: number | undefined
 
 let palette: PaletteItem[] | undefined
 let paletteIndex = 0
@@ -999,9 +1003,17 @@ function draw() {
   }
 
   const planLines: string[] = []
-  if (plan.length) {
+  if (plan.length && !settings.planOpen) {
     const { done, total } = counts(plan)
-    planLines.push(theme.gold + "  plan " + done + "/" + total + ansi.reset)
+    const step = currentStep(plan)
+    const head = "  plan " + done + "/" + total
+    const hint = "  click to show all"
+    const room = Math.max(0, cols - displayWidth(head) - displayWidth(hint) - 5)
+    const text = step && room >= 8 ? " · " + truncateToWidth(step.content, room) : ""
+    planLines.push(theme.gold + head + ansi.reset + theme.text + text + ansi.reset + dim + (room >= 8 ? hint : "") + ansi.reset)
+  } else if (plan.length) {
+    const { done, total } = counts(plan)
+    planLines.push(theme.gold + "  plan " + done + "/" + total + ansi.reset + dim + "  click to fold" + ansi.reset)
     for (const todo of plan.slice(0, 8)) {
       const done = todo.status === "completed"
       const active = todo.status === "in_progress"
@@ -1120,6 +1132,7 @@ function draw() {
     }
   }
 
+  planHit = planLines.length ? body.length + 1 : undefined
   for (const line of planLines) body.push(line)
   paletteHit = undefined
   if (palette && paletteLines.length) {
@@ -2080,6 +2093,7 @@ function settingsRows(): Dialogs.DialogRow[] {
     { label: "Paste summary", hint: settings.pasteSummary ? "on - long pastes fold to [Pasted ~N lines]" : "off - pastes go in whole", value: "ui:pasteSummary" },
     { label: "Animations", hint: settings.animations ? "on" : "off - a still marker while working", value: "ui:animations" },
     { label: "Diff wrapping", hint: settings.diffWrap ? "on - long lines wrap" : "off - long lines are cut at the edge", value: "ui:diffWrap" },
+    { label: "Model's plan", hint: settings.planOpen ? "every step above the prompt box" : "one line - the step it is on (click it to open)", value: "ui:planOpen" },
     { label: "Reasoning effort", hint: currentEffort() + (currentEffort() === "auto" && selection.model.defaultEffort ? " (" + selection.model.defaultEffort + ")" : ""), value: "ui:effort" },
     { label: "Approvals", hint: permissions.mode, value: "ui:approvals" },
     { label: "Agent profile", hint: agentName || "default", value: "ui:agents" },
@@ -2625,7 +2639,7 @@ async function chooseInDialog() {
       if (action.startsWith("media:")) openGenerators(action.slice(6) as "image" | "audio" | "model3d")
       if (action === "memory") void openMemory()
       if (action === "voice") openVoiceSetup()
-      if (action === "thinking" || action === "mouse" || action === "pasteSummary" || action === "animations" || action === "diffWrap") {
+      if (action === "thinking" || action === "mouse" || action === "pasteSummary" || action === "animations" || action === "diffWrap" || action === "planOpen") {
         settings = { ...settings, [action]: !settings[action] }
         void settingsStore.save(settings)
         if (action === "mouse") applyMouse()
@@ -4590,6 +4604,12 @@ process.stdin.on("data", (chunk) => {
           settleQuestion(asking, [options[offset]!.label])
           continue
         }
+      }
+      // The plan's first line opens it or folds it back to one line, and that is how it stays next time.
+      if (plan.length && planHit !== undefined && pressed.row === planHit) {
+        settings = { ...settings, planOpen: !settings.planOpen }
+        void settingsStore.save(settings)
+        render(); continue
       }
       // The floating pill goes back to the latest output.
       if (latestPill && pressed.row === latestPill.row && pressed.col >= latestPill.from && pressed.col <= latestPill.to) {

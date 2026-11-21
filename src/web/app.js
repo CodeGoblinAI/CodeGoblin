@@ -3988,7 +3988,7 @@ function panel() {
   actCache = {
     state: document.getElementById("act-state"),
     empty: document.getElementById("act-empty"),
-    plan: { box: document.getElementById("act-plan"), list: document.getElementById("plan-list"), count: document.getElementById("plan-count") },
+    plan: { box: document.getElementById("act-plan"), list: document.getElementById("plan-list"), count: document.getElementById("plan-count"), toggle: document.getElementById("plan-toggle") },
     running: { box: document.getElementById("act-running"), list: document.getElementById("running-list") },
     feed: { box: document.getElementById("act-feed"), list: document.getElementById("feed-list") },
     changes: { box: document.getElementById("act-changes"), list: document.getElementById("changes-list"), count: document.getElementById("changes-count") },
@@ -4001,6 +4001,13 @@ let runningTools = []
 let feedItems = []
 let changedFiles = new Map()
 document.getElementById("review-diff").addEventListener("click", () => { void runCommand("/diff") })
+// The plan is mostly the model keeping its place: folded, it shows the step it is on; this opens all of it, remembered.
+document.getElementById("plan-toggle").addEventListener("click", async () => {
+  webSettings = { ...webSettings, planOpen: webSettings.planOpen !== true }
+  renderActivity()
+  await saveSettings({ planOpen: webSettings.planOpen })
+  renderActivity()
+})
 /** Calls that were refused, so their tool_end cannot mark them done. */
 const deniedCalls = new Set()
 
@@ -4025,7 +4032,11 @@ function renderActivity() {
   if (planItems.length) {
     const done = planItems.filter((t) => t.status === "completed").length
     panel().plan.count.textContent = done + "/" + planItems.length
-    for (const todo of planItems) {
+    const open = webSettings.planOpen === true
+    const step = planItems.find((t) => t.status === "in_progress") || planItems.find((t) => t.status === "pending") || planItems[planItems.length - 1]
+    panel().plan.toggle.textContent = open ? "fold" : "show all"
+    panel().plan.toggle.hidden = planItems.length < 2
+    for (const todo of open ? planItems : [step]) {
       panel().plan.list.appendChild(
         row(MARK[todo.status] || "\u25cb", todo.content, todo.status === "completed" ? "done" : todo.status === "in_progress" ? "active" : ""),
       )
