@@ -86,6 +86,15 @@ describe("the model is told about its own session", () => {
     expect(sessionFacts({ provider: priced, modelId: "pricey", root: "/proj", platform: "linux", elevated: false })).toContain("(sudo)")
     expect(sessionFacts({ provider: priced, modelId: "pricey", root: "C:/proj", elevated: true })).toContain("Administrator rights: yes")
   })
+
+  // A model that did not know /browser existed hand-built a Chrome connection for forty minutes.
+  test("whether a browser is connected is said, and how the user turns one on", () => {
+    const off = sessionFacts({ provider: priced, modelId: "pricey", root: "C:/proj", browser: false })
+    expect(off).toContain("/browser on")
+    expect(off).toContain("/browser mine")
+    expect(sessionFacts({ provider: priced, modelId: "pricey", root: "C:/proj", browser: true })).toContain("Browser: connected - drive it with the mcp__browser__* tools")
+    expect(sessionFacts({ provider: priced, modelId: "pricey", root: "C:/proj" })).not.toContain("Browser:")
+  })
 })
 
 describe("the spend brake", () => {

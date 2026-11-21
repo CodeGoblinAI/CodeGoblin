@@ -469,7 +469,9 @@ async function* runTurns(input: {
   const localChat = isLocalChat(input.provider, input.modelId)
   // Facts about the session ride with the instructions, so the model can answer
   // "which model / what effort are you?" from what it was given.
-  const facts = localChat ? undefined : sessionFacts({ provider: input.provider, modelId: input.modelId, effort: input.effort, mode: input.permissions?.mode, root: input.root })
+  // Said only where someone can turn it on: the terminal and the browser, which can answer a question.
+  const browser = input.askUser ? Boolean(input.extraTools?.schema().some((tool) => tool.function.name.startsWith("mcp__browser__"))) : undefined
+  const facts = localChat ? undefined : sessionFacts({ provider: input.provider, modelId: input.modelId, effort: input.effort, mode: input.permissions?.mode, root: input.root, browser })
   input = { ...input, instructions: [configured, input.instructions, facts].filter(Boolean).join("\n\n") || undefined }
   const price = input.provider.models.find((model) => model.id === input.modelId)?.price
   const priced = Boolean(price && (price.input > 0 || price.output > 0))
