@@ -94,6 +94,20 @@ describe("the question tool", () => {
     expect(() => parseQuestion({ question: " " })).toThrow("empty")
   })
 
+  // Seen with a real model: the options string closed in the wrong place, the question went inside it, and
+  // "the question is empty" sent it rewording its question twice before it got the call right.
+  test("options sent as text are read, with the question that ended up inside them", () => {
+    const swallowed = JSON.parse(String.raw`{"options": "[{\"description\": \"Bring the window up.\", \"label\": \"Clicking through now\"}, {\"label\": \"It looks wrong\"}], \"question\": \"The installer is waiting. Can you run it?\"}"}`)
+    const q = parseQuestion(swallowed)
+    expect(q.question).toBe("The installer is waiting. Can you run it?")
+    expect(q.options).toEqual([{ label: "Clicking through now", description: "Bring the window up." }, { label: "It looks wrong" }])
+    // Options as a JSON list in a string, the question where it belongs.
+    expect(parseQuestion({ question: "Which?", options: '[{"label":"A"},{"label":"B"}]' }).options.map((o) => o.label)).toEqual(["A", "B"])
+    // Unreadable: said as what arrived, not "the question is empty" alone.
+    expect(() => parseQuestion({ options: "[{broken" })).toThrow("options arrived as text, not a list")
+    expect(() => parseQuestion({ options: [{ label: "A" }] })).toThrow("the call had options (a list)")
+  })
+
   test("tells the model the answer, or that it was dismissed and not to ask again", () => {
     const q: Question = { question: "Which?", options: [], multiple: false }
     expect(answerText(q, ["Postgres"])).toBe('The user answered "Which?": "Postgres".')

@@ -47,11 +47,36 @@ export const QUESTION_TOOL = {
 
 const clean = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "")
 
+/**
+ * Options sent as text rather than a list - a slip models make with nested arguments. Seen with a real model: its
+ * JSON closed the options string in the wrong place, so the question went inside it - `{"options": "[{...}],
+ * \"question\": \"...\"}"}` - and the answer "the question is empty" sent it shortening its question twice. The
+ * list is read out of the text; when the rest of the call is in there too, that is read back out as well.
+ */
+function unwrapOptions(raw: Record<string, unknown>): Record<string, unknown> {
+  if (typeof raw.options !== "string") return raw
+  const text = raw.options.trim()
+  for (const attempt of [text, `{"options": ${text}`, `{"options": ${text}}`]) {
+    try {
+      const parsed = JSON.parse(attempt) as unknown
+      if (Array.isArray(parsed)) return { ...raw, options: parsed }
+      const inner = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : undefined
+      if (inner && Array.isArray(inner.options)) return { ...inner, ...raw, options: inner.options, question: raw.question ?? inner.question }
+    } catch {}
+  }
+  return raw
+}
+
 /** The question as the model sent it, made safe to show: trimmed, deduplicated, at most six options. */
 export function parseQuestion(args: unknown): Question {
-  const raw = (args && typeof args === "object" ? args : {}) as Record<string, unknown>
+  const raw = unwrapOptions((args && typeof args === "object" ? args : {}) as Record<string, unknown>)
   const question = clean(raw.question, 500)
-  if (!question) throw new Error("the question is empty")
+  if (!question) {
+    // Said as what arrived, so the model fixes the call rather than its wording.
+    const sent = Object.keys(raw).length ? "the call had " + Object.keys(raw).map((key) => `${key} (${Array.isArray(raw[key]) ? "a list" : typeof raw[key] === "string" ? "text" : typeof raw[key]})`).join(", ") : "the call had no arguments"
+    const hint = typeof raw.options === "string" ? " - options arrived as text, not a list. Send question as its own text field and options as a list of {label, description}" : " - send the question as its own text field"
+    throw new Error(`the question is empty: ${sent}${hint}`)
+  }
   const seen = new Set<string>()
   const options: QuestionOption[] = []
   for (const entry of Array.isArray(raw.options) ? raw.options : []) {
