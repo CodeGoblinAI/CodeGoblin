@@ -1,4 +1,5 @@
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { spawn } from "../platform/process"
 import { endWithApp, endedAlready } from "../platform/reaper"
@@ -57,6 +58,32 @@ export function addressFor(typed: string): string {
   return "https://www.google.com/search?q=" + encodeURIComponent(text)
 }
 
+/**
+ * The browser's name and version as client hints say them (navigator.userAgentData, Sec-CH-UA). Overriding only the
+ * user agent string empties those, and Google then took the panel for "not Chrome" and showed its "Choose Chrome"
+ * box. They are filled in to match the browser actually running.
+ */
+export function agentMetadata(browser: string, executable: string, platform: string = process.platform, arch: string = process.arch, release: string = os.release()) {
+  const full = /\/([\d.]+)/.exec(browser)?.[1] ?? "0.0.0.0"
+  const major = full.split(".")[0]!
+  const name = /msedge|edge/i.test(path.basename(executable)) ? "Microsoft Edge" : /chromium/i.test(executable) ? undefined : "Google Chrome"
+  const brands = [...(name ? [{ brand: name, version: major }] : []), { brand: "Chromium", version: major }, { brand: "Not_A Brand", version: "24" }]
+  const build = Number(release.split(".")[2] ?? 0)
+  return {
+    brands,
+    fullVersionList: brands.map((brand) => ({ brand: brand.brand, version: brand.brand === "Not_A Brand" ? "24.0.0.0" : full })),
+    fullVersion: full,
+    platform: platform === "win32" ? "Windows" : platform === "darwin" ? "macOS" : "Linux",
+    // Windows 11 says 15 or more, 10 says 10; elsewhere it is left out.
+    platformVersion: platform === "win32" ? (build >= 22000 ? "15.0.0" : "10.0.0") : "",
+    architecture: arch === "arm64" ? "arm" : "x86",
+    bitness: arch === "ia32" ? "32" : "64",
+    model: "",
+    mobile: false,
+    wow64: false,
+  }
+}
+
 /** windowsVirtualKeyCode the protocol wants for keys a page reacts to by code rather than text. */
 const KEY_CODES: Record<string, number> = {
   Backspace: 8, Tab: 9, Enter: 13, Shift: 16, Control: 17, Alt: 18, Escape: 27, " ": 32, PageUp: 33, PageDown: 34, End: 35, Home: 36,
@@ -76,6 +103,7 @@ export class BrowserPanel {
   private viewers = new Set<Viewer>()
   private size = { width: 1000, height: 700 }
   private agent = ""
+  private metadata?: Record<string, unknown>
   private starting?: Promise<void>
   private dialog?: { session: string; message: string; type: string }
   /** Told whenever the state changes, so the model's tools can follow the browser on and off. */
@@ -122,6 +150,7 @@ export class BrowserPanel {
       const version = (await (await fetch(`http://127.0.0.1:${this.port}/json/version`)).json()) as { webSocketDebuggerUrl: string; "User-Agent": string }
       // A page told it is "HeadlessChrome" is a page that shows a bot check; the same Chrome, said plainly, is not.
       this.agent = version["User-Agent"].replace("HeadlessChrome", "Chrome")
+      this.metadata = agentMetadata(String((version as { Browser?: string }).Browser ?? ""), chrome)
       await this.connect(version.webSocketDebuggerUrl)
       this.child.once("exit", () => this.ended("Chrome closed"))
       await this.send("Target.setDiscoverTargets", { discover: true })
@@ -245,7 +274,7 @@ export class BrowserPanel {
       this.tabs.set(tab.id, tab)
       const { sessionId } = await this.send("Target.attachToTarget", { targetId: tab.id, flatten: true })
       tab.session = sessionId
-      await this.send("Emulation.setUserAgentOverride", { userAgent: this.agent }, sessionId)
+      await this.send("Emulation.setUserAgentOverride", { userAgent: this.agent, ...(this.metadata ? { userAgentMetadata: this.metadata } : {}) }, sessionId)
       await this.send("Page.enable", {}, sessionId)
       if (fresh || !this.shown) await this.show(tab.id)
       this.broadcastState()
