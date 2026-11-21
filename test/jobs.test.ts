@@ -229,6 +229,66 @@ describe("a command that outlives its wait", () => {
   })
 })
 
+// `start /b cmd /c "x > log"` (Windows) or `(x > log) &`: the shell ends at once, and what it started holds its output
+// open. That used to be waited on until the time limit - a 35-second command took 2.5 minutes, eight times in an
+// evening - and then job_stop could not end it ("has not ended yet"): on Windows the tree was looked for from the
+// shell, which was gone.
+describe("a command that ends and leaves something running", () => {
+  const leaves = (file: string) => process.platform === "win32" ? `start /b cmd /c "bun pid.js > ${file}" & echo outer done` : `(bun pid.js > ${file}) & echo outer done`
+  const pidIn = async (root: string, file: string) => {
+    for (let waited = 0; waited < 8000; waited += 100) {
+      const pid = Number(/pid (\d+)/.exec(fs.existsSync(path.join(root, file)) ? fs.readFileSync(path.join(root, file), "utf8") : "")?.[1])
+      if (pid > 0) return pid
+      await sleep(100)
+    }
+    return 0
+  }
+
+  test("is answered when the command ends, saying what it left, which is kept as a job that job_stop ends", async () => {
+    const root = project()
+    const began = Date.now()
+    const result = await runTool("shell", { command: leaves("a.txt"), timeout_ms: 30_000 }, root)
+    expect(Date.now() - began).toBeLessThan(10_000)
+    expect(result).toContain("outer done")
+    expect(result).toContain("so it was not waited for. It is kept as job1")
+    const pid = await pidIn(root, "a.txt")
+    expect(alive(pid)).toBe(true)
+    expect((await readJob({ id: "job1" }, root)).split(NL)[0]).toContain("the command ended after")
+    expect(await stopJob("job1", root)).toStartWith("job1 stopped:")
+    await sleep(600)
+    expect(alive(pid)).toBe(false)
+  }, 30_000)
+
+  test("a background job like it is stopped too, not 'told to stop and not ended yet'", async () => {
+    const root = project()
+    await startJob(leaves("b.txt"), root)
+    const pid = await pidIn(root, "b.txt")
+    expect(alive(pid)).toBe(true)
+    await sleep(1500)
+    expect(listJobs(root)[0]?.running).toBe(true)
+    expect(await stopJob("job1", root)).toStartWith("job1 stopped:")
+    await sleep(600)
+    expect(alive(pid)).toBe(false)
+  }, 30_000)
+
+  test("what was left is found by parent and start time; a reused number's own children are not", async () => {
+    const { leftFrom, describeLeft } = await import("../src/platform/process-tree")
+    const rows = [
+      { pid: 10, parent: 1, started: 1_000, name: "cmd.exe" }, // the command's shell - gone, its number now reused:
+      { pid: 100, parent: 7, started: 5_000, name: "cmd.exe" }, // started by the shell (pid 7) before it ended
+      { pid: 101, parent: 100, started: 5_100, name: "frida.exe" },
+      { pid: 7, parent: 3, started: 9_000, name: "notepad.exe" }, // pid 7 given out again later
+      { pid: 200, parent: 7, started: 9_500, name: "child-of-notepad.exe" },
+      { pid: 300, parent: 7, started: 100, name: "older-than-the-command.exe" },
+    ]
+    const left = leftFrom(rows, 7, 4_000, "win32")
+    expect(left.map((each) => each.pid)).toEqual([100, 101])
+    expect(describeLeft(left)).toBe("frida.exe (pid 101) and 1 more")
+    // Elsewhere the command's process group is what it left.
+    expect(leftFrom([{ pid: 7, parent: 7, started: 0, name: "sh" }, { pid: 8, parent: 7, started: 0, name: "sleep" }, { pid: 9, parent: 9, started: 0, name: "other" }], 7, 0, "linux").map((each) => each.pid)).toEqual([8])
+  })
+})
+
 describe("the agent and its jobs", () => {
   const original = globalThis.fetch
   afterEach(() => { globalThis.fetch = original })

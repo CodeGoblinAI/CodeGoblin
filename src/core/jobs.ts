@@ -2,6 +2,7 @@ import path from "node:path"
 import { shellCommand, spawn } from "../platform/process"
 import { killTree, shellEnvironment } from "./tools"
 import { endWithApp, endedAlready } from "../platform/reaper"
+import { describeLeft, endLeft, leftBehind, leftBehindNow, leftVerb, type Left } from "../platform/process-tree"
 
 /**
  * Background jobs: commands that keep running while the agent carries on.
@@ -24,6 +25,11 @@ const MAX_FINISHED = 20
 /** How long a new job is watched before the tool answers: long enough to catch "command not found". */
 const FIRST_LOOK_MS = 1500
 const MAX_WAIT_MS = 120_000
+/**
+ * Output can still be arriving when a command's own process ends. Past this, what keeps its output open is
+ * something it started and left running (`start /b …`, `… &`), and the command is not waited on any longer.
+ */
+const DRAIN_MS = 500
 const NEWLINE = String.fromCharCode(10)
 
 /**
@@ -60,6 +66,11 @@ type Job = {
   told: boolean
   child: { pid?: number; kill: () => boolean }
   waiters: Set<() => void>
+  /** When the command's own process ended, while something it started still holds its output open. */
+  exitedAt?: number
+  exitCode0?: number | null
+  /** What it left running, as last found. */
+  left?: Left[]
 }
 
 export type JobInfo = {
@@ -162,6 +173,10 @@ export function ago(ms: number): string {
 }
 
 function state(job: Job): string {
+  if (running(job) && job.exitedAt !== undefined) {
+    const code = job.exitCode0 === 0 ? "" : ` with exit code ${job.exitCode0 ?? "unknown"}`
+    return `the command ended${code} after ${ago(job.exitedAt - job.startedAt)}; ${describeLeft(job.left ?? [])} that it started ${leftVerb(job.left ?? [])} still running`
+  }
   if (running(job)) return "running for " + ago(Date.now() - job.startedAt)
   const how = job.stopped ? "stopped" : job.exitCode === 0 ? "finished, exit code 0" : "ended with exit code " + (job.exitCode ?? "unknown")
   return how + " after " + ago(job.endedAt! - job.startedAt)
@@ -248,6 +263,15 @@ export async function startJob(command: string, root: string, options: { signal?
   readText(child, take)
   child.once("error", (error: Error) => { take("error: " + error.message); end(null) })
   child.once("close", (code: number | null) => end(code))
+  // Its own process ended and its output is still open: something it started is holding it. Named, for /jobs and job_output.
+  child.once("exit", (code: number | null) => {
+    if (!running(job)) return
+    job.exitedAt = Date.now()
+    job.exitCode0 = code
+    setTimeout(() => {
+      if (running(job) && child.pid) void leftBehind(child.pid, job.startedAt).then((left) => { if (running(job)) job.left = left })
+    }, DRAIN_MS).unref?.()
+  })
 
   // Until it ends or the look is over; output alone does not cut the look short, so a quick failure shows whole.
   const until = Date.now() + (options.firstLookMs ?? FIRST_LOOK_MS)
@@ -364,12 +388,40 @@ export async function runForeground(
     const onStop = () => finish("stopped by the user" + (whole.trim() ? NEWLINE + whole.trim() : ""), true)
     options.signal?.addEventListener("abort", onStop, { once: true })
 
+    /**
+     * The command has ended but something it started still holds its output open - `start /b`, `&`. That is not
+     * waited for: the answer is what it printed and how it ended, and what it left is kept as a job, so it can be
+     * read and stopped. It used to be waited on until the time limit, and then could not be stopped at all.
+     */
+    const leftRunning = async (code: number | null) => {
+      const left = child.pid ? await leftBehind(child.pid, job.startedAt) : []
+      if (settled || !running(job)) return
+      job.left = left
+      const ended = (whole.trim() || "(no output)") + (code === 0 ? "" : NEWLINE + `exit code ${code ?? "unknown"}`) + NEWLINE
+      const what = describeLeft(left) + " that it started " + leftVerb(left)
+      if (runningJobs() >= MAX_RUNNING) {
+        finish(ended + `(the command has ended, but ${what} still running; it is not kept as a job, because ${MAX_RUNNING} are already running)`)
+        return
+      }
+      job.id = "job" + ++counter
+      job.seen = job.total
+      jobs.set(job.id, job)
+      hookExit()
+      finish(ended + `(the command has ended, but ${what} still running and holding its output open, so it was not waited for. It is kept as ${job.id}: job_output reads anything more it prints, job_stop ends it.)`)
+    }
+
     readText(child, take)
     child.once("error", (error: Error) => {
       if (running(job)) { job.endedAt = Date.now(); job.exitCode = null; wake(job) }
       finish("error: " + error.message)
     })
     child.once("close", (code: number | null) => end(code))
+    child.once("exit", (code: number | null) => {
+      if (!running(job)) return
+      job.exitedAt = Date.now()
+      job.exitCode0 = code
+      setTimeout(() => { if (!settled && running(job)) void leftRunning(code) }, DRAIN_MS).unref?.()
+    })
   })
 }
 
@@ -412,6 +464,12 @@ export async function readJob(args: { id?: unknown; wait_ms?: unknown; until?: u
 function endJob(job: Job) {
   if (!running(job)) return
   job.stopped = true
+  // Its own process gone, ending the tree from it finds nothing on Windows: what it left is found by the number
+  // they still give as their parent. Elsewhere the process group outlives its first process, and killTree ends it.
+  if (job.exitedAt !== undefined && process.platform === "win32" && job.child.pid) {
+    endLeft(leftBehindNow(job.child.pid, job.startedAt))
+    return
+  }
   killTree(job.child)
 }
 
