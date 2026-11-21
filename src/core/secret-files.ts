@@ -19,6 +19,15 @@ const NAMES = new Set([
 ])
 const EXTENSIONS = [".pem", ".key", ".p12", ".pfx", ".keystore", ".jks"]
 const FOLDERS = new Set([".ssh", ".aws", ".gnupg", ".azure"])
+/**
+ * A browser's saved passwords, cookies, card and form data, and the key that unlocks them (Chromium's Local State;
+ * Firefox's key4.db). A model driving a browser copied a whole Chrome profile, then went for its cookie and login
+ * databases; a person would want to be asked first. Names this specific are browser stores wherever they are.
+ */
+const BROWSER_NAMES = new Set(["login data", "login data for account", "web data", "logins.json", "key4.db", "cookies.sqlite", "signons.sqlite"])
+/** Names too ordinary alone, a browser store inside a browser's profile folder. */
+const BROWSER_PROFILE_NAMES = new Set(["cookies", "local state"])
+const BROWSER_FOLDER = /^(user data|google-chrome|chromium|chrome|microsoft-edge|edge|brave-browser|bravesoftware|vivaldi|opera.*|firefox|profiles)$/
 /** Templates that hold no values, which projects commit on purpose. */
 const TEMPLATE = /\.(example|sample|template|dist|defaults?)$/i
 
@@ -42,6 +51,8 @@ export function isSecretPath(target: string): boolean {
   if (TEMPLATE.test(name)) return false
   if (parts.slice(0, -1).some((part) => FOLDERS.has(part)) && !name.endsWith(".pub") && name !== "known_hosts") return true
   if (NAMES.has(name)) return true
+  if (BROWSER_NAMES.has(name)) return true
+  if (BROWSER_PROFILE_NAMES.has(name) && parts.slice(0, -1).some((part) => BROWSER_FOLDER.test(part))) return true
   if (name.startsWith(".env.")) return true
   if (parts.at(-2) === ".docker" && name === "config.json") return true
   return EXTENSIONS.some((extension) => name.endsWith(extension))
@@ -76,7 +87,10 @@ export function unescapeCmdCarets(command: string): string {
  */
 export function secretPathsIn(command: string, platform: string = process.platform): string[] {
   const candidates = platform === "win32" && command.includes("^") ? [command, unescapeCmdCarets(command)] : [command]
-  const words = candidates.flatMap((text) => text.split(/[\s"'`|&;<>()=,]+/).filter(Boolean))
+  // A quoted path is also taken whole: "…\User Data\Default\Login Data" has spaces in it.
+  // Each kind of quote on its own: a PowerShell -Command "…" holds its paths in '…'.
+  const quoted = candidates.flatMap((text) => [...text.matchAll(/"([^"]+)"/g), ...text.matchAll(/'([^']+)'/g)].map((match) => match[1]!))
+  const words = [...quoted, ...candidates.flatMap((text) => text.split(/[\s"'`|&;<>()=,]+/).filter(Boolean))]
   return [...new Set(words.filter((word) => !/^[a-z]+:\/\//i.test(word) && isSecretPath(word)))]
 }
 

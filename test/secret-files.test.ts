@@ -26,6 +26,20 @@ describe("which files hold secrets", () => {
     expect(secretPathsIn("git status && bun test")).toEqual([])
     expect(secretPathsIn("curl https://example.com/.env")).toEqual([])
   })
+
+  // A model driving a browser copied a Chrome profile, then opened its cookie and login databases directly.
+  test("a browser's saved logins, cookies, card data and the key to them", () => {
+    const chrome = "C:\\Users\\x\\AppData\\Local\\Google\\Chrome\\User Data"
+    for (const file of [chrome + "\\Default\\Login Data", chrome + "\\Profile 1\\Network\\Cookies", chrome + "\\Default\\Cookies", chrome + "\\Local State", chrome + "\\Default\\Web Data",
+      "/home/x/.config/google-chrome/Default/Login Data", "/home/x/.mozilla/firefox/abc.default/logins.json", "C:\\Users\\x\\AppData\\Roaming\\Mozilla\\Firefox\\Profiles\\abc\\key4.db", "cookies.sqlite"]) {
+      expect([file, isSecretPath(file)]).toEqual([file, true])
+    }
+    // Ordinary names elsewhere are not.
+    for (const file of ["src/cookies.ts", "docs/Cookies", "app/local state.md", "Cookies"]) expect([file, isSecretPath(file)]).toEqual([file, false])
+    // Quoted whole, spaces and all - the way such a path has to be written.
+    expect(secretPathsIn(`powershell -Command "[IO.File]::Open('${chrome}\\Profile 1\\Network\\Cookies','Open','Read','ReadWrite')"`)).toContain(chrome + "\\Profile 1\\Network\\Cookies")
+    expect(secretPathsIn(`copy "${chrome}\\Default\\Login Data" C:\\temp\\x`)).toEqual([chrome + "\\Default\\Login Data"])
+  })
 })
 
 describe("reading a secret file asks, in every mode", () => {
