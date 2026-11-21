@@ -123,13 +123,25 @@ export function skillName(given: string | undefined, dir: string): string {
   return given && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(given) ? given : path.basename(dir)
 }
 
+/**
+ * A skill about one of the Claude apps' own tools - Claude in Chrome, the desktop app's browser, computer use, the
+ * claude.ai connectors. ~/.claude/skills holds these beside everything else, and none of their tools can exist here:
+ * asked to open a page, a real model loaded "built-in-browser" before anything else. Known by naming those tools
+ * again and again (the three such skills name them 6 to 14 times; a skill that mentions one in passing, such as a
+ * project's notes, names them once at most).
+ */
+const CLAUDE_APP_TOOL = /\bmcp__(?:claude-in-chrome|Claude_Browser|computer-use|remote-devices|claude_ai_[A-Za-z_]+?)__/g
+export function forAnotherApp(body: string): boolean {
+  return [...body.matchAll(CLAUDE_APP_TOOL)].length >= 3
+}
+
 export function listSkills(cwd: string = process.cwd()): Skill[] {
   const found = new Map<string, Skill>()
   for (const root of skillRoots(cwd)) {
     walk(root.dir, (full, entry) => {
       if (entry.name !== "SKILL.md") return
       const skill = readSkill(full, root.scope)
-      if (skill && !found.has(skill.name)) found.set(skill.name, skill)
+      if (skill && !found.has(skill.name) && !forAnotherApp(skill.body)) found.set(skill.name, skill)
     })
   }
   return [...found.values()].sort((a, b) => a.name.localeCompare(b.name))

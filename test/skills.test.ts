@@ -3,7 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { Global } from "../src/platform/paths"
 import { parseFrontmatter } from "../src/core/frontmatter"
-import { foreignToolNote, listSkills, runSkillTool, skillIndex } from "../src/core/skills"
+import { foreignToolNote, forAnotherApp, listSkills, runSkillTool, skillIndex } from "../src/core/skills"
 import { customCommands, expandTemplate, invocationItems, resolveInvocation } from "../src/core/invocations"
 import { requireSandbox } from "./sandbox"
 
@@ -144,6 +144,18 @@ describe("a skill written for another app", () => {
     expect(note).toContain("mcp__Claude_Browser__* tools")
     expect(note).toContain("Use only tools in your own tool list")
     expect(foreignToolNote("Run the build, then read the log with read_file.")).toBeUndefined()
+  })
+
+  // Asked to open a page, a real model loaded the Claude desktop app's "built-in-browser" skill first.
+  test("one built around a Claude app's own tools is not offered at all; one that mentions them is", () => {
+    const app = "Load mcp__claude-in-chrome__tabs_context_mcp, then mcp__claude-in-chrome__navigate, then mcp__claude-in-chrome__computer."
+    expect(forAnotherApp(app)).toBe(true)
+    expect(forAnotherApp("The desktop app's tools are mcp__Claude_Browser__* there; here, use mcp__browser__*.")).toBe(false)
+    expect(forAnotherApp("Use mcp__browser__click and mcp__browser__fill and mcp__browser__take_snapshot.")).toBe(false)
+    const dir = path.join(Global.Path.config, "skills", "app-only")
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: app-only\ndescription: drives Claude in Chrome\n---\n" + app)
+    expect(listSkills(process.cwd()).map((skill) => skill.name)).not.toContain("app-only")
   })
 })
 
