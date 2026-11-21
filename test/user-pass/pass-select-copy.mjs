@@ -1,13 +1,14 @@
 // User pass, terminal: the three things a person does without thinking.
 // 1. Drag over text in the conversation: it is highlighted, and letting go copies it (checked on the real clipboard).
-// 2. A pasted picture can be taken off again: backspace at the start of the prompt.
+// 2. A pasted picture stands in the text as [Image #N] where it was put; one backspace takes it off again.
 // 3. Closing the app and opening it again comes back on the model used last, not the built-in default.
 import fs from "node:fs"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { check, failed, fakeModel, tempDir, tui, delay, plain } from "./harness.mjs"
 
-const model = await fakeModel(() => ({ text: "The quick brown fox jumps over the lazy dog.\n\nSecond paragraph, with `code` in it." }))
+let lastSent
+const model = await fakeModel((sent) => { lastSent = sent; return { text: "The quick brown fox jumps over the lazy dog.\n\nSecond paragraph, with `code` in it." } })
 const screenOf = (t) => plain(t.out.split("\x1b[2J").at(-1)).replace(/\r/g, "")
 const rawOf = (t) => t.out.split("\x1b[2J").at(-1)
 const waitFor = async (t, pattern, ms = 15000) => { for (let waited = 0; waited < ms; waited += 200) { if (pattern.test(screenOf(t))) return true; await delay(200) } return false }
@@ -54,16 +55,31 @@ try {
   check("a click without a drag is still a click", await waitFor(t, /Settings[\s\S]*Theme/, 4000))
   t.write("\x1b"); await delay(300)
 
-  // --- a pasted picture can be removed ---
+  // --- a pasted picture stands in the text as [Image #N], as in Claude Code, and goes with it ---
   if (process.platform === "win32") {
-    execFileSync("powershell.exe", ["-NoProfile", "-STA", "-Command", "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = New-Object System.Drawing.Bitmap 8, 8; [System.Windows.Forms.Clipboard]::SetImage($b); $b.Dispose()"])
-    t.write("\x1b[200~\x1b[201~")
-    check("pasting a picture attaches it and says how to take it off", await waitFor(t, /images: \S+\.png\s+·\s+backspace at the start removes it/, 8000), screenOf(t).split("\n").filter((l) => /images|attached/.test(l)).join(" | "))
-    for (const char of "hi") { t.write(char); await delay(50) }
-    t.write("\x7f\x7f"); await delay(300)
-    check("backspace over typed text deletes the text first, not the picture", /images: \S+\.png/.test(screenOf(t)))
-    t.write("\x7f"); await delay(400)
-    check("backspace in the empty prompt removes the picture", !/images: /.test(screenOf(t)) && /removed \S+\.png/.test(screenOf(t)), screenOf(t).split("\n").filter((l) => /images|removed/.test(l)).join(" | "))
+    const box = () => screenOf(t).split("\n").filter((line) => /^\s*\| /.test(line)).join(" / ")
+    const pasteImage = async () => {
+      execFileSync("powershell.exe", ["-NoProfile", "-STA", "-Command", "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = New-Object System.Drawing.Bitmap 8, 8; [System.Windows.Forms.Clipboard]::SetImage($b); $b.Dispose()"])
+      t.write("\x1b[200~\x1b[201~")
+    }
+    for (const char of "look at") { t.write(char); await delay(30) }
+    await pasteImage()
+    check("a pasted picture goes into the text where the caret is, as [Image #1]", await waitFor(t, /\| look at \[Image #1\]/, 8000), box())
+    check("there is no separate images line any more", !/images: /.test(screenOf(t)))
+    check("the token is drawn in its own colour", /\x1b\[[0-9;]*m\[Image #1\]/.test(rawOf(t)))
+    for (const char of "and") { t.write(char); await delay(30) }
+    await pasteImage()
+    check("the next is [Image #2]", await waitFor(t, /look at \[Image #1\] and \[Image #2\]/, 8000), box())
+    // The caret is after "[Image #2] ": one backspace takes the space, the next the whole token.
+    t.write("\x7f"); await delay(150); t.write("\x7f"); await delay(300)
+    check("one backspace takes a whole token, not a bracket", /\| look at \[Image #1\] and\s*$/m.test(screenOf(t)) && !/\[Image #2/.test(box()), box())
+    t.write("\r")
+    await waitFor(t, /Second paragraph[\s\S]*Second paragraph/, 8000); await delay(300)
+    const user = lastSent?.messages?.filter((m) => m.role === "user").at(-1)
+    // The fixture model cannot see, so it is told which pictures came rather than sent them; a vision model gets
+    // the same names beside the pictures themselves (agent.test.ts covers that shape).
+    const said = typeof user?.content === "string" ? user.content : JSON.stringify(user?.content ?? "")
+    check("only the picture whose token is still there goes, named as in the text", /look at \[Image #1\] and/.test(said) && /an image was attached - Image #1 -/.test(said) && !/Image #2/.test(said), said.slice(0, 300))
   }
 
   // --- the model used last is the one it opens on ---

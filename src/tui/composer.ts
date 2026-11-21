@@ -105,6 +105,15 @@ export function charAfter(text: string, cursor: number): number {
 }
 
 /**
+ * What stands in the prompt box for something that is not typed text: a pasted picture ("[Image #1]") or a
+ * long paste folded away ("[Pasted ~42 lines]"). Each is one thing, so one backspace takes the whole of it, the
+ * way Claude Code has it - a half-deleted token was neither the picture nor text anyone wrote.
+ */
+export const INLINE_TOKEN = /\[(?:Image #\d+|Pasted ~\d+ lines(?: #\d+)?)\]/g
+const TOKEN_BEFORE = new RegExp("(?:" + INLINE_TOKEN.source + ")$")
+const TOKEN_AFTER = new RegExp("^(?:" + INLINE_TOKEN.source + ")")
+
+/**
  * Delete.
  *
  * A selection goes first, whichever key was pressed - which is the behaviour
@@ -120,12 +129,14 @@ export function deleteRange(state: Composer, kind: "back" | "forward" | "wordBac
   const { text, cursor } = state
   if (kind === "back") {
     if (cursor === 0) return state
-    const at = charBefore(text, cursor)
+    const token = TOKEN_BEFORE.exec(text.slice(0, cursor))?.[0]
+    const at = token ? cursor - token.length : charBefore(text, cursor)
     return { text: text.slice(0, at) + text.slice(cursor), cursor: at }
   }
   if (kind === "forward") {
     if (cursor >= text.length) return state
-    return { text: text.slice(0, cursor) + text.slice(charAfter(text, cursor)), cursor }
+    const token = TOKEN_AFTER.exec(text.slice(cursor))?.[0]
+    return { text: text.slice(0, cursor) + text.slice(token ? cursor + token.length : charAfter(text, cursor)), cursor }
   }
   if (kind === "wordBack") {
     const at = wordStart(text, cursor)

@@ -76,6 +76,7 @@ import {
   charBefore,
   ComposerHistory,
   deleteRange,
+  INLINE_TOKEN,
   insert as insertText,
   layoutComposer,
   lineEdge,
@@ -361,8 +362,43 @@ setAgents(listAgents(process.cwd()))
  */
 type Pasted = { token: string; text: string; lines: number }
 let pastes: Pasted[] = []
-/** Clipboard pictures waiting to ride with the next message. Shown, so they never sneak in unseen. */
-let pendingImages: Attachment[] = []
+/**
+ * Pictures pasted or dropped into the prompt box, each standing in the text as "[Image #N]" where it was put,
+ * the way Claude Code does it. It used to be a separate "images: clipboard-mwpy2sf7.png" line, with backspace
+ * at the very start of the box as the way to remove the last one. Now a picture goes with the message while
+ * its token is in the text, and deleting the token (one backspace takes it whole) leaves it out.
+ * Numbered through the conversation, so "Image #2" means one picture however many messages later.
+ */
+let pendingImages = new Map<string, Attachment>()
+let imageCount = 0
+
+/** Puts each picture in the prompt box as its token, at the caret, with a space either side where needed. */
+function placeImages(pictures: Attachment[]) {
+  const tokens = pictures.map((picture) => {
+    const token = `[Image #${++imageCount}]`
+    pendingImages.set(token, { ...picture, name: `Image #${imageCount}` })
+    return token
+  })
+  const before = input.slice(0, cursor)
+  const after = input.slice(cursor)
+  const text = (before && !/\s$/.test(before) ? " " : "") + tokens.join(" ") + (/^\s/.test(after) ? "" : " ")
+  applyComposer(insertText(composerState(), text), true)
+}
+
+/** The pictures whose tokens are still in the text, in the order they appear. */
+function imagesIn(text: string): Attachment[] {
+  const found: Attachment[] = []
+  for (const match of text.matchAll(INLINE_TOKEN)) {
+    const picture = pendingImages.get(match[0])
+    if (picture && !found.includes(picture)) found.push(picture)
+  }
+  return found
+}
+
+/** Tokens drawn in their own colour, so a picture reads as a picture rather than as typed brackets. */
+function paintTokens(text: string, plain: string): string {
+  return text.replace(INLINE_TOKEN, (token) => (pendingImages.has(token) || token.startsWith("[Pasted") ? theme.gold + token + plain : token))
+}
 
 /** A paste of four lines or more folds to a token (sessions.pasteToken); below that it just reads as typing. */
 function foldPaste(text: string): string {
@@ -1048,7 +1084,7 @@ function draw() {
     prompt: promptHeight,
     pending: pending && !input ? approvalBox(pending, cols, rows).askedRows.length + decisionsFor(pending.tool).length + 3 :!pending && asking && !asking.typing ? asking.question.options.length + 4 + wrapWords(asking.question.question, Math.max(23, cols - 7)).length : 0,
     queued: false,
-    images: Boolean(pendingImages.length && !secret),
+    images: false,
     scrolled: false,
     notice: Number(streaming && !pending && !asking) + Number(Boolean(status || listening || transcribing)),
   }
@@ -1302,17 +1338,12 @@ function draw() {
   const ruleColour = permissions.planning ? theme.warning : permissions.mode === "full" ? theme.error : permissions.mode === "approve" ? theme.gold : theme.border
   body.push(ruleColour + "  " + "\u2500".repeat(inner) + ansi.reset)
 
-  // Clipboard pictures waiting to ride along. Named on screen so nothing
-  // reaches the model unseen; a new conversation lets them go.
-  if (pendingImages.length && !secret) {
-    const how = cols >= 70 ? "  ·  backspace at the start removes " + (pendingImages.length > 1 ? "the last" : "it") : ""
-    body.push(dim + "  images: " + truncateToWidth(pendingImages.map((image) => image.name).join(", "), Math.max(0, cols - 14 - how.length)) + how + ansi.reset)
-  }
+  // Pictures stand in the text as "[Image #N]" (see placeImages), so there is no separate line for them.
   if (composerRows.length) {
     const span = composerSelection(composerState())
     for (const row of composerRows) {
       if (!span || span.to <= row.start || span.from >= row.end) {
-        body.push(theme.goblin + "  | " + ansi.reset + theme.text + row.text + ansi.reset)
+        body.push(theme.goblin + "  | " + ansi.reset + theme.text + paintTokens(row.text, theme.text) + ansi.reset)
         continue
       }
       const from = Math.max(0, Math.min(span.from - row.start, row.text.length))
@@ -1896,8 +1927,8 @@ async function attachClipboardImage(fromPaste = false) {
   try {
     // Kept as a file too, so a tool that needs one (crop, zoom, a script) can be pointed at it.
     const picture = await keepPasted(await readClipboardImage())
-    pendingImages.push(picture)
-    status = "attached " + picture.name + " - sends with the next message; backspace in an empty prompt removes it" + (acceptsImages(selection) ? "" : " (this model cannot see images; pick a vision model)")
+    placeImages([picture])
+    status = (acceptsImages(selection) ? "" : "this model cannot see images; pick a vision model to send it")
   } catch (error) {
     // Ctrl+V with nothing pasteable is not worth an error message.
     status = fromPaste ? "nothing to paste - the clipboard has no text or image" : error instanceof Error ? error.message : "could not read the clipboard"
@@ -2988,7 +3019,8 @@ async function send() {
       subagents.reset()
       edits.reset(); railChanges = []
       pastes = []
-      pendingImages = []
+      pendingImages = new Map()
+      imageCount = 0
       spend = { input: 0, output: 0 }
       overlay = undefined
       status = "new conversation"
@@ -3514,9 +3546,10 @@ async function send() {
   const whole = invoked ? invoked.content : delegated ? delegated.content : unfoldPastes(text)
   const mentioned = await expandMentions(whole, process.cwd())
   const seeing = acceptsImages(selection)
-  const images = [...mentioned.images, ...pendingImages]
-  const pasted = pendingImages.map((image) => image.name)
-  pendingImages = []
+  // The pictures whose "[Image #N]" is still in what was sent; a deleted token left its picture out.
+  const placed = imagesIn(text)
+  for (const token of [...text.matchAll(INLINE_TOKEN)].map((match) => match[0])) pendingImages.delete(token)
+  const images = [...mentioned.images, ...placed]
   messages.push(
     mentioned.files.length || whole !== text || images.length
       ? { role: "user", content: mentioned.content, display: text, images, at: Date.now() }
@@ -3524,7 +3557,6 @@ async function send() {
   )
   transcript.push({ kind: "user", text, at: Date.now() })
   if (mentioned.files.length) transcript.push({ kind: "tool", text: "attached " + mentioned.files.join(", ") })
-  if (pasted.length) transcript.push({ kind: "tool", text: "attached " + pasted.join(", ") })
   // Attaching a picture to a model that cannot see one is a mistake worth
   // catching here, where the model is named, rather than leaving it to be
   // inferred from an answer that does not mention the image.
@@ -3823,6 +3855,9 @@ async function restoreSession(loaded: sessions.Session) {
   agentName = loaded.agent
   spend = loaded.spend ?? { input: 0, output: 0 }
   messages = loaded.messages
+  // Picture numbers carry on from the conversation's last, so "Image #2" still means one picture in it.
+  pendingImages = new Map()
+  imageCount = Math.max(0, ...messages.flatMap((message) => (message.images ?? []).map((image) => Number(/^Image #(\d+)$/.exec(image.name)?.[1] ?? 0))))
   // The model keeps the whole conversation; the screen draws its recent end.
   const shown = sessions.displayWindow(messages)
   transcript = fromMessages(shown.messages)
@@ -4821,8 +4856,8 @@ process.stdin.on("data", (chunk) => {
         if (!pastedText.trim().includes(String.fromCharCode(10)) && imageTypeOf(pastedText.trim().replace(/"$/, ""))) {
           void droppedImages(pastedText, process.cwd()).then((pictures) => {
             if (pictures) {
-              pendingImages.push(...pictures)
-              status = "attached " + pictures.map((picture) => picture.name).join(", ") + " - sends with the next message" + (acceptsImages(selection) ? "" : " (this model cannot see images; pick a vision model)")
+              placeImages(pictures)
+              status = acceptsImages(selection) ? "" : "this model cannot see images; pick a vision model to send " + (pictures.length > 1 ? "them" : "it")
             } else insertPaste()
             render()
           })
@@ -4856,12 +4891,6 @@ process.stdin.on("data", (chunk) => {
         break
       case "enter": void send(); return
       case "backspace":
-        if (cursor === 0 && !composerSelection(composerState()) && pendingImages.length && !secret) {
-          const gone = pendingImages.pop()!
-          status = "removed " + gone.name + (pendingImages.length ? " - " + pendingImages.length + " still attached" : "")
-          dirty = true
-          break
-        }
         applyComposer(deleteRange(composerState(), "back"), true)
         dirty = true
         refreshPalette()

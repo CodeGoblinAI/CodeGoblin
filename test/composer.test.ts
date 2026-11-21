@@ -84,6 +84,16 @@ describe("selecting", () => {
 })
 
 describe("deleting", () => {
+  // A pasted picture is "[Image #1]" and a long paste "[Pasted ~42 lines]": one thing each, so one key takes it whole.
+  test("a token goes whole, by backspace after it or delete before it", () => {
+    const text = "look at [Image #12] and [Pasted ~42 lines #2] done"
+    expect(deleteRange(at(text, 19), "back")).toEqual({ text: "look at  and [Pasted ~42 lines #2] done", cursor: 8 })
+    expect(deleteRange(at(text, 24), "forward")).toEqual({ text: "look at [Image #12] and  done", cursor: 24 })
+    // Inside one, or by a character next to it, it is ordinary text.
+    expect(deleteRange(at(text, 18), "back").text).toBe("look at [Image #1] and [Pasted ~42 lines #2] done")
+    expect(deleteRange(at(text, 20), "back").text).toBe("look at [Image #12]and [Pasted ~42 lines #2] done")
+  })
+
   // The thing that was missing: highlight several words, press backspace, and
   // lose exactly those words rather than one character or the whole line.
   test("a selection goes first, whichever delete key it was", () => {
