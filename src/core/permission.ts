@@ -105,6 +105,16 @@ export type Ask = (tool: string, detail: string, cover: string, from?: string) =
 // A question to the user is the opposite of acting without asking.
 const HARMLESS = new Set(["read_file", "list_files", "grep", "glob", "todo_write", "skill", "task", "task_result", "question", "repo_overview", "job_output", "job_stop"])
 
+/**
+ * The browser's tools that only look at what is already open: reading the page, listing and choosing tabs,
+ * waiting for text, reading its console and network log. In "approve for me" they run, as read-only commands do,
+ * and planning lets them look; going somewhere, clicking, typing and running a script in the page still ask. A
+ * real five-step browser task asked five times in a row before this, two of them only to read the page.
+ */
+export const BROWSER_LOOKS = new Set(
+  ["take_snapshot", "list_pages", "select_page", "wait_for", "list_console_messages", "get_console_message", "list_network_requests", "get_network_request"].map((tool) => "mcp__browser__" + tool),
+)
+
 const NEWLINE = String.fromCharCode(10)
 const RETURN = String.fromCharCode(13)
 const TAB = String.fromCharCode(9)
@@ -418,7 +428,7 @@ function ownScopes(tool: string, detail: string): Scope[] {
     const key = webfetchScope(detail)
     return [{ key, words: key.startsWith("webfetch:?") ? "this exact address" : key.slice("webfetch:".length) }]
   }
-  if (tool !== "shell") return [{ key: tool, words: "every " + tool + " call" }]
+  if (tool !== "shell") return [{ key: tool, words: "every " + toolLabel(tool) + " call" }]
   const segments = segmentsOf(commandOf(detail))
   if (!segments.length) return [{ key: tool, words: "an empty command" }]
   const scopes = new Map<string, Scope>()
@@ -716,7 +726,7 @@ export class Permissions {
     // Planning refuses before anything is asked: the point is that nothing
     // changes until the plan is agreed. Looking still works - a read-only
     // command, or a page - so the plan can rest on what is actually there.
-    const onlyLooks = !this.needsConsent(tool) || tool === "webfetch" || tool === "websearch" || tool === "repo_clone" || (tool === "shell" && isReadOnlyCommand(commandOf(detail)))
+    const onlyLooks = !this.needsConsent(tool) || tool === "webfetch" || tool === "websearch" || tool === "repo_clone" || BROWSER_LOOKS.has(tool) || (tool === "shell" && isReadOnlyCommand(commandOf(detail)))
     if (this.planning && !onlyLooks) {
       return {
         allowed: false,
@@ -734,7 +744,7 @@ export class Permissions {
     const forced = rule?.action === "ask"
     if (!forced && this.mode === "full") return { allowed: true }
     // A patch that only adds and updates is an edit; one that deletes or moves files asks.
-    const harmless = tool === "write_file" || tool === "edit_file" || (tool === "apply_patch" && patchOnlyEdits(detail)) || (tool === "shell" && isReadOnlyCommand(commandOf(detail)))
+    const harmless = tool === "write_file" || tool === "edit_file" || (tool === "apply_patch" && patchOnlyEdits(detail)) || BROWSER_LOOKS.has(tool) || (tool === "shell" && isReadOnlyCommand(commandOf(detail)))
     if (!forced && this.mode === "approve" && harmless) return { allowed: true }
 
     const scopes = scopesFor(tool, detail)

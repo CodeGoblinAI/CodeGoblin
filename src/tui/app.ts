@@ -868,7 +868,7 @@ function queuedLines(text: string, width: number): string[] {
  */
 function approvalBox(asking: NonNullable<typeof pending>, cols: number, rows: number) {
   const asked = askedFor(asking.tool, asking.detail).replace(/\s+/g, " ").trim()
-  const lead = " " + (asking.from ? asking.from + " subagent: " : "") + "allow " + asking.tool
+  const lead = " " + (asking.from ? asking.from + " subagent: " : "") + "allow " + toolLabel(asking.tool)
   const worded = decisionHints(asking.tool, asking.cover)
   const choices = decisionsFor(asking.tool)
   const hints = choices.map((d) => worded[d.id])

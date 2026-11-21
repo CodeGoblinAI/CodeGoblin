@@ -1,4 +1,4 @@
-import { Permissions, DECISIONS, askedFor, type Decision, type PermissionMode } from "../core/permission"
+import { Permissions, DECISIONS, askedFor, toolLabel, type Decision, type PermissionMode } from "../core/permission"
 import type { AskUser } from "../core/question"
 
 /**
@@ -41,7 +41,8 @@ export class BrowserConsent {
           const id = sessionId + ":" + tool + ":" + ++this.asked
           this.waiting.set(id, { sessionId, tool, detail, resolve })
           // `asked` is the same readable summary the TUI shows; `detail` stays raw.
-          this.streams.get(sessionId)?.({ type: "permission", id, tool, detail, asked: askedFor(tool, detail), cover, ...(from ? { from } : {}) })
+          // `label` is the tool as a person reads it: "browser: click", not mcp__browser__click.
+          this.streams.get(sessionId)?.({ type: "permission", id, tool, label: toolLabel(tool), detail, asked: askedFor(tool, detail), cover, ...(from ? { from } : {}) })
         }),
     )
     this.permissions.set(sessionId, created)

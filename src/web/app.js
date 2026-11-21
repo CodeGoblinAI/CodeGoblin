@@ -881,6 +881,12 @@ function typedRow(display, done, existing) {
   return row
 }
 
+/** A tool as a person reads it, as the terminal shows it: an MCP tool is "browser: click", not mcp__browser__click. */
+function toolName(name) {
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(String(name || ""))
+  return mcp ? mcp[1] + ": " + mcp[2] : String(name || "")
+}
+
 function toolChip(name, args, id) {
   const stick = atBottom()
   if (thread.querySelector(".empty-hint")) thread.innerHTML = ""
@@ -891,7 +897,7 @@ function toolChip(name, args, id) {
   // longer a safe way to guess which one had just finished.
   if (id) chip.dataset.call = id
   chip.innerHTML = '<span class="spin"></span><span class="tname"></span><span class="targs"></span><span class="tage"></span>'
-  chip.querySelector(".tname").textContent = name
+  chip.querySelector(".tname").textContent = toolName(name)
   chip.querySelector(".targs").textContent = (args || "").slice(0, 70)
   chip.dataset.started = String(Date.now())
   chip.dataset.tool = name
@@ -1036,7 +1042,7 @@ function permissionPrompt(event) {
   ]).filter((choice) => event.tool !== "autonomous run" || choice.id !== "never")
   box.innerHTML =
     '<div class="ptext">Allow <strong></strong>?<span class="pdetail"></span><span class="pcover"></span></div><div class="pactions"></div>'
-  box.querySelector("strong").textContent = event.tool
+  box.querySelector("strong").textContent = event.label || toolName(event.tool)
   // A subagent's question says so: from the conversation alone a person cannot tell which agent is asking.
   if (event.from) box.querySelector(".ptext").insertAdjacentText("afterbegin", event.from + " subagent: ")
   // The server sends a readable summary (askedFor in core/permission.ts): a

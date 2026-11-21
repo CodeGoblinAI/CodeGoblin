@@ -145,6 +145,35 @@ describe("how much to ask", () => {
     expect(asked.length).toBe(risky.length + 2)
   })
 
+  // A real five-step browser task asked five times, two only to read the page it had open.
+  test("approve for me lets the browser's reading tools through; going somewhere, clicking and typing ask", async () => {
+    const asked: string[] = []
+    const permissions = new Permissions(async (tool) => { asked.push(tool); return "reject" })
+    permissions.mode = "approve"
+    for (const tool of ["take_snapshot", "list_pages", "wait_for", "list_console_messages", "get_network_request"]) {
+      expect([tool, await permissions.check("mcp__browser__" + tool, "{}")]).toEqual([tool, true])
+    }
+    expect(asked).toEqual([])
+    for (const tool of ["navigate_page", "new_page", "click", "fill", "fill_form", "type_text", "press_key", "evaluate_script", "upload_file"]) {
+      expect([tool, await permissions.check("mcp__browser__" + tool, "{}")]).toEqual([tool, false])
+    }
+    expect(await permissions.check("open_browser", JSON.stringify({ url: "https://example.com" }))).toBe(false)
+    // Asked in ask mode, as every tool is; planning lets it look but not click.
+    const ask = new Permissions(async () => "reject")
+    expect(await ask.check("mcp__browser__take_snapshot", "{}")).toBe(false)
+    const planning = new Permissions(async () => "always")
+    planning.planning = true
+    expect(await planning.check("mcp__browser__take_snapshot", "{}")).toBe(true)
+    expect(await planning.check("mcp__browser__click", "{}")).toBe(false)
+  })
+
+  test("an approval for a tool is worded with the tool as a person reads it", async () => {
+    let cover = ""
+    const permissions = new Permissions(async (_tool, _detail, words) => { cover = words ?? ""; return "reject" })
+    await permissions.check("mcp__browser__click", "{}")
+    expect(cover).toBe("every browser: click call")
+  })
+
   test("planning refuses anything that changes something, without asking, whatever the mode", async () => {
     let asked = 0
     const permissions = new Permissions(async () => { asked++; return "always" })

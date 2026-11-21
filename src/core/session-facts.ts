@@ -33,7 +33,7 @@ export type SessionFactsInput = {
 
 const MODE_WORDS: Record<string, string> = {
   ask: "ask - the user approves changes, commands and internet use",
-  approve: "approve for me - edits and read-only commands run; anything riskier asks",
+  approve: "approve for me - edits, read-only commands and reading the browser's page run; anything riskier asks",
   full: "full access - nothing asks except the rules, checkpoints and secret files",
 }
 
