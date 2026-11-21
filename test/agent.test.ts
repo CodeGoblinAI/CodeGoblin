@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import fs from "node:fs"
+import path from "node:path"
 import { runAgent, type AgentEvent } from "../src/core/agent"
 import type { Provider } from "../src/core/providers"
 
@@ -390,7 +392,7 @@ describe("showing a model a picture", () => {
   const PICTURE = { name: "shot.png", dataUrl: "data:image/png;base64,AAAA" }
 
   /** What the loop actually put in the request body. */
-  async function bodySentWith(images: boolean): Promise<any> {
+  async function bodySentWith(images: boolean, picture: { name: string; dataUrl: string; path?: string } = PICTURE): Promise<any> {
     let body: any
     globalThis.fetch = (async (_url: string, init: RequestInit) => {
       body = JSON.parse(String(init.body))
@@ -401,7 +403,7 @@ describe("showing a model a picture", () => {
       provider,
       modelId: "test-model",
       apiKey: "k",
-      messages: [{ role: "user", content: "what is this", images: [PICTURE] }],
+      messages: [{ role: "user", content: "what is this", images: [picture] }],
       root: process.cwd(),
       maxTurns: 1,
       images,
@@ -422,6 +424,26 @@ describe("showing a model a picture", () => {
     expect(content[1].text).toContain(PICTURE.name)
     expect(content[1].text).toContain("you can see directly")
     expect(content[2]).toEqual({ type: "image_url", image_url: { url: PICTURE.dataUrl } })
+  })
+
+  // A pasted screenshot was a name ("clipboard-….png") that was no file anywhere; a model asked to crop it searched
+  // the home folder for it. It is saved, and the model told where - whether or not it can see it.
+  test("a pasted picture is saved as a file, and the model is told where", async () => {
+    const { keepPasted } = await import("../src/core/pasted")
+    const png = "data:image/png;base64," + Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01]).toString("base64")
+    const kept = await keepPasted({ name: "clipboard-abc123.png", dataUrl: png })
+    expect(kept.path).toBeDefined()
+    expect(kept.path!).toContain(path.join("state", "pasted"))
+    expect(fs.readFileSync(kept.path!).subarray(0, 4).toString("latin1")).toBe("\x89PNG")
+    // A second of the same name does not overwrite the first.
+    expect((await keepPasted({ name: "clipboard-abc123.png", dataUrl: png })).path).not.toBe(kept.path)
+    // Something that is not a picture is left as it is.
+    expect((await keepPasted({ name: "x", dataUrl: "data:text/plain;base64,AAAA" })).path).toBeUndefined()
+
+    const seen = (await bodySentWith(true, kept)).messages.find((message: { role: string }) => message.role === "user").content[1].text
+    expect(seen).toContain("also saved as " + kept.path)
+    const told = (await bodySentWith(false, kept)).messages.find((message: { role: string }) => message.role === "user").content
+    expect(told).toContain("also saved as " + kept.path)
   })
 
   test("a model that cannot see is told one was attached, and not sent it", async () => {

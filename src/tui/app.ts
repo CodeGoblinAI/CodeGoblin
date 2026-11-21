@@ -25,6 +25,7 @@ import { carryOn, errorLine, errorText, farewell, logEntry, writeCrash } from ".
 import { isLiveCommand } from "./live-commands"
 import { footerHeight, formatStatusBar } from "./layout"
 import { copyText, ctrlCAction, dialogEscAt, dialogRowAt, insideDialog, readClipboardImage } from "./interaction"
+import { keepPasted } from "../core/pasted"
 import { activateCatalog, addressNotices, refreshCatalog, refreshExperientialModels, refreshLiveModels, refreshRefuselessModels, selectionsByKind, selectionsOfKind } from "../core/providers"
 import { apiKey as storedKey } from "../core/auth"
 
@@ -1893,7 +1894,8 @@ async function attachClipboardImage(fromPaste = false) {
   status = "reading the clipboard…"
   render()
   try {
-    const picture = await readClipboardImage()
+    // Kept as a file too, so a tool that needs one (crop, zoom, a script) can be pointed at it.
+    const picture = await keepPasted(await readClipboardImage())
     pendingImages.push(picture)
     status = "attached " + picture.name + " - sends with the next message; backspace in an empty prompt removes it" + (acceptsImages(selection) ? "" : " (this model cannot see images; pick a vision model)")
   } catch (error) {

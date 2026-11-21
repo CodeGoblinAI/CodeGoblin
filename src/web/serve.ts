@@ -11,6 +11,7 @@ import path from "node:path"
 import { ASSETS } from "./assets"
 import { compactConversation, localChatMessages, runAgent, type Message } from "../core/agent"
 import { idleCompaction, idleNote } from "../core/idle-compact"
+import { keepPasted } from "../core/pasted"
 import { cliStatuses } from "../core/cli-status"
 import { isLocalChat } from "../core/local-provider"
 import { findEngine, ownedModelsDir } from "../core/local-runtime"
@@ -1235,10 +1236,11 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
 
     // Pictures arrive two ways and mean the same thing once they are here:
     // attached in the page, or @mentioned by path like any other file.
-    const pasted = (body.images ?? [])
+    // Kept as files too, so a tool that needs one (crop, zoom, a script) can be pointed at it.
+    const pasted = await Promise.all((body.images ?? [])
       .filter((image) => typeof image?.dataUrl === "string" && image.dataUrl.startsWith("data:image/"))
       .slice(0, 10)
-      .map((image) => ({ name: String(image.name ?? "image"), dataUrl: String(image.dataUrl) }))
+      .map((image) => keepPasted({ name: String(image.name ?? "image"), dataUrl: String(image.dataUrl) })))
     const images = [...pasted, ...mentioned.images]
     // Attached text files go to the model as their contents, after what was typed.
     let budget = 2_000_000

@@ -52,7 +52,8 @@ export type ToolCall = { id: string; name: string; args: string }
  * file can hold: a path would go stale the moment the file moved, and a
  * conversation reopened next week should still show what it was asked about.
  */
-export type Attachment = { name: string; dataUrl: string }
+/** A picture sent with a message. `path`: where a pasted one was also saved, for a tool that needs the file. */
+export type Attachment = { name: string; dataUrl: string; path?: string }
 
 export type Message = {
   role: Role
@@ -200,6 +201,13 @@ const wire = (messages: Message[], memory?: string, images = false, instructions
   return finish(sent, memory, instructions)
 }
 
+/** Where pasted pictures were saved, for when the file itself is needed (cropping, zooming, a script). */
+const savedAt = (attached: Attachment[]) => {
+  const saved = attached.filter((image) => image.path)
+  if (!saved.length) return ""
+  return ` (pasted ${saved.length === 1 ? "picture" : "pictures"} also saved as ${saved.map((image) => image.path).join(", ")}, if a tool needs the file)`
+}
+
 const shape = (message: Message, images: boolean) => {
     const { role, images: attached, tool_calls, tool_call_id } = message
     const content = continuationContent(message)
@@ -213,7 +221,7 @@ const shape = (message: Message, images: boolean) => {
           ...(content ? [{ type: "text", text: content }] : []),
           // Named, and said to be in view: with tools on hand DeepSeek V4.1 Flash went off to open "@swatch.png"
           // with the shell (three approvals) instead of looking at the picture it had been sent.
-          { type: "text", text: `(${attached.map((image) => image.name).join(", ")}: attached below as ${attached.length === 1 ? "an image" : "images"} you can see directly - no need to open the file)` },
+          { type: "text", text: `(${attached.map((image) => image.name).join(", ")}: attached below as ${attached.length === 1 ? "an image" : "images"} you can see directly - no need to open the file)` + savedAt(attached) },
           ...attached.map((image) => ({ type: "image_url", image_url: { url: image.dataUrl } })),
         ],
         tool_calls,
@@ -231,7 +239,7 @@ const shape = (message: Message, images: boolean) => {
           content +
           String.fromCharCode(10, 10) +
           `(${attached.length === 1 ? "an image was" : "images were"} attached - ${names} - ` +
-          `but this model cannot see images, so it has not been sent)`,
+          `but this model cannot see images, so it has not been sent)` + savedAt(attached),
         tool_calls,
         tool_call_id,
       }
