@@ -332,7 +332,7 @@
 </aside>
 
 <main>
-  <nav class="layout-controls"><button id="sessions-toggle" class="icon square" type="button" aria-expanded="true" title="Show or hide conversations" aria-label="Sessions"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/></svg></button><span id="session-title"></span><span id="session-loading" role="status" hidden>Loading conversation…</span><span id="usage-readout">Usage unavailable until a response</span><button id="activity-toggle" class="icon square" type="button" aria-expanded="false" title="Show or hide activity and changes" aria-label="Activity"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M10 2.5v11"/></svg></button></nav>
+  <nav class="layout-controls"><button id="sessions-toggle" class="icon square" type="button" aria-expanded="true" title="Show or hide conversations" aria-label="Sessions"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/></svg></button><span id="session-title"></span><span id="session-loading" role="status" hidden>Loading conversation…</span><span id="usage-readout">Usage unavailable until a response</span><button id="browser-toggle" class="icon square" type="button" aria-expanded="false" aria-controls="browser-panel" title="Show or hide the browser" aria-label="Browser"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><path d="M1.7 8h12.6M8 1.7c-2.2 2.4-2.2 10.2 0 12.6M8 1.7c2.2 2.4 2.2 10.2 0 12.6"/></svg></button><button id="activity-toggle" class="icon square" type="button" aria-expanded="false" title="Show or hide activity and changes" aria-label="Activity"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M10 2.5v11"/></svg></button></nav>
   <div class="thread" id="thread"></div>
   <section id="terminal-panel" aria-label="Terminal" hidden>
     <div class="term-bar"><span class="term-title">Terminal</span><span class="term-cwd"></span><button type="button" class="icon" id="terminal-close" title="Close the terminal (Ctrl+`)">Close</button></div>
@@ -379,6 +379,24 @@
   </div>
 </main>
 
+<!-- The browser beside the conversation: a live picture of a Chrome CG-Next runs, which you and the model both drive. -->
+<section class="browser" id="browser-panel" aria-label="Browser" hidden>
+  <div class="bp-resize" id="bp-resize" title="Drag to resize" aria-hidden="true"></div>
+  <div class="bp-tabs" id="bp-tabs"></div>
+  <form class="bp-nav" id="bp-nav">
+    <button type="button" class="icon" id="bp-back" title="Back" aria-label="Back">&#8592;</button>
+    <button type="button" class="icon" id="bp-forward" title="Forward" aria-label="Forward">&#8594;</button>
+    <button type="button" class="icon" id="bp-reload" title="Reload" aria-label="Reload">&#8635;</button>
+    <input id="bp-url" type="text" spellcheck="false" autocomplete="off" aria-label="Address" placeholder="Search or type an address" />
+    <button type="button" class="icon" id="bp-close" title="Close the browser (ends its Chrome)" aria-label="Close the browser">&#215;</button>
+  </form>
+  <div class="bp-view" id="bp-view" tabindex="0" aria-label="Page - click to use it">
+    <img id="bp-screen" alt="" draggable="false" />
+    <div class="bp-status" id="bp-status"></div>
+    <div class="bp-dialog" id="bp-dialog" hidden></div>
+  </div>
+</section>
+
 <section class="activity" aria-label="Activity">
   <div class="act-head"><span class="pill" id="act-state">Idle</span> <button id="review-diff" type="button">Review diff</button></div>
   <div class="act-section" id="act-plan" hidden>
@@ -412,6 +430,29 @@
     body.home .palette { bottom: auto; top: 100%; max-height: 42vh; }
   }
   body.hide-sessions > aside, body.hide-activity > .activity { display: none; }
+  section.browser { position: relative; width: var(--browser-width, 46vw); min-width: 320px; max-width: 75vw; flex-shrink: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); }
+  section.browser[hidden] { display: none; }
+  .bp-resize { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; }
+  .bp-tabs { display: flex; gap: 2px; padding: 6px 8px 0; overflow-x: auto; min-height: 30px; align-items: flex-end; }
+  .bp-tab { display: flex; align-items: center; gap: 6px; max-width: 200px; padding: 5px 8px; border: 1px solid var(--line); border-bottom: 0; border-radius: 7px 7px 0 0; background: transparent; color: var(--muted); font: 12px var(--font); cursor: pointer; }
+  .bp-tab.on { background: var(--bg); color: var(--text); }
+  .bp-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bp-tab b { font-weight: 400; opacity: .6; padding: 0 2px; }
+  .bp-tab b:hover { opacity: 1; }
+  .bp-new { padding: 4px 9px; border: 0; background: transparent; color: var(--muted); font-size: 15px; cursor: pointer; }
+  .bp-nav { display: flex; gap: 4px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--bg); }
+  .bp-nav .icon { min-width: 28px; height: 28px; font-size: 15px; }
+  #bp-url { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); font: 12.5px var(--font); }
+  .bp-view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #fff; outline: none; }
+  /* A thin line says keys now go to the page. */
+  .bp-view:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--goblin) 70%, transparent); }
+  #bp-screen { width: 100%; height: 100%; object-fit: contain; object-position: top left; display: block; user-select: none; }
+  .bp-status { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; padding: 20px; text-align: center; background: var(--bg); color: var(--muted); font-size: 13px; }
+  .bp-status:empty { display: none; }
+  .bp-status button { padding: 6px 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); cursor: pointer; }
+  .bp-dialog { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); width: min(420px, 90%); padding: 14px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); box-shadow: 0 8px 30px #0008; font-size: 13px; }
+  .bp-dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+  @media(max-width: 650px) { section.browser { position: fixed; top: var(--layout-header-height, 45px); right: 0; bottom: 0; z-index: 30; width: 100vw; max-width: 100vw; min-width: 0; } .bp-resize { display: none; } }
   #panel-backdrop { position: fixed; inset: var(--layout-header-height, 45px) 0 0; z-index: 20; background: #0008; border: 0; }
   :focus-visible { outline: 2px solid var(--goblin); outline-offset: 2px; }
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: 12px; width: min(560px, 92vw); max-height: 80vh; overflow: auto; }

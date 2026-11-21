@@ -41,13 +41,22 @@ export const BROWSER_TOOLS = [
   "evaluate_script", "list_console_messages", "get_console_message", "list_network_requests", "get_network_request",
 ]
 
-export type BrowserMode = "own" | "mine"
+/** own: a Chrome of its own; mine: the person's open Chrome; panel: the web app's browser panel (web/browser-panel.ts). */
+export type BrowserMode = "own" | "mine" | "panel"
 
 export function browserProfileDir(): string {
   return path.join(Global.Path.state, "browser-profile")
 }
 
-export function browserServer(mode: BrowserMode, profileDir: string = browserProfileDir()): McpServer {
+/** The panel's Chrome, already running: the server connects to it rather than starting one. */
+export function panelBrowserServer(browserUrl: string): McpServer {
+  const own = browserServer("own")
+  const command = own.type === "local" ? own.command : []
+  const at = command.indexOf("--userDataDir")
+  return { ...own, command: [...command.slice(0, at), "--browserUrl", browserUrl] } as McpServer
+}
+
+export function browserServer(mode: Exclude<BrowserMode, "panel">, profileDir: string = browserProfileDir()): McpServer {
   return {
     type: "local",
     command: [
@@ -73,7 +82,7 @@ export function browserMode(manager: McpManager): BrowserMode | undefined {
   // Ours is known by its package; a server of the person's own under the same name is not touched.
   const status = manager.statuses().find((server) => server.name === BROWSER_SERVER && server.target.includes(BROWSER_PACKAGE))
   if (!status) return undefined
-  return status.target.includes("--autoConnect") ? "mine" : "own"
+  return status.target.includes("--autoConnect") ? "mine" : status.target.includes("--browserUrl") ? "panel" : "own"
 }
 
 export const BROWSER_USAGE =
@@ -84,7 +93,7 @@ export const BROWSER_USAGE =
 export function browserStatus(manager: McpManager): string {
   const status = browserMode(manager) ? manager.statuses().find((server) => server.name === BROWSER_SERVER) : undefined
   if (!status) return "browser: off. " + BROWSER_USAGE
-  const which = browserMode(manager) === "mine" ? "your own Chrome" : "a separate Chrome"
+  const which = browserMode(manager) === "mine" ? "your own Chrome" : browserMode(manager) === "panel" ? "the browser panel" : "a separate Chrome"
   if (status.status === "connected") return `browser: on, ${which}, ${status.tools.length} tools. /browser off closes it.`
   if (status.status === "connecting") return `browser: starting (${which})...`
   return `browser: not running (${which}) - ${explain(status.error)}`
@@ -101,7 +110,7 @@ function explain(error: string | undefined): string {
  * Turns the browser on (one way or the other) or off, and says what happened.
  * Switching ways closes the first before starting the second.
  */
-export async function switchBrowser(manager: McpManager, mode: BrowserMode | "off"): Promise<string> {
+export async function switchBrowser(manager: McpManager, mode: Exclude<BrowserMode, "panel"> | "off"): Promise<string> {
   const was = browserMode(manager)
   if (mode === "off") {
     if (!was) return "browser: already off."

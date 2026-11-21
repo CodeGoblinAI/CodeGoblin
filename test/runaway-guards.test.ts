@@ -89,10 +89,12 @@ describe("the model is told about its own session", () => {
 
   // A model that did not know /browser existed hand-built a Chrome connection for forty minutes.
   test("whether a browser is connected is said, and how the user turns one on", () => {
-    const off = sessionFacts({ provider: priced, modelId: "pricey", root: "C:/proj", browser: false })
+    const off = sessionFacts({ provider: priced, modelId: "pricey", root: "C:/proj", browser: "command" })
     expect(off).toContain("/browser on")
     expect(off).toContain("/browser mine")
-    expect(sessionFacts({ provider: priced, modelId: "pricey", root: "C:/proj", browser: true })).toContain("Browser: connected - drive it with the mcp__browser__* tools")
+    // In the web app the panel is one call away.
+    expect(sessionFacts({ provider: priced, modelId: "pricey", root: "C:/proj", browser: "panel" })).toContain("open_browser opens the browser panel")
+    expect(sessionFacts({ provider: priced, modelId: "pricey", root: "C:/proj", browser: "connected" })).toContain("Browser: connected - drive it with the mcp__browser__* tools")
     expect(sessionFacts({ provider: priced, modelId: "pricey", root: "C:/proj" })).not.toContain("Browser:")
   })
 })

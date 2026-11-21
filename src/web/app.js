@@ -558,9 +558,13 @@ function showUsage(value) {
     ? "usage unknown" + compactCtx
     : `${used.dollars === undefined ? "sub" : "$" + used.dollars.toFixed(4) + (used.unpriced ? "+" : "")}${compactCtx}`
   el.title = full
-  el.textContent = window.innerWidth < 720 ? compact : full
+  // The whole of it where it fits, the short form where it does not: the header holds more or less beside it
+  // (the browser panel open narrows this column), so a fixed window width was the wrong test.
+  el.textContent = full
+  if (window.innerWidth < 720 || el.scrollWidth > el.clientWidth + 1) el.textContent = compact
 }
 window.addEventListener("resize", () => { if (sessionUsage) showUsage(sessionUsage) })
+new ResizeObserver(() => { if (sessionUsage) showUsage(sessionUsage) }).observe(document.querySelector(".layout-controls"))
 let busy = false
 // What was asked for while a turn was running, in the order it was asked. Each runs once the turn before it
 // has finished - a second message used to replace the first.
@@ -2533,8 +2537,11 @@ async function runCommand(text) {
 
   if (name === "/browser") {
     const verb = argument.toLowerCase()
-    const mode = verb === "on" || verb === "own" ? "own" : verb === "mine" || verb === "off" ? verb : ""
-    if (verb && verb !== "status" && !mode) { note("Use /browser, /browser on, /browser mine or /browser off."); return true }
+    // Here the browser is the panel beside the conversation; /browser mine still attaches to your own Chrome.
+    if (!verb || verb === "on" || verb === "own") { bpOpen(true); return true }
+    if (verb === "off") bpHide()
+    const mode = verb === "mine" || verb === "off" ? verb : ""
+    if (verb !== "status" && !mode) { note("Use /browser, /browser on, /browser mine or /browser off."); return true }
     if (mode && mode !== "off") note("Starting the browser - the first time downloads it…")
     const data = await fetch("/api/browser", mode ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode }) } : { cache: "no-store" }).then((r) => r.json()).catch(() => null)
     note(data?.message || "The browser could not be reached.")
@@ -3088,6 +3095,7 @@ async function submit() {
           toolArgsByCall.set(event.id, event.args)
           runningTools.push(event.name)
           renderActivity()
+          bpFollowTool(event.name)
         }
         if (event.type === "tool_output") { toolPrinted(event.id, event.text); continue }
         if (event.type === "attached") note("attached " + event.files.join(", "))
@@ -4084,6 +4092,194 @@ function noteChange(name, args, result) {
   const counts = /\+(\d+)\s*-(\d+)/.exec(result || "")
   changedFiles.set(path, counts ? "+" + counts[1] + " -" + counts[2] : "written")
 }
+
+// --- the browser panel --------------------------------------------------------------------------------------
+// A Chrome the app runs without a window, shown here as a live picture of its page (serve.ts, browser-panel.ts).
+// Clicks, the wheel and keys typed with the picture focused go to the page; the model drives the same page with
+// its browser tools, so what it does is seen as it does it, and you can take over - sign in, pass a check.
+const bp = {
+  panel: document.getElementById("browser-panel"),
+  toggle: document.getElementById("browser-toggle"),
+  view: document.getElementById("bp-view"),
+  screen: document.getElementById("bp-screen"),
+  status: document.getElementById("bp-status"),
+  tabs: document.getElementById("bp-tabs"),
+  url: document.getElementById("bp-url"),
+  dialog: document.getElementById("bp-dialog"),
+  socket: null,
+  state: { state: "off", tabs: [] },
+  frame: { width: 1, height: 1 },
+  lastMove: 0,
+  sizeTimer: 0,
+}
+const bpStore = (key, value) => { try { if (value === undefined) return localStorage.getItem(key); localStorage.setItem(key, value) } catch { return null } }
+try { const width = Number(bpStore("cg-browser-width")); if (width >= 320) bp.panel.style.setProperty("--browser-width", width + "px") } catch {}
+
+function bpSend(message) { if (bp.socket?.readyState === WebSocket.OPEN) bp.socket.send(JSON.stringify(message)) }
+
+function bpConnect(start) {
+  if (bp.socket && bp.socket.readyState <= WebSocket.OPEN) { if (start) bpSend({ t: "start" }); return }
+  const socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/browser/live")
+  bp.socket = socket
+  socket.onopen = () => { bpResize(true); if (start) bpSend({ t: "start" }) }
+  socket.onmessage = (event) => {
+    let message
+    try { message = JSON.parse(event.data) } catch { return }
+    if (message.t === "frame") {
+      bp.frame = { width: message.width || 1, height: message.height || 1 }
+      bp.screen.src = "data:image/jpeg;base64," + message.data
+    } else if (message.t === "state") { bp.state = message; bpRender() }
+  }
+  socket.onclose = () => { if (bp.socket === socket) bp.socket = null }
+}
+
+function bpOpen(start = true) {
+  bp.panel.hidden = false
+  bp.toggle.setAttribute("aria-expanded", "true")
+  bpStore("cg-browser-open", "true")
+  bpConnect(start)
+  bpRender()
+}
+
+function bpHide() {
+  bp.panel.hidden = true
+  bp.toggle.setAttribute("aria-expanded", "false")
+  bpStore("cg-browser-open", "false")
+}
+
+function bpRender() {
+  const { state, error, tabs, shown, url, dialog } = bp.state
+  bp.status.textContent = ""
+  if (state !== "on") {
+    const line = document.createElement("div")
+    line.textContent = state === "starting" ? "Starting Chrome…" : state === "failed" ? "The browser stopped: " + (error || "it closed") : "The browser is closed."
+    bp.status.appendChild(line)
+    if (state !== "starting") {
+      const again = document.createElement("button")
+      again.type = "button"
+      again.textContent = state === "failed" ? "Start it again" : "Open the browser"
+      again.onclick = () => bpConnect(true)
+      bp.status.appendChild(again)
+    }
+    bp.screen.removeAttribute("src")
+  }
+  bp.tabs.textContent = ""
+  for (const tab of tabs || []) {
+    const button = document.createElement("button")
+    button.type = "button"
+    button.className = "bp-tab" + (tab.id === shown ? " on" : "")
+    button.title = tab.url
+    const label = document.createElement("span")
+    label.textContent = tab.title || "New tab"
+    const close = document.createElement("b")
+    close.textContent = "×"
+    close.title = "Close this tab"
+    close.onclick = (event) => { event.stopPropagation(); bpSend({ t: "closeTab", id: tab.id }) }
+    button.append(label, close)
+    button.onclick = () => bpSend({ t: "tab", id: tab.id })
+    bp.tabs.appendChild(button)
+  }
+  if (state === "on") {
+    const add = document.createElement("button")
+    add.type = "button"
+    add.className = "bp-new"
+    add.textContent = "+"
+    add.title = "New tab"
+    add.onclick = () => bpSend({ t: "newTab" })
+    bp.tabs.appendChild(add)
+  }
+  if (document.activeElement !== bp.url) bp.url.value = url && url !== "about:blank" ? url : ""
+  bp.dialog.hidden = !dialog
+  bp.dialog.textContent = ""
+  if (dialog) {
+    const text = document.createElement("div")
+    text.textContent = (dialog.type === "beforeunload" ? "Leave this page? " : "") + dialog.message
+    const answer = dialog.type === "prompt" ? Object.assign(document.createElement("input"), { type: "text" }) : null
+    const row = document.createElement("div")
+    row.className = "row"
+    const choice = (label, accept) => Object.assign(document.createElement("button"), { type: "button", textContent: label, onclick: () => bpSend({ t: "dialog", accept, ...(answer ? { text: answer.value } : {}) }) })
+    row.append(...(dialog.type === "alert" ? [choice("OK", true)] : [choice("Cancel", false), choice("OK", true)]))
+    bp.dialog.append(text, ...(answer ? [answer] : []), row)
+  }
+}
+
+/** The page is laid out at the panel's own size, so the picture is 1:1 and a click lands where it was made. */
+function bpResize(now) {
+  clearTimeout(bp.sizeTimer)
+  const send = () => { if (!bp.panel.hidden) bpSend({ t: "resize", width: bp.view.clientWidth, height: bp.view.clientHeight }) }
+  if (now) send()
+  else bp.sizeTimer = setTimeout(send, 150)
+}
+new ResizeObserver(() => bpResize(false)).observe(bp.view)
+
+/** A point on the picture as a point on the page. */
+function bpPoint(event) {
+  const box = bp.screen.getBoundingClientRect()
+  const scale = Math.min(box.width / bp.frame.width, box.height / bp.frame.height) || 1
+  return { x: Math.round((event.clientX - box.left) / scale), y: Math.round((event.clientY - box.top) / scale) }
+}
+const bpModifiers = (event) => (event.altKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 4 : 0) | (event.shiftKey ? 8 : 0)
+const BP_BUTTONS = ["left", "middle", "right"]
+
+bp.screen.addEventListener("mousedown", (event) => {
+  event.preventDefault()
+  bp.view.focus()
+  bpSend({ t: "mouse", type: "mousePressed", ...bpPoint(event), button: BP_BUTTONS[event.button] || "left", buttons: event.buttons, clickCount: event.detail || 1, modifiers: bpModifiers(event) })
+})
+bp.screen.addEventListener("mouseup", (event) => {
+  bpSend({ t: "mouse", type: "mouseReleased", ...bpPoint(event), button: BP_BUTTONS[event.button] || "left", buttons: event.buttons, clickCount: event.detail || 1, modifiers: bpModifiers(event) })
+})
+bp.screen.addEventListener("mousemove", (event) => {
+  // Hovers matter (menus open on them) but not sixty times a second.
+  if (Date.now() - bp.lastMove < (event.buttons ? 16 : 50)) return
+  bp.lastMove = Date.now()
+  bpSend({ t: "mouse", type: "mouseMoved", ...bpPoint(event), button: event.buttons ? "left" : "none", buttons: event.buttons, modifiers: bpModifiers(event) })
+})
+bp.screen.addEventListener("contextmenu", (event) => event.preventDefault())
+bp.view.addEventListener("wheel", (event) => {
+  event.preventDefault()
+  bpSend({ t: "wheel", ...bpPoint(event), dx: event.deltaX, dy: event.deltaY })
+}, { passive: false })
+for (const type of ["keydown", "keyup"]) {
+  bp.view.addEventListener(type, (event) => {
+    // Paste is left to the paste event, which carries the text.
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") return
+    event.preventDefault()
+    bpSend({ t: "key", type: type === "keydown" ? "keyDown" : "keyUp", key: event.key, code: event.code, keyCode: event.keyCode, modifiers: bpModifiers(event) })
+  })
+}
+bp.view.addEventListener("paste", (event) => {
+  const text = event.clipboardData?.getData("text/plain")
+  if (text) { event.preventDefault(); bpSend({ t: "text", text }) }
+})
+
+document.getElementById("bp-nav").addEventListener("submit", (event) => {
+  event.preventDefault()
+  bpSend({ t: "navigate", url: bp.url.value })
+  bp.view.focus()
+})
+document.getElementById("bp-back").onclick = () => bpSend({ t: "back" })
+document.getElementById("bp-forward").onclick = () => bpSend({ t: "forward" })
+document.getElementById("bp-reload").onclick = () => bpSend({ t: "reload" })
+document.getElementById("bp-close").onclick = () => { bpSend({ t: "stop" }); bpHide() }
+bp.toggle.onclick = () => (bp.panel.hidden ? bpOpen(true) : bpHide())
+
+// Drag the left edge to make it wider or narrower; the width is kept for next time.
+document.getElementById("bp-resize").addEventListener("mousedown", (event) => {
+  event.preventDefault()
+  const startX = event.clientX
+  const startWidth = bp.panel.getBoundingClientRect().width
+  const move = (moved) => bp.panel.style.setProperty("--browser-width", Math.max(320, startWidth + startX - moved.clientX) + "px")
+  const up = () => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); bpStore("cg-browser-width", String(Math.round(bp.panel.getBoundingClientRect().width))); bpResize(true) }
+  document.addEventListener("mousemove", move)
+  document.addEventListener("mouseup", up)
+})
+
+/** The model reaching for the browser opens the panel, so what it does there is in view. */
+function bpFollowTool(name) {
+  if (name === "open_browser" || String(name).startsWith("mcp__browser__")) { if (bp.panel.hidden) bpOpen(false); else bpConnect(false) }
+}
+if (bpStore("cg-browser-open") === "true") bpOpen(true)
 
 // --- voice input ------------------------------------------------------------------------------------------
 // Click the microphone (or hold Space in an empty prompt) and speak; the words land in the prompt box to be

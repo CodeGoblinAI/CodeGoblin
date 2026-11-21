@@ -57,7 +57,8 @@ import { DECISIONS, MODES, Permissions, askedFor, refusalLabel, type Decision, t
 import { runTypedCommand, typedCommand } from "../core/user-shell"
 import { BrowserConsent } from "./consent"
 import { McpManager, withoutServers } from "../core/mcp"
-import { browserMode, browserStatus, switchBrowser } from "../core/browser"
+import { BROWSER_SERVER, browserMode, browserStatus, panelBrowserServer, switchBrowser } from "../core/browser"
+import { BrowserPanel, addressFor } from "./browser-panel"
 import { loadRecentCommands, noteCommandUse } from "../core/command-rank"
 import { SubagentManager, agentMention, listAgents, selectedAgent, agentSelection, type SubagentContext } from "../core/subagents"
 import { configPath, checkpointEvery, idleCompactMin } from "../core/config"
@@ -147,6 +148,74 @@ function withMode(permissions: Permissions, body: { mode?: string; planning?: bo
  * connected in the background from startup. /mcp says how each is doing.
  */
 const mcp = McpManager.fromConfig()
+
+/**
+ * The browser panel: one Chrome beside every conversation of this server (web/browser-panel.ts). The model drives it
+ * through the DevTools MCP server, connected to that Chrome; when the Chrome goes - closed, or it crashed - so do
+ * the model's browser tools.
+ */
+const panel = new BrowserPanel()
+panel.onState = (state) => {
+  if ((state === "off" || state === "failed") && browserMode(mcp) === "panel") void mcp.remove(BROWSER_SERVER).catch(() => {})
+}
+
+/**
+ * Opens the panel's Chrome and connects the model's browser tools to it. Says how it went. A second call while the
+ * tools are still connecting (the panel opened by hand, then the model asking) waits for the same connection.
+ */
+let connectingTools: Promise<string | undefined> | undefined
+async function openPanel(url?: string): Promise<string> {
+  await panel.start()
+  if (browserMode(mcp) !== "panel" && !connectingTools) {
+    connectingTools = (async () => {
+      // /browser on or mine gives way: one browser for the model, and this is the one the person can see.
+      if (browserMode(mcp)) await mcp.remove(BROWSER_SERVER)
+      else if (mcp.clients.some((client) => client.name === BROWSER_SERVER)) return "the panel is open, but an MCP server of your own is called browser, so the model's browser tools are that one's - /mcp shows it"
+      await mcp.add(BROWSER_SERVER, panelBrowserServer(panel.browserUrl()!))
+      return undefined
+    })().finally(() => { connectingTools = undefined })
+  }
+  const problem = connectingTools ? await connectingTools : undefined
+  if (problem) return problem
+  if (url) await panel.navigate(url)
+  return browserStatus(mcp)
+}
+
+/** Offered to the model while the panel is not open: the browser is one call away rather than a command to type. */
+const OPEN_BROWSER = {
+  type: "function" as const,
+  function: {
+    name: "open_browser",
+    description:
+      "Open the browser panel beside the conversation: a Chrome the user can see and use, with its own profile (sites " +
+      "signed in to there stay signed in). Use it when a task needs a page driven - clicking, filling forms, signing in, " +
+      "what a script renders - not to read a page, which webfetch does. Its tools (mcp__browser__*) are yours from your next step.",
+    parameters: { type: "object", properties: { url: { type: "string", description: "A page to open first." } } },
+  },
+}
+
+/** The model's MCP tools, with open_browser among them while the panel is not open. */
+function withBrowserPanel(base: McpManager): McpManager {
+  const open = () => browserMode(mcp) === "panel" && mcp.statuses().some((server) => server.name === BROWSER_SERVER && server.status === "connected")
+  return Object.assign(Object.create(base) as McpManager, {
+    schema: () => (open() ? base.schema() : [OPEN_BROWSER, ...base.schema()]),
+    // Still answered once open, to open a page in it: a model that calls it again should not be told it does not exist.
+    has: (name: string) => name === "open_browser" || base.has(name),
+    call: async (name: string, args: unknown) => {
+      if (name !== "open_browser") return base.call(name, args)
+      const url = typeof (args as { url?: unknown })?.url === "string" ? String((args as { url: string }).url) : undefined
+      try {
+        const said = await openPanel(url)
+        if (browserMode(mcp) !== "panel" || !/^browser: on/.test(said)) return "error: " + said
+        return `The browser panel is open beside the conversation${url ? " on " + addressFor(url) : ""}, and the user can see and use it. ` +
+          "Its tools (mcp__browser__*) are yours from your next step: take_snapshot reads the page, click and fill act on its elements. " +
+          "If a page asks the user to sign in or prove they are human, ask them to do it in the panel."
+      } catch (error) {
+        return "error: the browser panel could not open: " + (error instanceof Error ? error.message : String(error))
+      }
+    },
+  })
+}
 // Experiential Labs' list changes often; read it live once, without holding up startup.
 void refreshExperientialModels()
 void refreshRefuselessModels(undefined, apiKey("refuseless"))
@@ -371,6 +440,12 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     if (server?.upgrade(request, { data: { cwd: root, cols, rows, reserved: true } as TerminalSocket["data"] & { cols: number; rows: number } })) return undefined
     releaseTerminal()
     return json({ error: "a terminal needs a WebSocket" }, 400)
+  }
+  // The browser panel's picture and input: a WebSocket from this page only, as the terminal's is.
+  if (url.pathname === "/api/browser/live") {
+    if (!sameOrigin(request, url) || !request.headers.get("origin")) return json({ error: "refused: local same-origin requests only" }, 403)
+    if (server?.upgrade(request, { data: { cwd: root, browser: true } as TerminalSocket["data"] & { browser: true } })) return undefined
+    return json({ error: "the browser panel needs a WebSocket" }, 400)
   }
   if (VENDOR[url.pathname]) {
     const entry = VENDOR[url.pathname]!
@@ -598,12 +673,17 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     const body = (await request.json().catch(() => ({}))) as { value?: unknown }
     return json({ recentCommands: typeof body.value === "string" ? noteCommandUse(body.value) : loadRecentCommands() })
   }
-  // /browser: status, or on (own profile) / mine (the person's Chrome) / off, for this run of the server.
+  // /browser: status, or on (here: the panel) / mine (the person's Chrome) / off, for this run of the server.
   if (url.pathname === "/api/browser") {
     if (request.method === "GET") return json({ message: browserStatus(mcp), mode: browserMode(mcp) ?? "off" })
     if (request.method === "POST") {
       const body = (await request.json().catch(() => ({}))) as { mode?: unknown }
-      if (body.mode !== "own" && body.mode !== "mine" && body.mode !== "off") return json({ message: "usage: /browser, /browser on, /browser mine or /browser off" }, 400)
+      if (body.mode !== "own" && body.mode !== "mine" && body.mode !== "off" && body.mode !== "panel") return json({ message: "usage: /browser, /browser on, /browser mine or /browser off" }, 400)
+      if (body.mode === "panel" || body.mode === "own") {
+        try { return json({ message: await openPanel(), mode: browserMode(mcp) ?? "off", panel: true }) } catch (error) { return json({ message: "the browser panel could not open: " + (error instanceof Error ? error.message : String(error)), mode: "off" }) }
+      }
+      if (body.mode === "off" && panel.state !== "off") panel.stop()
+      if (body.mode === "off" && !browserMode(mcp)) return json({ message: "browser: off.", mode: "off" })
       return json({ message: await switchBrowser(mcp, body.mode), mode: browserMode(mcp) ?? "off" })
     }
   }
@@ -1365,7 +1445,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
             // Offered only with /boost - or while subagents started under it are still out.
             subagents: !profile?.tools && (body.boost === true || subagents.running().length) ? subagents : undefined,
             tools: profile?.tools,
-            extraTools: withoutServers(mcp, session.mcpOff ?? []),
+            extraTools: withBrowserPanel(withoutServers(mcp, session.mcpOff ?? [])),
             askUser,
             memory: await memory.recall({ project: root, session: session.id }),
             // Servers that are configured but down are named, so the model says so
@@ -1473,11 +1553,25 @@ for (const port of [4400, 4401, 4402, 4403, 0]) {
       fetch: handle as (request: Request, server: Bun.Server<TerminalSocket["data"]>) => Promise<Response>,
       websocket: {
         open(socket) {
-          const size = socket.data as TerminalSocket["data"] & { cols?: number; rows?: number }
+          const size = socket.data as TerminalSocket["data"] & { cols?: number; rows?: number; browser?: boolean }
+          if (size.browser) { panel.addViewer(socket as unknown as { send: (text: string) => void }); return }
           startTerminal(socket as unknown as TerminalSocket, size.cols, size.rows)
         },
-        message(socket, message) { terminalMessage(socket as unknown as TerminalSocket, message as string) },
-        close(socket) { endTerminal(socket as unknown as TerminalSocket) },
+        message(socket, message) {
+          if ((socket.data as { browser?: boolean }).browser) {
+            const text = String(message)
+            // Opening it from the panel connects the model's tools too; closing it ends Chrome.
+            if (text === '{"t":"start"}') void openPanel().catch(() => {})
+            else if (text === '{"t":"stop"}') panel.stop()
+            else void panel.message(text)
+            return
+          }
+          terminalMessage(socket as unknown as TerminalSocket, message as string)
+        },
+        close(socket) {
+          if ((socket.data as { browser?: boolean }).browser) { panel.removeViewer(socket as unknown as { send: (text: string) => void }); return }
+          endTerminal(socket as unknown as TerminalSocket)
+        },
       },
     })
     break
@@ -1498,6 +1592,7 @@ console.log(`CodeGoblin web -> http://localhost:${server.port}  (loopback only)`
 // MCP servers started as child processes go when this server does.
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
-    void Promise.all([mcp.close(), ...[...codexLogins.values(), ...cursorLogins.values()].map((login) => login.cancel())]).finally(() => process.exit(0))
+    panel.stop()
+    void Promise.all([mcp.close(),...[...codexLogins.values(), ...cursorLogins.values()].map((login) => login.cancel())]).finally(() => process.exit(0))
   })
 }

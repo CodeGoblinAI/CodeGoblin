@@ -24,8 +24,11 @@ export type SessionFactsInput = {
   now?: Date
   /** Whether commands run with administrator rights; read from the system when not given. */
   elevated?: boolean
-  /** Whether /browser's tools are connected; not said when not given. */
-  browser?: boolean
+  /**
+   * The browser: its tools connected; or not, with the web app's panel one call away (open_browser), or /browser for
+   * the person to type in the terminal. Not said when not given.
+   */
+  browser?: "connected" | "panel" | "command"
 }
 
 const MODE_WORDS: Record<string, string> = {
@@ -61,9 +64,11 @@ export function sessionFacts(input: SessionFactsInput): string {
       : `- Administrator rights: no, whatever the permission mode. A command that needs them fails, and asking for them (${platform === "win32" ? "Start-Process -Verb RunAs" : "sudo"}) waits on a prompt only the user can answer - ask the user to run that step instead`,
     // A model that did not know /browser existed spent forty minutes hand-building a Chrome connection - copying the
     // user's profile, killing their Chrome, failing to decrypt its cookies - for what /browser mine does in one step.
-    ...(input.browser === undefined ? [] : [input.browser
-      ? "- Browser: connected - drive it with the mcp__browser__* tools"
-      : "- Browser: none connected. When a task needs a page driven (clicking, signing in, what a script renders), ask the user to run /browser on (a separate Chrome with its own profile) or /browser mine (attaches to the Chrome they have open, signed in as they are), rather than starting or scripting Chrome yourself"]),
+    ...(input.browser === undefined ? [] : [input.browser === "connected"
+      ? "- Browser: connected - drive it with the mcp__browser__* tools (take_snapshot reads a page; click and fill act on its elements)"
+      : input.browser === "panel"
+        ? "- Browser: not open. When a task needs a page driven (clicking, signing in, what a script renders), open_browser opens the browser panel beside the conversation - a Chrome the user watches and can use, with its own profile - rather than starting or scripting Chrome yourself"
+        : "- Browser: none connected. When a task needs a page driven (clicking, signing in, what a script renders), ask the user to run /browser on (a separate Chrome with its own profile) or /browser mine (attaches to the Chrome they have open, signed in as they are), rather than starting or scripting Chrome yourself"]),
     `- Today: ${day}`,
   ].join(String.fromCharCode(10))
 }

@@ -19,11 +19,15 @@ const project = tempDir("cg-browser-project-")
   const w = await web({ model, cwd: project })
   target = w.url
   try {
-    await w.send("/browser", 600)
-    check("web: /browser says it is off and how to turn it on", /browser: off\. \/browser on opens a separate Chrome/.test(await w.note()), await w.note())
+    await w.send("/browser status", 600)
+    check("web: /browser status says it is off", /browser: off\./.test(await w.note()), await w.note())
+    // In the web app /browser on is the browser panel beside the conversation (pass-browser-panel.mjs drives it).
     await w.send("/browser on", 500)
-    await w.page.waitForFunction(() => /browser: (on|not running)/.test([...document.querySelectorAll(".tool.note")].at(-1)?.textContent ?? ""), null, { timeout: 150000 })
-    check("web: /browser on starts it and counts its tools", /browser: on, a separate Chrome, 20 tools/.test(await w.note()), await w.note())
+    check("web: /browser on opens the browser panel", await w.page.locator("#browser-panel").isVisible())
+    const browserNow = () => w.page.evaluate(async () => (await fetch("/api/browser")).json())
+    for (let waited = 0; waited < 150000 && !/browser: (on|not running)/.test((await browserNow()).message); waited += 1000) await delay(1000)
+    const status = await browserNow()
+    check("web: and connects the model's browser tools to it", /browser: on, the browser panel, 20 tools/.test(status.message), status.message)
     const tools = await w.page.evaluate(async () => (await fetch("/api/mcp?sessionId=")).json())
     check("web: it shows under /mcp as a connected server", tools.servers?.some((s) => s.name === "browser" && s.status === "connected" && s.tools.includes("take_snapshot") && !s.tools.includes("take_screenshot")))
     await w.send("Open this app in the browser and tell me what it asks", 1500)
@@ -38,7 +42,7 @@ const project = tempDir("cg-browser-project-")
     check("web: its Chrome keeps a profile of its own under the app's state folder", fs.existsSync(path.join(w.profile, "state", "browser-profile")), path.join(w.profile, "state", "browser-profile"))
     await w.page.screenshot({ path: path.join(import.meta.dirname, "../../output/shots/next-browser.png") }).catch(() => {})
     await w.send("/browser off", 2500)
-    check("web: /browser off closes it", /browser: off\./.test(await w.note()), await w.note())
+    check("web: /browser off closes it", /browser: off\./.test(await w.note()) && !(await w.page.locator("#browser-panel").isVisible()), await w.note())
     check("web: no console errors", w.errors.length === 0, w.errors.join(" | "))
   } catch (error) { check("web pass", false, error.message) } finally { await w.close() }
 }
