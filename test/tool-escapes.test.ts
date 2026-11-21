@@ -48,6 +48,17 @@ describe("a command the model runs", () => {
     expect(Object.values(env).some((value) => ["k", "t", "s", "w"].includes(String(value)))).toBe(false)
   })
 
+  // Started from PowerShell 7, CG-Next carried 7's module folders, and Windows PowerShell 5.1 then said Get-FileHash
+  // "is not recognized" and Get-AuthenticodeSignature "could not be loaded" (checked on Shawn's machine).
+  test("gets PowerShell 7's module folders taken out, so Windows PowerShell finds its own", () => {
+    const given = "C:\\Users\\s\\Documents\\PowerShell\\Modules;C:\\Program Files\\PowerShell\\Modules;c:\\program files\\powershell\\7\\Modules;C:\\Program Files\\WindowsPowerShell\\Modules;C:\\WINDOWS\\system32\\WindowsPowerShell\\v1.0\\Modules;D:\\my-modules"
+    expect(shellEnvironment({ PSModulePath: given }).PSModulePath).toBe("C:\\Program Files\\WindowsPowerShell\\Modules;C:\\WINDOWS\\system32\\WindowsPowerShell\\v1.0\\Modules;D:\\my-modules")
+    // Only 7's folders: nothing left, and the variable goes, so each PowerShell uses its own defaults.
+    expect("PSModulePath" in shellEnvironment({ PSModulePath: "c:\\program files\\powershell\\7\\Modules" })).toBe(false)
+    // A Unix pwsh's folders are left alone.
+    expect(shellEnvironment({ PSModulePath: "/opt/microsoft/powershell/7/Modules" }).PSModulePath).toBe("/opt/microsoft/powershell/7/Modules")
+  })
+
   test("really cannot print one", async () => {
     process.env.CG_ESCAPE_TEST_API_KEY = "sk-escape-canary"
     try {

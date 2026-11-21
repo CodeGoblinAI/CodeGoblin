@@ -76,6 +76,16 @@ describe("the model is told about its own session", () => {
     expect(sessionFacts({ provider: priced, modelId: "pricey", root: home, home })).toContain("(the user's home folder, not a project)")
     expect(sessionFacts({ provider: priced, modelId: "pricey", root: path.join(home, "proj"), home })).not.toContain("home folder")
   })
+
+  // "Full access" is about what asks, not about rights; a model took it for both and spent three dead ends on
+  // things that need elevation, the last a UAC prompt it could not see.
+  test("whether commands have administrator rights is said, and what to do without them", () => {
+    const without = sessionFacts({ provider: priced, modelId: "pricey", root: "C:/proj", platform: "win32", elevated: false })
+    expect(without).toContain("Administrator rights: no, whatever the permission mode")
+    expect(without).toContain("Start-Process -Verb RunAs")
+    expect(sessionFacts({ provider: priced, modelId: "pricey", root: "/proj", platform: "linux", elevated: false })).toContain("(sudo)")
+    expect(sessionFacts({ provider: priced, modelId: "pricey", root: "C:/proj", elevated: true })).toContain("Administrator rights: yes")
+  })
 })
 
 describe("the spend brake", () => {

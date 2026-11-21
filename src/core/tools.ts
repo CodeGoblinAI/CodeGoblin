@@ -630,6 +630,8 @@ const NEWLINE = String.fromCharCode(10)
  * file with instructions planted in it could ask for the same thing.
  */
 const SECRET_NAME = /KEY|SECRET|TOKEN|PASSWORD/i
+/** PowerShell 7's module folders (…\Documents\PowerShell\Modules, …\PowerShell\7\Modules), not WindowsPowerShell's. */
+const POWERSHELL_7_MODULES = /\\PowerShell\\(?:\d[^\\]*\\)?Modules\\?$/i
 
 export function shellEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   // git's own way of passing settings names its variables GIT_CONFIG_KEY_n; they are settings, not keys.
@@ -643,6 +645,15 @@ export function shellEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.P
   const python = {
     ...(kept.PYTHONIOENCODING ? {} : { PYTHONIOENCODING: "utf-8" }),
     ...(kept.PYTHONUTF8 ? {} : { PYTHONUTF8: "1" }),
+  }
+  // Started from PowerShell 7, CG-Next carries 7's module folders in PSModulePath, and Windows PowerShell 5.1 -
+  // what `powershell` runs - then cannot load its own: Get-FileHash "is not recognized", Get-AuthenticodeSignature
+  // "could not be loaded". 7's folders come out; 7 puts them back itself when it is the one started.
+  const modules = Object.keys(kept).find((name) => name.toLowerCase() === "psmodulepath")
+  if (modules) {
+    const own = String(kept[modules]).split(";").filter((entry) => entry && !POWERSHELL_7_MODULES.test(entry))
+    if (own.length) kept[modules] = own.join(";")
+    else delete kept[modules]
   }
   return { ...kept, ...python, GIT_CONFIG_COUNT: String(count + 1), ["GIT_CONFIG_KEY_" + count]: "core.quotepath", ["GIT_CONFIG_VALUE_" + count]: "off" }
 }
@@ -688,10 +699,14 @@ const CMD_INSTEAD: Record<string, string> = {
  */
 export function withShellHint(command: string, result: string, platform: string = process.platform): string {
   if (platform !== "win32") return result
+  const newline = String.fromCharCode(10)
+  // cmd's timeout needs a console to read keys from, and a command here has none.
+  if (/\btimeout\b/i.test(command) && /Input redirection is not supported/.test(result)) {
+    return result + newline + "(timeout needs a console, which commands here do not have. To wait: powershell -NoProfile -Command Start-Sleep 5)"
+  }
   const missing = /'([^']+)' is not recognized as an internal or external command/.exec(result)?.[1]
   if (!missing) return result
   const name = missing.replace(/^[.][\\/]/, "")
-  const newline = String.fromCharCode(10)
   if (/^[A-Z][a-z]+-[A-Z][A-Za-z]+$/.test(name) || name.startsWith("$") || /^(foreach|where|select)$/i.test(name) && /[|{]/.test(command)) {
     return result + newline + `(This shell is cmd.exe, and ${name} is PowerShell. To run PowerShell: powershell -NoProfile -Command "<the command>" - with single quotes inside it.)`
   }

@@ -17,7 +17,8 @@ export function shellGuidance(platform: string = process.platform): string {
       "Shell commands run in cmd.exe on Windows, not bash. Use cmd syntax: double quotes only,",
       "&& between commands (a ; does not separate them), and one line per command. There is no",
       "head, tail, sed or grep - use the grep and read_file tools instead. For more than a line of",
-      "JavaScript, write it to a file and run the file rather than using node -e.",
+      "JavaScript, write it to a file and run the file rather than using node -e. timeout does not",
+      "work here (it needs a console); to wait, use powershell -NoProfile -Command Start-Sleep 5.",
     ].join(" ")
   }
   return "Shell commands run in /bin/sh."

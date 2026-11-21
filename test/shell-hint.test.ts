@@ -22,6 +22,13 @@ test("a bash habit is given cmd.exe's own word for it", () => {
   expect(withShellHint("grep foo *", missing("grep"), "win32")).toContain("the grep tool")
 })
 
+// cmd's timeout needs a console; a command here has none, and a model tried it four ways before giving up.
+test("timeout is said to need a console, with a way to wait that works", () => {
+  const failed = "ERROR: Input redirection is not supported, exiting the process immediately.\nexit code 1"
+  expect(withShellHint("timeout /t 5 /nobreak >nul", failed, "win32")).toContain("powershell -NoProfile -Command Start-Sleep 5")
+  expect(withShellHint("timeout /t 5", failed, "linux")).toBe(failed)
+})
+
 test("nothing is added when nothing is known, when it worked, or off Windows", () => {
   expect(withShellHint("frobnicate", missing("frobnicate"), "win32")).toBe(missing("frobnicate"))
   expect(withShellHint("dir", "a.txt\nb.txt", "win32")).toBe("a.txt\nb.txt")

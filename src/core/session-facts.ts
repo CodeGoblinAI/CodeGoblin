@@ -1,6 +1,7 @@
 import os from "node:os"
 import path from "node:path"
 import { effortLevels, type Provider } from "./providers"
+import { isElevated } from "../platform/elevated"
 
 /**
  * The environment the model is working in, stated every turn: which app,
@@ -21,6 +22,8 @@ export type SessionFactsInput = {
   home?: string
   platform?: string
   now?: Date
+  /** Whether commands run with administrator rights; read from the system when not given. */
+  elevated?: boolean
 }
 
 const MODE_WORDS: Record<string, string> = {
@@ -51,6 +54,9 @@ export function sessionFacts(input: SessionFactsInput): string {
     ...(input.mode ? [`- Permission mode: ${MODE_WORDS[input.mode] ?? input.mode}`] : []),
     `- Working directory: ${input.root}${atHome ? " (the user's home folder, not a project)" : ""}`,
     `- Platform: ${platform === "win32" ? "Windows" : platform === "darwin" ? "macOS" : platform}`,
+    (input.elevated ?? isElevated())
+      ? "- Administrator rights: yes - commands run elevated"
+      : `- Administrator rights: no, whatever the permission mode. A command that needs them fails, and asking for them (${platform === "win32" ? "Start-Process -Verb RunAs" : "sudo"}) waits on a prompt only the user can answer - ask the user to run that step instead`,
     `- Today: ${day}`,
   ].join(String.fromCharCode(10))
 }
