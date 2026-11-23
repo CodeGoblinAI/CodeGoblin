@@ -268,6 +268,10 @@ describe("how much to ask", () => {
     expect(askedFor("grep", JSON.stringify({ pattern: "TODO", include: "*.ts" }))).toBe('"TODO" *.ts')
     expect(askedFor("list_files", JSON.stringify({ path: "." }))).toBe(".")
     expect(toolLabel("mcp__browser__new_page")).toBe("browser: new_page")
+    // A plan's row is the step being worked on, not the plan's JSON cut off.
+    const plan = { todos: [{ content: "Fix add in app.js", status: "completed" }, { content: "Write test.js", status: "in_progress" }, { content: "Run it", status: "pending" }] }
+    expect(askedFor("todo_write", JSON.stringify(plan))).toBe("1/3 - Write test.js")
+    expect(askedFor("todo_write", JSON.stringify({ todos: [{ content: "a", status: "completed" }] }))).toBe("1/1 - all done")
     expect(toolLabel("glob")).toBe("glob")
   })
 })

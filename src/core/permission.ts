@@ -3,7 +3,7 @@ import { statSync } from "node:fs"
 import path from "node:path"
 import { loadConfig, type RuleAction } from "./config"
 import { mostSpecific } from "./wildcard"
-import { isSecretPath, pathArgument, secretPathsIn, unescapeCmdCarets } from "./secret-files"
+import { isSecretPath, pathArgument, secretPathsIn, secretsByPattern, secretsInScripts, unescapeCmdCarets } from "./secret-files"
 import { patchPaths } from "./patch"
 import { visibleCall } from "./terminal-safe"
 
@@ -191,6 +191,14 @@ function describeCall(tool: string, detail: string): string {
     return (tool === "grep" ? `"${flat(args.pattern, 80)}"` : flat(args.pattern, 80)) + (where ? " " + where : "")
   }
   if (tool === "list_files" && file) return file
+  // The plan's row said `todos: [{"content":"Fix add in app.js (it subtracts)","statu` - its JSON, cut off. It is
+  // the step being worked on; the plan itself is on show above the prompt box.
+  if (tool === "todo_write" && Array.isArray(args.todos)) {
+    const todos = args.todos as { content?: unknown; status?: unknown }[]
+    const active = todos.find((todo) => todo?.status === "in_progress") ?? todos.find((todo) => todo?.status === "pending")
+    const done = todos.filter((todo) => todo?.status === "completed").length
+    return `${done}/${todos.length}` + (active && typeof active.content === "string" ? " - " + flat(active.content, 80) : done === todos.length ? " - all done" : "")
+  }
   // Anything else - an MCP server's tool, say - as its arguments in words
   // rather than the JSON they travelled in: `url: https://example.com`.
   const entries = Object.entries(args).filter(([, value]) => value !== undefined && value !== null && value !== "")
@@ -383,8 +391,8 @@ type Scope = { key: string; words: string }
  * text when it runs inline code. It used to be the tool, so one approval for
  * `ls` approved every shell command for the rest of the session.
  */
-function scopesFor(tool: string, detail: string): Scope[] {
-  const secrets = secretScopes(tool, detail)
+function scopesFor(tool: string, detail: string, root?: string): Scope[] {
+  const secrets = secretScopes(tool, detail, root)
   if (HARMLESS.has(tool) && secrets.length) return secrets
   return [...ownScopes(tool, detail), ...secrets]
 }
@@ -404,7 +412,7 @@ function patchSecretPaths(detail: string): string[] {
  * for working without interruptions, not for handing the model the user's
  * keys - and a prompt can be talked around, this cannot.
  */
-function secretScopes(tool: string, detail: string): Scope[] {
+function secretScopes(tool: string, detail: string, root?: string): Scope[] {
   const files =
     tool === "shell"
       ? secretPathsIn(commandOf(detail))
@@ -414,7 +422,17 @@ function secretScopes(tool: string, detail: string): Scope[] {
           ? patchSecretPaths(detail)
           : []
   const verb = tool === "read_file" || tool === "shell" ? "reading " : "changing "
-  return files.map((file) => ({ key: "secret:" + file.split(BACKSLASH).join("/").toLowerCase(), words: verb + file }))
+  const named = files.map((file) => ({ key: "secret:" + file.split(BACKSLASH).join("/").toLowerCase(), words: verb + file }))
+  // A script the command runs, read for the secret files it names (secretsInScripts): a path built in code passed.
+  const scripted = tool === "shell" && root
+    ? secretsInScripts(commandOf(detail), root).filter((each) => !files.includes(each.file)).map((each) => ({ key: "secret:" + each.file.split(BACKSLASH).join("/").toLowerCase(), words: `reading ${each.file} (named in ${each.script})` }))
+    : []
+  // A wildcard or a short name that reaches one (secretsByPattern): `copy "...\L*.*" a.txt` got round a refusal.
+  const patterned = tool === "shell" && root
+    ? secretsByPattern(commandOf(detail), root).filter((file) => !files.includes(file)).map((file) => ({ key: "secret:" + file.split(BACKSLASH).join("/").toLowerCase(), words: `reading ${file} (by a wildcard or short name)` }))
+    : []
+  const seen = new Set<string>()
+  return [...named, ...scripted, ...patterned].filter((scope) => !seen.has(scope.key) && Boolean(seen.add(scope.key)))
 }
 
 function ownScopes(tool: string, detail: string): Scope[] {
@@ -700,8 +718,8 @@ export class Permissions {
   }
 
   /** Re-evaluate a waiting request after a mode change, without prompting again. */
-  automaticVerdict(tool: string, detail: string): Verdict | undefined {
-    const secrets = secretScopes(tool, detail)
+  automaticVerdict(tool: string, detail: string, root: string | undefined = this.root): Verdict | undefined {
+    const secrets = secretScopes(tool, detail, root)
     if (!this.needsConsent(tool) && !secrets.length) return { allowed: true }
 
     // The rules come first - before the mode, before anything approved earlier
@@ -718,7 +736,7 @@ export class Permissions {
     }
 
     // "Never" holds in every mode, like a rule, but only for this session.
-    const never = scopesFor(tool, detail).find((scope) => this.refused.has(scope.key))
+    const never = scopesFor(tool, detail, root).find((scope) => this.refused.has(scope.key))
     if (never) {
       return { allowed: false, by: "user", reason: `refused: the user said never to ${never.words} for this session - do not ask for it again` }
     }
@@ -747,16 +765,30 @@ export class Permissions {
     const harmless = tool === "write_file" || tool === "edit_file" || (tool === "apply_patch" && patchOnlyEdits(detail)) || BROWSER_LOOKS.has(tool) || (tool === "shell" && isReadOnlyCommand(commandOf(detail)))
     if (!forced && this.mode === "approve" && harmless) return { allowed: true }
 
-    const scopes = scopesFor(tool, detail)
+    const scopes = scopesFor(tool, detail, root)
     if (!forced && scopes.every((scope) => this.granted.has(scope.key))) return { allowed: true }
     return undefined
   }
 
-  async decide(tool: string, detail: string): Promise<Verdict> {
-    const automatic = this.automaticVerdict(tool, detail)
+  /**
+   * The folder the last call was decided for. A prompt still waiting is decided again when the mode changes
+   * (automaticVerdict, from both surfaces); without the folder a script's secret files were not seen, and switching
+   * to full access would have let it run.
+   */
+  private root?: string
+
+  /** `root`: the folder a command runs in, so a script it runs can be read for the secret files it names. */
+  async decide(tool: string, detail: string, root?: string): Promise<Verdict> {
+    if (root) this.root = root
+    const automatic = this.automaticVerdict(tool, detail, root ?? this.root)
     if (automatic) return automatic
-    const scopes = scopesFor(tool, detail)
+    const scopes = scopesFor(tool, detail, root ?? this.root)
     const decision = await this.ask(tool, detail, inWords(scopes))
+    // A refused secret is said as one: a real model refused "Login Data" tried fourteen other ways to read it.
+    const secret = scopes.filter((scope) => scope.key.startsWith("secret:"))
+    if (decision === "reject" && secret.length) {
+      return { allowed: false, by: "user", reason: `refused by the user: ${inWords(secret)} was not allowed. Do not reach it another way - a copy, a wildcard, a script, another tool; the user said no to the file, not to that command. Tell the user what you needed it for instead.` }
+    }
     if (decision === "reject") return { allowed: false, by: "user", reason: "refused by the user" }
     if (decision === "never") {
       for (const scope of scopes) this.refused.set(scope.key, scope.words)
@@ -767,8 +799,8 @@ export class Permissions {
   }
 
   /** Returns true when the tool may run. */
-  async check(tool: string, detail: string): Promise<boolean> {
-    return (await this.decide(tool, detail)).allowed
+  async check(tool: string, detail: string, root?: string): Promise<boolean> {
+    return (await this.decide(tool, detail, root)).allowed
   }
 
   /** A new conversation starts with no standing approvals. */

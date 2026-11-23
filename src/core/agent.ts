@@ -761,7 +761,7 @@ async function* runTurns(input: {
       // result when it is refused. The verdict carries its reason, so a call
       // stopped by a rule in codegoblin.jsonc says which rule rather than
       // telling the model the user refused something they were never asked.
-      const verdict = input.permissions && usable(call.name) ? await input.permissions.decide(call.name, call.args) : undefined
+      const verdict = input.permissions && usable(call.name) ? await input.permissions.decide(call.name, call.args, input.root) : undefined
       if (!verdict || verdict.allowed) decided.push({ call, args, allowed: true })
       else decided.push({ call, args, allowed: false, refusal: verdict })
     }
