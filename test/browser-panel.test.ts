@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import path from "node:path"
-import { addressFor, agentMetadata, findChrome } from "../src/web/browser-panel"
+import { addressFor, agentMetadata, findChrome, uploadName, virtualKeyCode } from "../src/web/browser-panel"
 import { panelBrowserServer } from "../src/core/browser"
 
 describe("the browser panel", () => {
@@ -35,6 +35,35 @@ describe("the browser panel", () => {
     expect(agentMetadata("HeadlessChrome/150.0.1.2", "C:\\x\\msedge.exe", "win32", "x64", "10.0.19045").brands[0]).toEqual({ brand: "Microsoft Edge", version: "150" })
     expect(agentMetadata("Chrome/150.0.1.2", "/usr/bin/chromium", "linux", "arm64", "6.1").brands.map((brand) => brand.brand)).toEqual(["Chromium", "Not_A Brand"])
     expect(agentMetadata("Chrome/150.0.1.2", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "darwin", "arm64", "24.0").platform).toBe("macOS")
+  })
+
+  // "." went as 46, Windows' number for Delete, and deleted instead of typing; ' ( % & $ # " ! were arrows and the like.
+  test("a key goes to Chrome with its Windows key number, never a character's own code", () => {
+    expect(virtualKeyCode(".", "Period", 190)).toBe(190)
+    expect(virtualKeyCode(".", "Period")).toBe(190)
+    expect(virtualKeyCode(".", "NumpadDecimal")).toBe(110)
+    expect(virtualKeyCode("'", "Quote")).toBe(222)
+    expect(virtualKeyCode("(", "Digit9")).toBe(57)
+    expect(virtualKeyCode("!", "Digit1", 49)).toBe(49)
+    expect(virtualKeyCode("%", "")).toBe(0)
+    expect(virtualKeyCode("a", "KeyA")).toBe(65)
+    expect(virtualKeyCode("q", "KeyA", 81)).toBe(81)
+    expect(virtualKeyCode("Enter", "Enter")).toBe(13)
+    expect(virtualKeyCode("Delete", "Delete")).toBe(46)
+    expect(virtualKeyCode("1", "Numpad1")).toBe(97)
+    expect(virtualKeyCode("F5", "F5")).toBe(116)
+    // 229 is "an input method has it", not a key.
+    expect(virtualKeyCode("Process", "KeyA", 229)).toBe(65)
+    for (const char of "!\"#$%&'(") expect([33, 34, 35, 36, 37, 38, 39, 40, 46]).not.toContain(virtualKeyCode(char, ""))
+  })
+
+  test("an uploaded file keeps its own name, made safe for a folder", () => {
+    expect(uploadName("photo 1.png")).toBe("photo 1.png")
+    expect(uploadName("..\\..\\evil.txt")).toBe("evil.txt")
+    expect(uploadName("../../etc/passwd")).toBe("passwd")
+    expect(uploadName('a:b*c?.txt')).toBe("a_b_c_.txt")
+    expect(uploadName("..")).toBe("_")
+    expect(uploadName("")).toBe("file")
   })
 
   test("the model's browser tools connect to the panel's Chrome rather than starting their own", () => {

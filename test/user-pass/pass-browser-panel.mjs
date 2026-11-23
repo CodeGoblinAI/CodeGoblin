@@ -3,7 +3,9 @@
 // 1. The globe button opens the panel; a page loads in it from the address bar; a click and typing in the picture
 //    reach the page (checked by what the page then shows).
 // 2. The model opens it itself (open_browser) and reads the page with its browser tools - the same Chrome.
-// 3. Closing it ends that Chrome.
+// 3. A link in an answer to this computer (the dev server the model started) opens in the panel; one to the web
+//    is a plain link, its full stop left out.
+// 4. Closing it ends that Chrome.
 // Runs a real Chrome (no window) and the DevTools MCP server (npx; cached after the first run).
 import http from "node:http"
 import { check, failed, fakeModel, tempDir, web, delay } from "./harness.mjs"
@@ -26,6 +28,7 @@ const model = await fakeModel((sent) => {
   if (last?.role === "tool" && /browser panel is open/.test(String(last.content))) return { tool: "mcp__browser__take_snapshot", args: {} }
   if (last?.role === "tool") { snapshot = String(last.content); return { text: "I read the page." } }
   if (/look at the page/.test(said)) return { tool: "open_browser", args: { url: pageUrl } }
+  if (/where is it/.test(said)) return { text: `It is running at ${pageUrl}second_page_x and the docs are at https://example.com/a_b_c/?q=1&r=2.` }
   return { text: "ok" }
 })
 
@@ -58,7 +61,18 @@ try {
   check("the model's open_browser and snapshot reach the same page", await waitFor(async () => /Panel test page/.test(snapshot), 120000), snapshot.slice(0, 200) || "(no snapshot yet)")
   check("the model's turn ends with its answer", await waitFor(async () => /I read the page/.test(await w.thread()), 10000))
 
-  // --- 3. closing it ends Chrome ---
+  // --- 3. links in an answer ---
+  await w.send("where is it", 1200)
+  const links = await w.page.locator("a.answer-link").evaluateAll((all) => all.map((a) => ({ href: a.getAttribute("href"), text: a.textContent, local: a.classList.contains("local") })))
+  check("addresses in an answer are links", links.length === 2, JSON.stringify(links))
+  check("the one on this computer opens beside the conversation", links[0]?.local === true && links[0]?.href === pageUrl + "second_page_x", JSON.stringify(links[0]))
+  check("the web one is a plain link, its underscores not read as italics, its full stop left out", links[1]?.local === false && links[1]?.href === "https://example.com/a_b_c/?q=1&r=2", JSON.stringify(links[1]))
+  const before = await w.page.locator(".bp-tab").count()
+  await w.page.locator("a.answer-link.local").click()
+  check("clicking it opens it in the panel, in a tab of its own", await waitFor(async () => (await w.page.locator(".bp-tab").count()) === before + 1 && /second_page_x/.test(await w.page.locator(".bp-tab.on").getAttribute("title").catch(() => "")), 8000), await w.page.locator(".bp-tab.on").getAttribute("title").catch(() => ""))
+  check("and the app stays where it was", /^http:\/\/localhost:\d+\/?$/.test(w.page.url()), w.page.url())
+
+  // --- 4. closing it ends Chrome ---
   await w.page.click("#bp-close")
   check("closing hides the panel", !(await w.page.locator("#browser-panel").isVisible()))
   const status = await w.page.evaluate(() => fetch("/api/browser").then((r) => r.json()))

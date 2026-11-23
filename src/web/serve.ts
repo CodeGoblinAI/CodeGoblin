@@ -154,7 +154,7 @@ const mcp = McpManager.fromConfig()
  * through the DevTools MCP server, connected to that Chrome; when the Chrome goes - closed, or it crashed - so do
  * the model's browser tools.
  */
-const panel = new BrowserPanel()
+const panel = new BrowserPanel(undefined, undefined, process.env.CODEGOBLIN_DOWNLOADS || undefined)
 panel.onState = (state) => {
   if ((state === "off" || state === "failed") && browserMode(mcp) === "panel") void mcp.remove(BROWSER_SERVER).catch(() => {})
 }
@@ -672,6 +672,11 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
   if (url.pathname === "/api/commands/used" && request.method === "POST") {
     const body = (await request.json().catch(() => ({}))) as { value?: unknown }
     return json({ recentCommands: typeof body.value === "string" ? noteCommandUse(body.value) : loadRecentCommands() })
+  }
+  // A file picked in the panel for a page's upload button: kept for the page, answered with a token for it.
+  if (url.pathname === "/api/browser/file" && request.method === "POST") {
+    if (panel.state !== "on") return json({ error: "the browser is not open" }, 409)
+    try { return json({ token: await panel.upload(decodeURIComponent(request.headers.get("x-file-name") ?? "file"), request.body) }) } catch (error) { return json({ error: error instanceof Error ? error.message : String(error) }, 500) }
   }
   // /browser: status, or on (here: the panel) / mine (the person's Chrome) / off, for this run of the server.
   if (url.pathname === "/api/browser") {
@@ -1563,7 +1568,7 @@ for (const port of [4400, 4401, 4402, 4403, 0]) {
             // Opening it from the panel connects the model's tools too; closing it ends Chrome.
             if (text === '{"t":"start"}') void openPanel().catch(() => {})
             else if (text === '{"t":"stop"}') panel.stop()
-            else void panel.message(text)
+            else void panel.message(text, socket as unknown as { send: (text: string) => void })
             return
           }
           terminalMessage(socket as unknown as TerminalSocket, message as string)

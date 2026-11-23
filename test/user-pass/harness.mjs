@@ -96,13 +96,13 @@ export async function tui({ model, cwd, profile = tempDir("cg-pass-profile-"), c
   return api
 }
 
-export async function web({ model, cwd, profile = tempDir("cg-pass-web-"), extraEnv = {}, viewport = { width: 1280, height: 860 }, browserArgs = [], permissions = [] }) {
+export async function web({ model, cwd, profile = tempDir("cg-pass-web-"), extraEnv = {}, viewport = { width: 1280, height: 860 }, browserArgs = [], permissions = [], scale = 1 }) {
   const server = spawn(...started(["web"], []), { cwd, env: env(model, profile, extraEnv), windowsHide: true })
   let log = ""
   server.stderr.on("data", (d) => log += d)
   const url = await new Promise((resolve, reject) => { let t = ""; server.stdout.on("data", (d) => { t += d; const m = /http:\/\/localhost:(\d+)/.exec(t); if (m) resolve(m[0]) }); setTimeout(() => reject(new Error("web did not start: " + t + log)), 25000) })
   const browser = await chromium.launch({ executablePath: "C:/Users/shawn/AppData/Local/ms-playwright/chromium-1248/chrome-win64/chrome.exe", headless: true, args: browserArgs })
-  const context = await browser.newContext({ viewport })
+  const context = await browser.newContext({ viewport, deviceScaleFactor: scale })
   await context.grantPermissions(["clipboard-read", "clipboard-write", ...permissions], { origin: url })
   const page = await context.newPage()
   const errors = []

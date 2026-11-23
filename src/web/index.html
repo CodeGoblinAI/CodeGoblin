@@ -394,6 +394,7 @@
     <img id="bp-screen" alt="" draggable="false" />
     <div class="bp-status" id="bp-status"></div>
     <div class="bp-dialog" id="bp-dialog" hidden></div>
+    <div class="bp-note" id="bp-note" role="status" hidden></div>
   </div>
 </section>
 
@@ -446,7 +447,18 @@
   .bp-view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #fff; outline: none; }
   /* A thin line says keys now go to the page. */
   .bp-view:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--goblin) 70%, transparent); }
-  #bp-screen { width: 100%; height: 100%; object-fit: contain; object-position: top left; display: block; user-select: none; }
+  /* Shown pixel for pixel (app.js sizes it to the page): scaled, even slightly, a picture of text blurs. */
+  #bp-screen { position: absolute; left: 0; top: 0; display: block; user-select: none; }
+  .bp-choices { position: absolute; z-index: 6; overflow-y: auto; padding: 3px 0; border: 1px solid #8a8a8a; border-radius: 4px; background: #fff; color: #111; font: 13px system-ui, "Segoe UI", sans-serif; box-shadow: 0 6px 18px #0005; }
+  .bp-choice { padding: 3px 10px; white-space: pre; cursor: default; }
+  .bp-choice.grouped { padding-left: 20px; }
+  .bp-choice.on { background: #1a73e8; color: #fff; }
+  .bp-choice.off { color: #9a9a9a; }
+  .bp-group { padding: 3px 8px; font-weight: 600; color: #333; }
+  .bp-note { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: 90%; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); box-shadow: 0 6px 20px #0006; font-size: 12.5px; overflow-wrap: anywhere; }
+  /* Links in answers; one to this computer opens in the browser panel (its tooltip says so). */
+  .answer-link { color: var(--goblin-bright); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--goblin) 45%, transparent); text-underline-offset: 2px; overflow-wrap: anywhere; }
+  .answer-link:hover { text-decoration-color: var(--goblin-bright); }
   .bp-status { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; padding: 20px; text-align: center; background: var(--bg); color: var(--muted); font-size: 13px; }
   .bp-status:empty { display: none; }
   .bp-status button { padding: 6px 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); cursor: pointer; }

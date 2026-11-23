@@ -611,15 +611,43 @@ function inlineMarkdown(escaped) {
   // `my_var_name` and `a * b * c` stay exactly as written.
   return escaped
     .split(/(`[^`\n]+`)/g)
-    .map((part, index) => index % 2
-      ? "<code>" + part.slice(1, -1) + "</code>"
-      : part
+    .map((part, index) => {
+      if (index % 2) return "<code>" + part.slice(1, -1) + "</code>"
+      // Links come out before emphasis, which would otherwise read a_b_c in an address as italics.
+      const links = []
+      const keep = (html) => "\u0001" + (links.push(html) - 1) + "\u0001"
+      return part
+        .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s()]+)\)/g, (_, label, url) => keep(linkHtml(url, label)))
+        .replace(URL_IN_TEXT, (url) => {
+          // A sentence's full stop or closing bracket is not part of the address.
+          const tail = /(?:[.,;:!?]|\)(?![^(]*\())+$/.exec(url)?.[0] ?? ""
+          const address = url.slice(0, url.length - tail.length)
+          return keep(linkHtml(address, address)) + tail
+        })
         .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
         // Italics need a non-space just inside each marker and no word
         // character just outside, so snake_case and 2 * 3 * 4 are left alone.
         .replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])/g, "$1<em>$2</em>")
-        .replace(/(^|[^\w])_(?=\S)([^_\n]*?\S)_(?!\w)/g, "$1<em>$2</em>"))
+        .replace(/(^|[^\w])_(?=\S)([^_\n]*?\S)_(?!\w)/g, "$1<em>$2</em>")
+        .replace(/\u0001(\d+)\u0001/g, (_, at) => links[Number(at)])
+    })
     .join("")
+}
+
+/** An address in escaped text: up to a space or the escaped quote and angle brackets around it. */
+const URL_IN_TEXT = /https?:\/\/(?:(?!&quot;|&lt;|&gt;|&#39;)[^\s<\u0001])+/g
+
+/**
+ * A link in an answer. An address on this computer - the dev server the model just started - opens in the browser
+ * panel beside the conversation, as in Antigravity, Claude and Codex; anything else in a tab of its own. Ctrl+click
+ * or a middle click always opens a tab. `url` and `label` are already escaped.
+ */
+function linkHtml(url, label) {
+  const local = isLocalAddress(url.replace(/&amp;/g, "&"))
+  return `<a class="answer-link${local ? " local" : ""}" href="${url}" target="_blank" rel="noopener noreferrer" title="${local ? "Opens in the browser beside the conversation - Ctrl+click for a new tab" : url}">${label}</a>`
+}
+function isLocalAddress(url) {
+  try { return /^(localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)$/i.test(new URL(url).hostname) || /\.localhost$/i.test(new URL(url).hostname) } catch { return false }
 }
 
 /** Cells of one row; an escaped pipe is content, not a boundary. */
@@ -995,6 +1023,13 @@ function toggleToolRow(chip) {
 }
 
 thread.addEventListener("click", (event) => {
+  // An address on this computer opens beside the conversation; Ctrl, Shift or Command keep the browser's own way.
+  const link = event.target.closest?.("a.answer-link.local")
+  if (link && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+    event.preventDefault()
+    bpVisit(link.href)
+    return
+  }
   const chip = event.target.closest?.(".tool.openable")
   if (chip && !window.getSelection()?.toString()) toggleToolRow(chip)
 })
@@ -4112,7 +4147,12 @@ const bp = {
   tabs: document.getElementById("bp-tabs"),
   url: document.getElementById("bp-url"),
   dialog: document.getElementById("bp-dialog"),
+  note: document.getElementById("bp-note"),
   socket: null,
+  queued: [],
+  choices: null,
+  swallowUp: false,
+  noteTimer: 0,
   state: { state: "off", tabs: [] },
   frame: { width: 1, height: 1 },
   lastMove: 0,
@@ -4121,20 +4161,34 @@ const bp = {
 const bpStore = (key, value) => { try { if (value === undefined) return localStorage.getItem(key); localStorage.setItem(key, value) } catch { return null } }
 try { const width = Number(bpStore("cg-browser-width")); if (width >= 320) bp.panel.style.setProperty("--browser-width", width + "px") } catch {}
 
-function bpSend(message) { if (bp.socket?.readyState === WebSocket.OPEN) bp.socket.send(JSON.stringify(message)) }
+/** Sent now, or once the connection being made is open (a link clicked before the panel was). */
+function bpSend(message) {
+  if (bp.socket?.readyState === WebSocket.OPEN) bp.socket.send(JSON.stringify(message))
+  else if (bp.socket?.readyState === WebSocket.CONNECTING) bp.queued.push(message)
+}
 
 function bpConnect(start) {
   if (bp.socket && bp.socket.readyState <= WebSocket.OPEN) { if (start) bpSend({ t: "start" }); return }
   const socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/browser/live")
   bp.socket = socket
-  socket.onopen = () => { bpResize(true); if (start) bpSend({ t: "start" }) }
+  socket.onopen = () => { bpResize(true); if (start) bpSend({ t: "start" }); for (const message of bp.queued.splice(0)) bpSend(message) }
   socket.onmessage = (event) => {
     let message
     try { message = JSON.parse(event.data) } catch { return }
     if (message.t === "frame") {
-      bp.frame = { width: message.width || 1, height: message.height || 1 }
-      bp.screen.src = "data:image/jpeg;base64," + message.data
+      const width = message.width || 1, height = message.height || 1
+      if (width !== bp.frame.width || height !== bp.frame.height) {
+        bp.frame = { width, height }
+        bp.screen.style.width = width + "px"
+        bp.screen.style.height = height + "px"
+        bpSnap()
+      }
+      bp.screen.src = "data:image/" + (message.type === "png" ? "png" : "jpeg") + ";base64," + message.data
     } else if (message.t === "state") { bp.state = message; bpRender() }
+    else if (message.t === "copied") bpCopy(message.text)
+    else if (message.t === "choices") bpShowChoices(message)
+    else if (message.t === "files") bpPickFiles(message.multiple)
+    else if (message.t === "download") bpDownloaded(message)
   }
   socket.onclose = () => { if (bp.socket === socket) bp.socket = null }
 }
@@ -4209,30 +4263,184 @@ function bpRender() {
   }
 }
 
-/** The page is laid out at the panel's own size, so the picture is 1:1 and a click lands where it was made. */
+/**
+ * The page is laid out at the panel's own size and drawn at this screen's density, so the picture is shown pixel
+ * for pixel - scaled even slightly, all of it blurs - and a click lands where it was made. The size is trimmed to
+ * a whole number of screen pixels (at 125%, a width that is a multiple of 4).
+ */
+function bpViewSize() {
+  const ratio = Math.max(0.5, Math.min(3, Math.round((window.devicePixelRatio || 1) * 100) / 100))
+  const whole = (length) => {
+    let size = Math.floor(length)
+    for (let tries = 0; tries < 40 && Math.abs(size * ratio - Math.round(size * ratio)) > 0.01; tries++) size--
+    return size
+  }
+  return { width: whole(bp.view.clientWidth), height: whole(bp.view.clientHeight), ratio }
+}
 function bpResize(now) {
   clearTimeout(bp.sizeTimer)
-  const send = () => { if (!bp.panel.hidden) bpSend({ t: "resize", width: bp.view.clientWidth, height: bp.view.clientHeight }) }
+  const send = () => { if (!bp.panel.hidden) { bpSnap(); bpSend({ t: "resize", ...bpViewSize() }) } }
   if (now) send()
   else bp.sizeTimer = setTimeout(send, 150)
 }
 new ResizeObserver(() => bpResize(false)).observe(bp.view)
+// Zooming this page, or moving the window to a screen of another density, changes the ratio but not always the size.
+window.addEventListener("resize", () => bpResize(false))
+
+/** The picture's corner on a whole screen pixel: the panel's own edge can fall between two. */
+function bpSnap() {
+  const ratio = window.devicePixelRatio || 1
+  const box = bp.view.getBoundingClientRect()
+  const dx = (Math.round(box.left * ratio) - box.left * ratio) / ratio
+  const dy = (Math.round(box.top * ratio) - box.top * ratio) / ratio
+  bp.screen.style.transform = Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001 ? `translate(${dx}px, ${dy}px)` : ""
+}
 
 /** A point on the picture as a point on the page. */
 function bpPoint(event) {
   const box = bp.screen.getBoundingClientRect()
-  const scale = Math.min(box.width / bp.frame.width, box.height / bp.frame.height) || 1
+  const scale = box.width / bp.frame.width || 1
   return { x: Math.round((event.clientX - box.left) / scale), y: Math.round((event.clientY - box.top) / scale) }
+}
+
+/** What was copied in the page, onto this computer's clipboard. */
+function bpCopy(text) {
+  if (!text) return
+  const fallback = () => {
+    const area = Object.assign(document.createElement("textarea"), { value: text })
+    area.style.cssText = "position:fixed;opacity:0;pointer-events:none"
+    document.body.appendChild(area)
+    area.select()
+    try { document.execCommand("copy") } catch {}
+    area.remove()
+    bp.view.focus()
+  }
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(fallback)
+  else fallback()
+}
+
+/** A dropdown's list, drawn here because the Chrome behind the panel has no window to draw it in. */
+function bpShowChoices(message) {
+  bpCloseChoices(false)
+  const options = Array.isArray(message.options) ? message.options : []
+  const menu = document.createElement("div")
+  menu.className = "bp-choices"
+  menu.setAttribute("role", "listbox")
+  const box = bp.screen.getBoundingClientRect(), view = bp.view.getBoundingClientRect()
+  const scale = box.width / bp.frame.width || 1
+  const left = box.left - view.left + message.x * scale
+  const top = box.top - view.top + message.y * scale
+  const below = top + message.height * scale
+  menu.style.left = Math.max(0, left) + "px"
+  menu.style.minWidth = Math.max(80, message.width * scale) + "px"
+  let group = ""
+  const items = []
+  options.forEach((option, index) => {
+    if (option.group && option.group !== group) {
+      group = option.group
+      menu.appendChild(Object.assign(document.createElement("div"), { className: "bp-group", textContent: group }))
+    }
+    const item = document.createElement("div")
+    item.className = "bp-choice" + (option.group ? " grouped" : "") + (option.disabled ? " off" : "")
+    item.setAttribute("role", "option")
+    item.textContent = option.label || "\u00a0"
+    if (!option.disabled) {
+      item.addEventListener("mousedown", (event) => { event.preventDefault(); event.stopPropagation(); bpChoose(index) })
+      item.addEventListener("mousemove", () => bpHighlight(index))
+    }
+    items[index] = item
+    menu.appendChild(item)
+  })
+  bp.view.appendChild(menu)
+  // Below the dropdown when it fits, else above it, as Chrome does.
+  const room = bp.view.clientHeight
+  const height = Math.min(menu.scrollHeight, Math.max(120, room * 0.6))
+  menu.style.maxHeight = height + "px"
+  menu.style.top = (below + height <= room || top < height ? Math.min(below, Math.max(0, room - height)) : top - height) + "px"
+  bp.choices = { menu, items, options, index: message.selected }
+  bpHighlight(message.selected)
+}
+function bpHighlight(index) {
+  if (!bp.choices) return
+  bp.choices.items.forEach((item, at) => item?.classList.toggle("on", at === index))
+  bp.choices.index = index
+  bp.choices.items[index]?.scrollIntoView({ block: "nearest" })
+}
+function bpChoose(index) {
+  bpSend({ t: "choose", index })
+  bpCloseChoices(false)
+  bp.view.focus()
+}
+/** Closed without a choice (Escape, a click elsewhere): the page is told nothing changed. */
+function bpCloseChoices(tell = true) {
+  if (!bp.choices) return
+  bp.choices.menu.remove()
+  bp.choices = null
+  if (tell) bpSend({ t: "choose", index: -1 })
+}
+function bpChoicesKey(event) {
+  const { options, index } = bp.choices
+  const step = (from, by) => { for (let at = from + by; at >= 0 && at < options.length; at += by) if (!options[at].disabled) return at; return from }
+  if (event.key === "ArrowDown") bpHighlight(step(index, 1))
+  else if (event.key === "ArrowUp") bpHighlight(step(index, -1))
+  else if (event.key === "Home") bpHighlight(step(-1, 1))
+  else if (event.key === "End") bpHighlight(step(options.length, -1))
+  else if (event.key === "Enter" || event.key === " " || event.key === "Tab") { if (options[index] && !options[index].disabled) bpChoose(index); else bpCloseChoices() }
+  else if (event.key === "Escape") bpCloseChoices()
+  else if ([...event.key].length === 1) {
+    // A letter jumps to the next choice starting with it.
+    const letter = event.key.toLowerCase()
+    for (let n = 1; n <= options.length; n++) {
+      const at = (index + n) % options.length
+      if (!options[at].disabled && String(options[at].label).trim().toLowerCase().startsWith(letter)) { bpHighlight(at); break }
+    }
+  }
+}
+
+/** A page's upload button: the files are picked here and handed to the page. */
+function bpPickFiles(multiple) {
+  const picker = Object.assign(document.createElement("input"), { type: "file", multiple: !!multiple })
+  picker.addEventListener("change", async () => {
+    const tokens = []
+    for (const file of picker.files || []) {
+      const answer = await fetch("/api/browser/file", { method: "POST", headers: { "x-file-name": encodeURIComponent(file.name) }, body: file }).then((r) => r.json()).catch(() => null)
+      if (answer?.token) tokens.push(answer.token)
+      else bpShowNote("Could not hand " + file.name + " to the page" + (answer?.error ? ": " + answer.error : ""))
+    }
+    bpSend({ t: "files", tokens })
+  })
+  picker.addEventListener("cancel", () => bpSend({ t: "files", tokens: [] }))
+  picker.click()
+}
+
+function bpDownloaded(message) {
+  const name = message.name || "a file"
+  if (message.state === "started") bpShowNote("Downloading " + name + "…", 0)
+  else if (message.state === "completed") bpShowNote("Downloaded " + name + " to " + message.folder)
+  else bpShowNote("The download of " + name + " was cancelled")
+}
+function bpShowNote(text, ms = 7000) {
+  clearTimeout(bp.noteTimer)
+  bp.note.textContent = text
+  bp.note.hidden = false
+  if (ms) bp.noteTimer = setTimeout(() => { bp.note.hidden = true }, ms)
 }
 const bpModifiers = (event) => (event.altKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 4 : 0) | (event.shiftKey ? 8 : 0)
 const BP_BUTTONS = ["left", "middle", "right"]
 
+// The mouse's side buttons are back and forward for the panel's page, not for this one.
+const bpSideButton = (event) => event.button === 3 || event.button === 4
 bp.screen.addEventListener("mousedown", (event) => {
   event.preventDefault()
   bp.view.focus()
+  // A click outside an open dropdown list closes it, and goes no further - as in Chrome.
+  if (bp.choices) { bpCloseChoices(); bp.swallowUp = true; return }
+  if (bpSideButton(event)) return
   bpSend({ t: "mouse", type: "mousePressed", ...bpPoint(event), button: BP_BUTTONS[event.button] || "left", buttons: event.buttons, clickCount: event.detail || 1, modifiers: bpModifiers(event) })
 })
 bp.screen.addEventListener("mouseup", (event) => {
+  if (bp.swallowUp) { bp.swallowUp = false; return }
+  if (bpSideButton(event)) { event.preventDefault(); bpSend({ t: event.button === 3 ? "back" : "forward" }); return }
   bpSend({ t: "mouse", type: "mouseReleased", ...bpPoint(event), button: BP_BUTTONS[event.button] || "left", buttons: event.buttons, clickCount: event.detail || 1, modifiers: bpModifiers(event) })
 })
 bp.screen.addEventListener("mousemove", (event) => {
@@ -4243,15 +4451,39 @@ bp.screen.addEventListener("mousemove", (event) => {
 })
 bp.screen.addEventListener("contextmenu", (event) => event.preventDefault())
 bp.view.addEventListener("wheel", (event) => {
+  if (bp.choices?.menu.contains(event.target)) return
   event.preventDefault()
-  bpSend({ t: "wheel", ...bpPoint(event), dx: event.deltaX, dy: event.deltaY })
+  if (bp.choices) bpCloseChoices()
+  // A wheel counted in lines or pages (some mice, Firefox) is turned into pixels, as Chrome counts it.
+  const unit = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? bp.view.clientHeight : 1
+  bpSend({ t: "wheel", ...bpPoint(event), dx: event.deltaX * unit, dy: event.deltaY * unit, modifiers: bpModifiers(event) })
 }, { passive: false })
+
+/** The browser's own shortcuts, for the panel's page: reload, the address bar, back and forward. */
+function bpShortcut(event) {
+  const ctrl = event.ctrlKey || event.metaKey
+  const letter = event.key.toLowerCase()
+  if (event.key === "F5" || (ctrl && !event.altKey && letter === "r")) { bpSend({ t: "reload", hard: event.shiftKey || (ctrl && event.key === "F5") }); return true }
+  if ((ctrl && !event.altKey && !event.shiftKey && letter === "l") || (event.altKey && !ctrl && letter === "d") || event.key === "F6") { bp.url.focus(); bp.url.select(); return true }
+  if (event.altKey && !ctrl && !event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) { bpSend({ t: event.key === "ArrowLeft" ? "back" : "forward" }); return true }
+  return false
+}
+
 for (const type of ["keydown", "keyup"]) {
   bp.view.addEventListener(type, (event) => {
-    // Paste is left to the paste event, which carries the text.
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") return
+    // Keys typed in the page are the page's: the app's own shortcuts (Escape, Ctrl+O, Ctrl+`) do not see them.
+    event.stopPropagation()
+    if (event.isComposing || event.key === "Process") return
+    if (bp.choices) { event.preventDefault(); if (type === "keydown") bpChoicesKey(event); return }
+    const ctrl = event.ctrlKey || event.metaKey
+    // Paste is left to the paste event, which carries the text (Ctrl+V, Shift+Insert).
+    if ((ctrl && !event.altKey && event.key.toLowerCase() === "v") || (event.shiftKey && !ctrl && event.key === "Insert")) return
+    if (type === "keydown" && bpShortcut(event)) { event.preventDefault(); return }
     event.preventDefault()
-    bpSend({ t: "key", type: type === "keydown" ? "keyDown" : "keyUp", key: event.key, code: event.code, keyCode: event.keyCode, modifiers: bpModifiers(event) })
+    bpSend({
+      t: "key", type: type === "keydown" ? "keyDown" : "keyUp", key: event.key, code: event.code, keyCode: event.keyCode,
+      location: event.location, repeat: event.repeat, altGraph: !!event.getModifierState?.("AltGraph"), modifiers: bpModifiers(event),
+    })
   })
 }
 bp.view.addEventListener("paste", (event) => {
@@ -4280,6 +4512,12 @@ document.getElementById("bp-resize").addEventListener("mousedown", (event) => {
   document.addEventListener("mousemove", move)
   document.addEventListener("mouseup", up)
 })
+
+/** An address opened from the conversation: in a tab of its own, or in the empty one a fresh browser starts with. */
+function bpVisit(url) {
+  bpOpen(true)
+  bpSend({ t: "visit", url })
+}
 
 /** The model reaching for the browser opens the panel, so what it does there is in view. */
 function bpFollowTool(name) {
