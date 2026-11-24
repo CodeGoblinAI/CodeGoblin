@@ -1,4 +1,4 @@
-import { COMMANDS, normalizeCommand } from "../core/commands"
+import { COMMANDS, normalizeCommand, startsWithPath } from "../core/commands"
 import {
   allSelections,
   selectionsByKind,
@@ -10,7 +10,7 @@ import {
 } from "../core/providers"
 import { pickerRows } from "../core/favourites"
 import { findMention } from "../core/mention"
-import { rankCommands } from "../core/command-rank"
+import { midSentenceCommands, rankCommands } from "../core/command-rank"
 import { theme, dim, ansi } from "./ansi"
 import { displayWidth, truncateToWidth, truncateMiddle, padToWidth } from "./width"
 
@@ -131,9 +131,11 @@ function paletteMatches(input: string, cursor: number): PaletteItem[] | undefine
   if (!input.startsWith("/")) {
     const token = slashToken(input, cursor)
     if (!token) return undefined
-    const ranked = rankCommands(commandItems(), token, recentCommands)
+    const ranked = midSentenceCommands(commandItems(), token, recentCommands)
     return ranked.length ? ranked.slice(0, LIST_LIMIT) : undefined
   }
+  // "/src/app.ts is broken" is a message that starts with a path, not a command.
+  if (startsWithPath(input)) return undefined
 
   // "/model " with an argument lists models instead of commands; "/favourite "
   // lists the same models, to star or unstar one.

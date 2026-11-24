@@ -47,6 +47,16 @@ into it and saves pictures to `output/shots`:
 
 Stop the `tui-window.mjs` process when done; it keeps the fake model up.
 
+## Mash buttons
+
+Shawn's name for it: press every key and button a person presses without thinking, and check what then
+holds - the text kept, what the model was sent, which conversation is on screen - not only that nothing
+threw. `pass-web-mash.mjs` does the web app (typing every character, editing keys and undo, the clipboard,
+/ and @ mid-sentence, Enter and Send mashed, Escape, conversations clicked fast, dialogs, pickers, the
+terminal, Up for history, dropped files, a narrow window, a reload). `pass-browser-keys.mjs [scale]` does
+the browser panel; run it at 1 and 1.25. Both use the Windows clipboard and put back what was on it
+(`keepClipboard` in `harness.mjs`), so run them while you are not copying anything.
+
 ## Background jobs
 
 `pass-jobs-tui.mjs` and `pass-jobs-web.mjs` have a scripted model start a real server process in the

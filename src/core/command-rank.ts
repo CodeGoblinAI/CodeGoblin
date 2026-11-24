@@ -66,6 +66,22 @@ export function rankCommands<T extends { value: string; hint?: string }>(items: 
     .map((entry) => entry.item)
 }
 
+/**
+ * What a / starting a word in the middle of a sentence offers: names only. The letters-in-order and description
+ * matches that help at the start of a line turned "look in /src" into "look in /search " on Enter, so here the
+ * word has to start the name or a part of it. A bare / offers nothing, and once the word is a whole command
+ * name there is nothing left to complete, so Enter sends.
+ */
+export function midSentenceCommands<T extends { value: string; hint?: string }>(items: T[], token: string, recent: string[]): T[] {
+  const q = token.toLowerCase().replace(/^\//, "")
+  if (!q || items.some((item) => item.value.toLowerCase() === "/" + q)) return []
+  const named = (value: string) => {
+    const name = value.toLowerCase().replace(/^\//, "")
+    return name.startsWith(q) || name.split(/[-_:.\s/]+/).some((word) => word.startsWith(q))
+  }
+  return rankCommands(items.filter((item) => named(item.value)), token, recent)
+}
+
 /** The commands and skills used last, newest first - kept by both surfaces, so each sees the other's. */
 const RECENT_LIMIT = 30
 const recentFile = () => path.join(Global.Path.state, "recent-commands.json")

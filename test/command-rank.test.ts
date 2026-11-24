@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test"
 import fs from "node:fs"
 import path from "node:path"
-import { COMMANDS } from "../src/core/commands"
+import { COMMANDS, isCommand, startsWithPath } from "../src/core/commands"
 
 // The preload puts the app's state in a sandbox, so the recents file here is a throwaway one.
-const { commandScore, rankCommands, loadRecentCommands, noteCommandUse } = await import("../src/core/command-rank")
+const { commandScore, rankCommands, loadRecentCommands, noteCommandUse, midSentenceCommands } = await import("../src/core/command-rank")
 const { Global } = await import("../src/platform/paths")
 fs.mkdirSync(Global.Path.state, { recursive: true })
 fs.writeFileSync(path.join(Global.Path.state, "recent-commands.json"), "[]")
@@ -67,6 +67,48 @@ describe("the web page ranks the same way", () => {
       for (const recent of [[], ["/chrome-browser", "/compact"]]) {
         expect([query, webRank(items, query, recent).map((item) => item.value)]).toEqual([query, values(query, recent)])
       }
+    }
+  })
+})
+
+describe("a / in the middle of a sentence", () => {
+  const commands = [{ value: "/search" }, { value: "/review" }, { value: "/chrome-browser" }, { value: "/docs" }]
+  test("offers names it starts, not letters in order: 'look in /src' is a path, not /search", () => {
+    expect(midSentenceCommands(commands, "/src", [])).toEqual([])
+    expect(midSentenceCommands(commands, "/rev", []).map((c) => c.value)).toEqual(["/review"])
+    expect(midSentenceCommands(commands, "/bro", []).map((c) => c.value)).toEqual(["/chrome-browser"])
+  })
+  test("offers nothing for a bare /, or once the word is a whole name", () => {
+    expect(midSentenceCommands(commands, "/", [])).toEqual([])
+    expect(midSentenceCommands(commands, "/docs", [])).toEqual([])
+  })
+  test("the web page's copy agrees", () => {
+    const source = fs.readFileSync(path.join(import.meta.dir, "../src/web/app.js"), "utf8")
+    const start = source.indexOf("function commandScore(")
+    const end = source.indexOf("/** Remembers the commands and skills in a sent message")
+    const webMid = new Function(source.slice(start, end) + "; return midSentenceCommands")() as typeof midSentenceCommands
+    for (const token of ["/", "/s", "/src", "/rev", "/bro", "/docs", "/c", "/zz"]) {
+      expect([token, webMid(commands, token, []).map((c) => c.value)]).toEqual([token, midSentenceCommands(commands, token, []).map((c) => c.value)])
+    }
+  })
+})
+
+describe("a message that starts with a path", () => {
+  test("is not a command", () => {
+    expect(isCommand("/src/app.ts is broken")).toBe(false)
+    expect(isCommand("/Users/me/notes.txt")).toBe(false)
+    expect(isCommand("// a comment")).toBe(false)
+    expect(isCommand("C:\\code is mine")).toBe(false)
+    expect(isCommand("/help")).toBe(true)
+    expect(isCommand("  /model local/fixture")).toBe(true)
+    expect(isCommand("/tmp is full")).toBe(true)
+  })
+  test("the web page draws the line in the same place", () => {
+    const source = fs.readFileSync(path.join(import.meta.dir, "../src/web/app.js"), "utf8")
+    const start = source.indexOf("function startsWithPath(")
+    const webPath = new Function(source.slice(start, source.indexOf("\n}\n", start) + 3) + "; return startsWithPath")() as typeof startsWithPath
+    for (const line of ["/src/app.ts is broken", "/Users/me", "//", "/help", "/model local/fixture", "/a\\b", " /x/y"]) {
+      expect([line, webPath(line)]).toEqual([line, startsWithPath(line)])
     }
   })
 })

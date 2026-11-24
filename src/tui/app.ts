@@ -2962,7 +2962,9 @@ async function send() {
 
   // A custom command or a skill reads like a command but is a message: its
   // text is what the model gets, and the line typed is what the transcript shows.
-  const invoked = isCommand(text) ? resolveInvocation(text, process.cwd()) : undefined
+  // Asked before isCommand: a custom command in a subfolder ("/frontend/component") has a slash in its name
+  // and would otherwise read as a path.
+  const invoked = text.trim().startsWith("/") ? resolveInvocation(text, process.cwd()) : undefined
 
   if (streaming && (invoked || !isLiveCommand(text))) {
     const ahead = enqueue(text)
@@ -3041,6 +3043,8 @@ async function send() {
       return
     }
     if (result.kind === "message") transcript.push({ kind: "tool", text: result.text })
+    // A mistyped command comes back to the prompt to be fixed, rather than gone with the note.
+    if (result.kind === "message" && result.text.startsWith("unknown command") && !input) { input = text; cursor = text.length }
     if (result.kind === "agents") {
       if (!result.name) openAgents()
       else await chooseAgent(result.name === "default" ? undefined : result.name)

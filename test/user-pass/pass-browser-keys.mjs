@@ -15,8 +15,7 @@
 import http from "node:http"
 import fs from "node:fs"
 import path from "node:path"
-import { execFileSync } from "node:child_process"
-import { check, failed, fakeModel, tempDir, web, delay } from "./harness.mjs"
+import { check, failed, fakeModel, tempDir, web, delay, keepClipboard } from "./harness.mjs"
 
 const PRINTABLE = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).join("")
 
@@ -47,17 +46,9 @@ const site = http.createServer((request, response) => {
 await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve))
 const pageUrl = `http://127.0.0.1:${site.address().port}/`
 
-// --- the Windows clipboard, kept and put back ---
-const scratch = tempDir("cg-keys-clip-")
-const clip = (verb) => {
-  const script = verb === "save"
-    ? `Add-Type -AssemblyName System.Windows.Forms; $i=[Windows.Forms.Clipboard]::GetImage(); if ($i) { $i.Save('${scratch}\\clip.png'); 'image' } elseif ([Windows.Forms.Clipboard]::ContainsText()) { [IO.File]::WriteAllText('${scratch}\\clip.txt',[Windows.Forms.Clipboard]::GetText()); 'text' } else { 'empty' }`
-    // Another program can hold the clipboard for a moment: tried again rather than left with the test's text on it.
-    : `Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $done = 'could not put it back'; for ($n = 0; $n -lt 20; $n++) { try { if (Test-Path '${scratch}\\clip.png') { [Windows.Forms.Clipboard]::SetImage([Drawing.Image]::FromFile('${scratch}\\clip.png')); $done = 'image back' } elseif (Test-Path '${scratch}\\clip.txt') { [Windows.Forms.Clipboard]::SetText([IO.File]::ReadAllText('${scratch}\\clip.txt')); $done = 'text back' } else { $done = 'was empty' }; break } catch { Start-Sleep -Milliseconds 250 } }; $done`
-  return execFileSync("powershell.exe", ["-NoProfile", "-STA", "-Command", script], { encoding: "utf8" }).trim()
-}
-const kept = clip("save")
-console.log("clipboard kept:", kept)
+// The Windows clipboard, kept and put back.
+const restoreClipboard = keepClipboard()
+const scratch = tempDir("cg-keys-files-")
 
 const model = await fakeModel(() => ({ text: "ok" }))
 const scale = Number(process.argv[2] || 1)
@@ -323,7 +314,7 @@ try {
   await w.close()
   model.close()
   site.close()
-  console.log("clipboard:", clip("restore"))
+  console.log("clipboard:", restoreClipboard())
 }
 console.log(failed() ? `\n${failed()} failed` : "\nall passed")
 process.exit(failed() ? 1 : 0)

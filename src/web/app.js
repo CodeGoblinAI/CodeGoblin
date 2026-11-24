@@ -148,10 +148,28 @@ providerBtn.addEventListener("keydown", (event) => {
   event.preventDefault()
   openModelMenu()
 })
+// Typing a model's name moves to it, as in any list: with dozens of models the arrow keys were the only way
+// through. Letters typed within a second of each other build one search; a space then is part of it.
+let modelQuery = ""
+let modelQueryAt = 0
+function findModel(key) {
+  const now = Date.now()
+  modelQuery = (now - modelQueryAt < 1000 ? modelQuery : "") + key.toLowerCase()
+  modelQueryAt = now
+  const names = modelOptions.map((option) => (option.label + " " + option.value).toLowerCase())
+  let at = names.findIndex((name) => name.startsWith(modelQuery))
+  if (at < 0) at = names.findIndex((name) => name.includes(modelQuery))
+  if (at >= 0) highlightModel(at)
+}
 providerMenu.addEventListener("keydown", (event) => {
   if (event.key === "Tab") { closeModelMenu(true); return }
+  if ([...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key !== " " || Date.now() - modelQueryAt < 1000)) {
+    event.preventDefault()
+    event.stopPropagation()
+    findModel(event.key)
+    return
+  }
   if (!["ArrowDown", "ArrowUp", "Home", "End", "PageDown", "PageUp", "Enter", " ", "Escape", "f", "F"].includes(event.key)) return
-  if ((event.key === "f" || event.key === "F") && !(event.ctrlKey || event.metaKey)) return
   event.preventDefault()
   event.stopPropagation()
   if (event.key === "Escape") { closeModelMenu(true); return }
@@ -470,6 +488,19 @@ attachBtn.onclick = () => {
 }
 filePicker.onchange = () => { addFiles([...filePicker.files]); filePicker.value = "" }
 
+/**
+ * Puts text into the composer the way typing does, so Ctrl+Z takes it back out. Setting .value wiped the undo
+ * history: a long paste folded to its token, or a completed @file, could not be undone.
+ */
+function replaceText(start, end, text) {
+  input.focus()
+  input.setSelectionRange(start, end)
+  if (!document.execCommand("insertText", false, text)) {
+    input.setRangeText(text, start, end, "end")
+    input.dispatchEvent(new Event("input"))
+  }
+}
+
 /** Long pastes folded to a token, as the terminal does; expanded when sent. Mirrors sessions.pasteToken. */
 let pastes = []
 function pasteTokenFor(text) {
@@ -498,16 +529,20 @@ input.addEventListener("paste", (event) => {
   event.preventDefault()
   pastes.push({ token, text })
   const start = input.selectionStart ?? input.value.length
-  const end = input.selectionEnd ?? start
-  input.value = input.value.slice(0, start) + token + input.value.slice(end)
-  input.selectionStart = input.selectionEnd = start + token.length
-  input.dispatchEvent(new Event("input"))
+  replaceText(start, input.selectionEnd ?? start, token)
 })
 
+// A file dropped anywhere on the app is attached - on the message box most of all, where only the conversation
+// took one before. Left to the browser, a file dropped on the box or the sidebar opened in place of the app.
+// The browser panel and the terminal are left alone: neither takes a file.
 for (const name of ["dragover", "drop"]) {
-  thread.addEventListener(name, (event) => {
+  window.addEventListener(name, (event) => {
     if (![...(event.dataTransfer?.types ?? [])].includes("Files")) return
     event.preventDefault()
+    if (event.target instanceof Element && event.target.closest("#browser-panel, #terminal-panel")) {
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "none"
+      return
+    }
     if (name === "drop") addFiles([...(event.dataTransfer?.files ?? [])])
   })
 }
@@ -566,6 +601,7 @@ function showUsage(value) {
 window.addEventListener("resize", () => { if (sessionUsage) showUsage(sessionUsage) })
 new ResizeObserver(() => { if (sessionUsage) showUsage(sessionUsage) }).observe(document.querySelector(".layout-controls"))
 let busy = false
+let busySince = 0
 // What was asked for while a turn was running, in the order it was asked. Each runs once the turn before it
 // has finished - a second message used to replace the first.
 const deferredActions = []
@@ -1240,6 +1276,7 @@ function expirePermissions() {
 }
 
 function setBusy(state) {
+  if (state && !busy) busySince = Date.now()
   busy = state
   if (!state) expirePermissions()
   // A finished plan stays for the answer that finished it, then goes.
@@ -2784,6 +2821,8 @@ async function runCommand(text) {
 
   if (name.startsWith("/")) {
     note("unknown command: " + name)
+    // Back in the composer to be fixed, rather than gone with the note.
+    if (!input.value) { input.value = text; updateSendButton() }
     return true
   }
 
@@ -2871,6 +2910,7 @@ async function submit() {
   jobWaking = false
   const text = input.value.trim().replace(/^\/[^\s]+/, (name) => paletteData.aliases?.[name] || name)
   if (!text && !attachments.length) return
+  rememberSent(text)
   noteCommands(text)
   if (sessionNavigation.pending() && !/^\/(?:clear|new|resume|sessions|continue)(?:\s|$)/.test(text)) {
     note("Conversation is still loading; your draft and attachments are kept. Wait, or choose New session before sending.")
@@ -2909,8 +2949,9 @@ async function submit() {
     return
   }
 
-  // Commands never reach the model.
-  if (text.startsWith("/")) {
+  // Commands never reach the model. A message that starts with a path ("/src/app.ts is broken") is not one;
+  // the server still runs a custom command from a subfolder ("/frontend/component").
+  if (text.startsWith("/") && !startsWithPath(text)) {
     input.value = ""
     paletteItems = []
     renderPalette()
@@ -3266,7 +3307,64 @@ async function submit() {
   controller = null
 }
 
-sendBtn.onclick = () => (busy ? stopTurn() : submit())
+// Send turns into Stop while an answer runs, so the second click of a double click on Send stopped the answer
+// the first had just asked for. A click that soon after sending is the same press, not a Stop.
+sendBtn.onclick = (event) => {
+  if (!busy) return void submit()
+  if (event.detail > 1 || Date.now() - busySince < 500) return
+  void stopTurn()
+}
+
+// Escape stops a running answer, as in the terminal - once nothing else is open for it to close first. Looked at
+// before the menus and lists take their Escape, so one press closes one thing.
+// Escape pressed twice to close a list is not a Stop the second time: a press that soon after one that closed
+// something is the same intent.
+let escapeClosedAt = 0
+window.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.isComposing) return
+  if (event.target?.closest?.("#terminal-panel, #browser-panel")) return
+  if (document.querySelector("dialog[open]") || !providerMenu.hidden || !modeMenu.hidden || paletteItems.length || voiceRec || (narrowLayout.matches && !panelBackdrop.hidden)) {
+    escapeClosedAt = Date.now()
+    return
+  }
+  if (!busy || Date.now() - escapeClosedAt < 800) return
+  event.preventDefault()
+  void stopTurn()
+}, true)
+
+// Typing with nothing to type into focused - after a click on the conversation, a button or a conversation's
+// name - goes to the composer, as in Claude and ChatGPT, instead of going nowhere.
+document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if ([...event.key].length !== 1 || event.target === input) return
+  const target = event.target instanceof Element ? event.target : document.body
+  if (target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), dialog, #terminal-panel, #browser-panel, #provider-menu, #mode-menu")) return
+  // A space on a button presses it.
+  if (event.key === " " && target !== document.body && target.closest("button, a, summary, [role=button], [tabindex]")) return
+  input.focus()
+})
+
+// The unsent draft outlives a reload or a closed tab, as Claude's and ChatGPT's do. Written as the page goes
+// away, so it is always what the composer held then; a long paste folded to a token keeps its text with it,
+// or the model would be sent the bare words "[Pasted ~40 lines]".
+const DRAFT_KEY = "cg-draft"
+function keepDraft() {
+  try {
+    const text = input.value
+    if (!text.trim()) localStorage.removeItem(DRAFT_KEY)
+    else localStorage.setItem(DRAFT_KEY, JSON.stringify({ text, pastes: pastes.filter((paste) => text.includes(paste.token)) }))
+  } catch { /* storage blocked: the draft is only lost, as before */ }
+}
+window.addEventListener("pagehide", keepDraft)
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") keepDraft() })
+try {
+  const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null")
+  if (saved && typeof saved.text === "string" && !input.value) {
+    input.value = saved.text
+    if (Array.isArray(saved.pastes)) pastes = saved.pastes.filter((paste) => typeof paste?.token === "string" && typeof paste?.text === "string")
+    updateSendButton()
+  }
+} catch { /* nothing kept */ }
 async function stopTurn() {
   if (controller) stopRequested = true
   expirePermissions()
@@ -3283,6 +3381,39 @@ async function stopTurn() {
   if (controller) controller.abort()
 }
 stopBtn.onclick = stopTurn
+
+/**
+ * Up brings back what was sent before, as in the terminal; Down goes forward again, and past the newest to the
+ * draft that was there. The first Up works from the very start of the text (in a box with words in it, one
+ * press gets the caret there, as a text box does), so it never takes the place of moving between lines; while
+ * going through them, Up on the first line and Down on the last keep going.
+ */
+let sentBefore = []
+let recallAt = -1
+let recallDraft = null
+function rememberSent(text) {
+  if (!text) return
+  if (sentBefore.at(-1)?.text !== text) sentBefore.push({ text, pastes: pastes.filter((paste) => text.includes(paste.token)) })
+  if (sentBefore.length > 200) sentBefore.shift()
+  recallAt = -1
+  recallDraft = null
+}
+function recall(step) {
+  const next = recallAt + step
+  if (next >= sentBefore.length || next < -1) return false
+  if (recallAt === -1) recallDraft = { text: input.value, pastes: pastes.slice() }
+  const entry = next === -1 ? recallDraft : sentBefore[sentBefore.length - 1 - next]
+  recallAt = next
+  if (next === -1) recallDraft = null
+  // A recalled long paste comes back folded, with its text, so sending it again sends every line.
+  for (const paste of entry.pastes) pastes = [...pastes.filter((each) => each.token !== paste.token), paste]
+  replaceText(0, input.value.length, entry.text)
+  // A recalled command is not being typed: its list stays shut, or the next Up would move in it instead.
+  paletteItems = []
+  renderPalette()
+  return true
+}
+
 // Typing while a turn runs used to disable the button - which is Stop by then.
 input.oninput = updateSendButton
 input.onkeydown = (e) => {
@@ -3292,6 +3423,11 @@ input.onkeydown = (e) => {
   // With nothing typed, the page keys move through the conversation and Ctrl+End goes back down.
   if (!input.value && (e.key === "PageUp" || e.key === "PageDown")) { e.preventDefault(); thread.scrollBy({ top: (e.key === "PageUp" ? -1 : 1) * (thread.clientHeight - 60) }); return }
   if (!input.value && e.ctrlKey && e.key === "End") { e.preventDefault(); jumpToBottom(); return }
+  const plainKey = !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey
+  const onFirstLine = !input.value.slice(0, input.selectionStart).includes("\n")
+  const onLastLine = !input.value.slice(input.selectionEnd).includes("\n")
+  if (plainKey && e.key === "ArrowUp" && (recallAt >= 0 ? onFirstLine : input.selectionStart === 0 && input.selectionEnd === 0) && recall(1)) { e.preventDefault(); return }
+  if (plainKey && e.key === "ArrowDown" && recallAt >= 0 && onLastLine && recall(-1)) { e.preventDefault(); return }
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit() }
 }
 document.getElementById("new-session").onclick = () => {
@@ -3387,6 +3523,11 @@ function findMention(text, cursor) {
 }
 
 /** The /word the caret sits in, if it starts a word. Slashes in paths are not commands. */
+/** "/src/app.ts", "/Users/me", "//": the first word has a second slash in it. The same rule as core/commands.ts. */
+function startsWithPath(text) {
+  return /^\/[^\s/\\]*[/\\]/.test(text.trim())
+}
+
 function slashToken(text, cursor) {
   const before = text.slice(0, cursor)
   const slash = before.lastIndexOf("/")
@@ -3714,8 +3855,10 @@ function itemsFor(text, cursor) {
     // completes files there. Argument lists stay line-start only.
     const token = slashToken(text, cursor)
     if (!token) return []
-    return rankCommands(paletteData.commands || [], token, paletteData.recentCommands || []).slice(0, 8)
+    return midSentenceCommands(paletteData.commands || [], token, paletteData.recentCommands || []).slice(0, 8)
   }
+  // "/src/app.ts is broken" is a message that starts with a path, not a command.
+  if (startsWithPath(text)) return []
   const [head] = text.split(" ")
   const hasArgument = text.includes(" ")
 
@@ -3854,6 +3997,17 @@ function rankCommands(items, query, recent) {
     .map((entry) => entry.item)
 }
 
+/** A / mid-sentence offers names only, and nothing once the word is whole. A copy of midSentenceCommands in core/command-rank.ts. */
+function midSentenceCommands(items, token, recent) {
+  const q = token.toLowerCase().replace(/^\//, "")
+  if (!q || items.some((item) => item.value.toLowerCase() === "/" + q)) return []
+  const named = (value) => {
+    const name = value.toLowerCase().replace(/^\//, "")
+    return name.startsWith(q) || name.split(/[-_:.\s/]+/).some((word) => word.startsWith(q))
+  }
+  return rankCommands(items.filter((item) => named(item.value)), token, recent)
+}
+
 /** Remembers the commands and skills in a sent message, so they lead the list next time - in the terminal too. */
 function noteCommands(text) {
   for (const word of text.match(/(?:^|\s)\/[^\s/]+/g) || []) {
@@ -3943,12 +4097,7 @@ function choose(index) {
   if (item.value.startsWith("@")) {
     const cursor = input.selectionStart ?? input.value.length
     const mention = findMention(input.value, cursor)
-    if (mention) {
-      const before = input.value.slice(0, mention.start)
-      const caret = before.length + item.value.length + 1
-      input.value = before + item.value + " " + input.value.slice(mention.end)
-      input.setSelectionRange(caret, caret)
-    }
+    if (mention) replaceText(mention.start, mention.end, item.value + " ")
     refreshPalette()
     input.focus()
     return
@@ -3958,12 +4107,7 @@ function choose(index) {
   if (item.value.startsWith("/") && !input.value.startsWith("/")) {
     const cursor = input.selectionStart ?? input.value.length
     const token = slashToken(input.value, cursor)
-    if (token) {
-      const start = cursor - token.length
-      const caret = start + item.value.length + 1
-      input.value = input.value.slice(0, start) + item.value + " " + input.value.slice(cursor)
-      input.setSelectionRange(caret, caret)
-    }
+    if (token) replaceText(cursor - token.length, cursor, item.value + " ")
     refreshPalette()
     input.focus()
     return
@@ -4011,8 +4155,18 @@ input.addEventListener("keydown", (event) => {
   if (event.key === "ArrowDown") { paletteIndex = Math.min(paletteItems.length - 1, paletteIndex + 1); renderPalette() }
   if (event.key === "ArrowUp") { paletteIndex = Math.max(0, paletteIndex - 1); renderPalette() }
   if (event.key === "Escape") { paletteItems = []; renderPalette() }
-  if (event.key === "Tab" || event.key === "Enter") choose(paletteIndex)
+  if (event.key === "Enter") choose(paletteIndex)
+  if (event.key === "Tab") complete(paletteIndex)
 }, true)
+
+/** Tab fills the highlighted name in and runs nothing, as in the terminal; Enter is what runs a command. */
+function complete(index) {
+  const item = paletteItems[index]
+  if (!item) return
+  if (item.value.startsWith("@") || !input.value.startsWith("/")) { choose(index); return }
+  replaceText(0, input.value.length, item.value + " ")
+  refreshPalette()
+}
 
 loadCommands()
 

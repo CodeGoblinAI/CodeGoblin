@@ -115,8 +115,18 @@ export const COMMANDS = [
   { name: "/quit", description: "exit" },
 ]
 
+/**
+ * Whether a typed line is a command. "/src/app.ts is broken" starts with a slash but is a path - no command's
+ * name has a second slash - so it is a message for the model, where it used to come back as "unknown command".
+ */
 export function isCommand(text: string): boolean {
-  return text.trim().startsWith("/")
+  const line = text.trim()
+  return line.startsWith("/") && !startsWithPath(line)
+}
+
+/** "/src/app.ts", "/Users/me", "//": the first word has a second slash (or a backslash) in it. */
+export function startsWithPath(text: string): boolean {
+  return /^\/[^\s/\\]*[/\\]/.test(text.trim())
 }
 
 export const COMMAND_ALIASES: Record<string, string> = {
