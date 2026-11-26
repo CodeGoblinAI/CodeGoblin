@@ -214,6 +214,7 @@ export function runCommand(text: string): CommandResult {
     // either: you pick an image model and type, and the command only exists
     // so flags like --output and --dry-run have somewhere to live.
     case "/image":
+    case "/video":
     case "/audio":
     case "/model3d": {
       const media = MEDIA_KINDS.find((entry) => entry.command === name)!

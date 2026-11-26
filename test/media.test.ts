@@ -95,8 +95,8 @@ describe("describing a result", () => {
 })
 
 describe("the media commands", () => {
-  test("all three exist", () => {
-    expect(MEDIA_KINDS.map((entry) => entry.command)).toEqual(["/image", "/audio", "/model3d"])
+  test("all four exist", () => {
+    expect(MEDIA_KINDS.map((entry) => entry.command)).toEqual(["/image", "/video", "/audio", "/model3d"])
   })
 
   // The original does not advertise these either. You pick an image model and

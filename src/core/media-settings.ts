@@ -255,6 +255,66 @@ export const MEDIA_OPTIONS: MediaOption[] = [
     // showing them this would be offering a knob attached to nothing.
     providers: ["qwen"],
   },
+
+  // Video is priced by the second, so length is the knob that matters most.
+  {
+    id: "video.duration",
+    kind: "video",
+    label: "Length",
+    about: "seconds of video - you pay for each one",
+    choices: [
+      { id: DEFAULT, label: "provider default (xAI 8 s, Google 10 s)" },
+      ...["3", "5", "8", "10", "15"].map((value) => ({ id: value, label: value + " s" })),
+    ],
+    providers: ["xai", "google"],
+  },
+  {
+    id: "video.aspect",
+    kind: "video",
+    label: "Shape",
+    about: "a picture attached keeps its own shape instead",
+    choices: [
+      { id: DEFAULT, label: "provider default (16:9)" },
+      { id: "16:9", label: "16:9 - wide" },
+      { id: "9:16", label: "9:16 - tall, for phones" },
+    ],
+    providers: ["xai", "google"],
+  },
+  {
+    id: "video.resolution",
+    kind: "video",
+    label: "Resolution",
+    about: "Grok Imagine Video 1.5 draws 1080p itself; the lite model upscales from 720p",
+    choices: [
+      { id: DEFAULT, label: "provider default (480p)" },
+      { id: "480p", label: "480p" },
+      { id: "720p", label: "720p" },
+      { id: "1080p", label: "1080p" },
+    ],
+    providers: ["xai"],
+  },
+  {
+    id: "video.quality",
+    kind: "video",
+    label: "Resolution",
+    about: "1080p and 4K are upscaled, and 4K is slow",
+    choices: [
+      { id: DEFAULT, label: "provider default (720p)" },
+      { id: "360p", label: "360p" },
+      { id: "720p", label: "720p" },
+      { id: "1080p", label: "1080p" },
+      { id: "4k", label: "4K" },
+    ],
+    providers: ["google"],
+  },
+  {
+    id: "video.sound",
+    kind: "video",
+    label: "Sound",
+    about: "an audio track, with speech lip-synced on the 1.5 models",
+    choices: onOff("with sound", "silent"),
+    providers: ["xai"],
+  },
 ]
 
 export function optionById(id: string): MediaOption | undefined {
@@ -460,6 +520,22 @@ export function model3dOverrides(settings: MediaSettings, on: On): Model3DOverri
     ...(geometryQuality !== undefined ? { geometryQuality } : {}),
     ...(topology !== undefined ? { quad: topology === "quad" } : {}),
     ...(faces !== undefined ? { faceLimit: faces } : {}),
+  }
+}
+
+export type VideoOverrides = { seconds?: number; aspect?: string; resolution?: string; sound?: boolean }
+
+/** Present only when chosen, so an untouched model sends the provider nothing of ours. */
+export function videoOverrides(settings: MediaSettings, on: On): VideoOverrides {
+  const seconds = number(set(settings, on, "video.duration"))
+  const aspect = set(settings, on, "video.aspect")
+  const resolution = set(settings, on, on.provider === "google" ? "video.quality" : "video.resolution")
+  const sound = set(settings, on, "video.sound")
+  return {
+    ...(seconds !== undefined ? { seconds } : {}),
+    ...(aspect !== undefined ? { aspect } : {}),
+    ...(resolution !== undefined ? { resolution } : {}),
+    ...(sound !== undefined ? { sound: sound === "on" } : {}),
   }
 }
 

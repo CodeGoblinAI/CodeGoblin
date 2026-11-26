@@ -12,3 +12,12 @@ anything in this codebase is derived from OpenCode, it is used under the MIT
 License, with thanks.
 
 CodeGoblin is not affiliated with OpenCode, Anomaly, or their maintainers.
+
+Third-party software carried inside the built program and served by the web
+app, each under its own license (the files keep their license headers):
+
+- xterm.js and @xterm/addon-fit (https://github.com/xtermjs/xterm.js),
+  MIT License, Copyright (c) 2017-2019 The xterm.js authors.
+- <model-viewer> (https://github.com/google/model-viewer), Apache License 2.0,
+  Copyright 2019 Google LLC. It bundles three.js (https://threejs.org), MIT
+  License, Copyright 2010-2026 three.js authors, and Lit, BSD-3-Clause.

@@ -138,7 +138,9 @@ async function generateImage(input: GenerateInput): Promise<ImageCommandResult> 
 
   const provider = plan.provider ?? "google"
   const model = plan.model ?? DEFAULT_MODEL
-  const resolvedInput = await resolveInputImages(root, input)
+  // An edit model changes a picture, so with none attached it takes the last one made - or says there is none,
+  // rather than spending a request the provider can only refuse.
+  const resolvedInput = await resolveInputImages(root, /image-edit/i.test(model) ? { ...input, useLastImage: true } : input)
   if (!resolvedInput.ok) {
     return {
       ok: false,
@@ -707,7 +709,7 @@ function parseImageArgs(raw: string): Omit<GenerateInput, "cwd"> {
   }
 }
 
-function tokenize(raw: string) {
+export function tokenize(raw: string) {
   const result: string[] = []
   let current = ""
   let quote: '"' | "'" | undefined
@@ -1063,7 +1065,7 @@ async function resolveInputImages(root: string, input: Pick<GenerateInput, "inpu
   }
 }
 
-async function lastGeneratedImage(root: string) {
+export async function lastGeneratedImage(root: string) {
   const existing = await fs.readFile(path.join(root, USAGE_FILE), "utf8").then((x) => JSON.parse(x)).catch(() => undefined)
   const output = stringValue(asRecord(asRecord(existing)?.last)?.output)
   if (!output) return
@@ -1092,7 +1094,7 @@ async function imageInputParts(
   }))
 }
 
-async function normalizeInputImages(root: string, inputs: ImageInput[] | undefined) {
+export async function normalizeInputImages(root: string, inputs: ImageInput[] | undefined) {
   const result: Array<{ data: string; dataUrl: string; mime: string; filename?: string }> = []
   for (const item of inputs ?? []) {
     if (result.length >= 9) break

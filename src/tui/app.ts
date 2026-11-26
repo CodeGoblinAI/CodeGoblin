@@ -118,7 +118,7 @@ import {
   type MediaChoice,
 } from "../core/media-settings"
 import { exportSession, sessionMarkdown } from "../core/export"
-import { runMedia, describeMedia, type MediaKind } from "../core/media"
+import { runMedia, describeMedia, mediaMessage, type MediaKind } from "../core/media"
 import * as memory from "../core/memory"
 import { globFiles } from "../core/search"
 import { CONNECTABLE, KIND_LABEL, defaultSelection, resolveSelection, acceptsImages, effortFor, effortHint, effortLevels, effortProblem, takesEffort, type Selection, kindOf } from "../core/providers"
@@ -507,7 +507,10 @@ function fromMessages(list: Message[]): Entry[] {
   const out: Entry[] = []
   for (const message of list) {
     if (message.role === "user" && message.typed) out.push({ kind: "tool", state: "done", text: (message.display ?? message.content).replace(/^! /, "$ ") })
-    else if (message.role === "user") out.push({ kind: "user", text: message.display ?? message.content, at: message.at })
+    else if (message.role === "user" && message.media) {
+      out.push({ kind: "user", text: message.display ?? message.content, at: message.at })
+      out.push({ kind: "tool", state: "done", text: describeMedia({ ok: true, message: "", output: message.media.output, model: message.media.model }) })
+    } else if (message.role === "user") out.push({ kind: "user", text: message.display ?? message.content, at: message.at })
     else if (message.role === "assistant" && message.content) out.push({ kind: "agent", text: message.content, at: message.at })
     if (message.stopped) out.push({ kind: "tool", text: "stopped", state: "failed" })
   }
@@ -632,10 +635,10 @@ async function refreshRailChanges() {
 }
 /** The generator whose settings are open from Settings > Images/Audio/3D, when it is not the selected model. */
 let settingsFor: { provider: string; model: string; label: string } | undefined
-let generatorKind: "image" | "audio" | "model3d" = "image"
+let generatorKind: MediaKind = "image"
 const settingsTarget = () => settingsFor ?? { provider: selection.provider.id, model: selection.model.id, label: selection.provider.label + " " + selection.model.label }
-const MEDIA_SECTIONS: { kind: "image" | "audio" | "model3d"; label: string }[] = [
-  { kind: "image", label: "Images" }, { kind: "audio", label: "Audio" }, { kind: "model3d", label: "3D models" },
+const MEDIA_SECTIONS: { kind: MediaKind; label: string }[] = [
+  { kind: "image", label: "Images" }, { kind: "video", label: "Video" }, { kind: "audio", label: "Audio" }, { kind: "model3d", label: "3D models" },
 ]
 // withConfig rather than new: the deny rules in codegoblin.jsonc have to reach
 // the agent this terminal drives, and a test fails if a surface builds one
@@ -1500,6 +1503,14 @@ async function generate(kind: MediaKind, line: string) {
   streaming = false
   stopSpinner()
   transcript.push({ kind: "tool", text: describeMedia(generated) })
+  // Kept in the conversation: it is still there when the conversation is opened again, and the next prompt
+  // can refer to it.
+  const made = mediaMessage(kind, line, generated)
+  if (made) {
+    messages.push(made)
+    session.messages = messages
+    void saveSession().then(refreshSessionCache)
+  }
   status = generated.ok ? "" : "generation failed"
   render()
 }
@@ -2163,7 +2174,7 @@ function generatorRows(): Dialogs.DialogRow[] {
 }
 
 /** The models of one kind, to pick whose settings to change. */
-function openGenerators(kind: "image" | "audio" | "model3d") {
+function openGenerators(kind: MediaKind) {
   const section = MEDIA_SECTIONS.find((entry) => entry.kind === kind)!
   generatorKind = kind
   settingsFor = undefined
@@ -2669,7 +2680,7 @@ async function chooseInDialog() {
       if (action === "effort") openEffortPicker()
       if (action === "approvals") openApprovalsPicker()
       if (action === "agents") openAgents()
-      if (action.startsWith("media:")) openGenerators(action.slice(6) as "image" | "audio" | "model3d")
+      if (action.startsWith("media:")) openGenerators(action.slice(6) as MediaKind)
       if (action === "memory") void openMemory()
       if (action === "voice") openVoiceSetup()
       if (action === "thinking" || action === "mouse" || action === "pasteSummary" || action === "animations" || action === "diffWrap" || action === "planOpen") {
@@ -3878,7 +3889,8 @@ async function restoreSession(loaded: sessions.Session) {
     transcript.push(...session.activity.items.slice(-12).map(item => ({ kind: "tool" as const, text: item.label + (item.state === "interrupted" ? " · not completed" : ""), state: item.state === "done" ? "done" as const : "failed" as const })))
   }
   if (edits.reviewNotice) transcript.push({ kind: "tool", state: "failed", text: edits.reviewNotice })
-  resumeModelMissing = !restored || kindOf(restored.model) !== "text"
+  // Any model that still exists comes back, a generator too: a conversation of videos goes on making videos.
+  resumeModelMissing = !restored
   if (resumeModelMissing) transcript.push({ kind: "tool", state: "failed", text: "Saved model unavailable: " + requested + ". Use /model to continue." })
   if (restored && !resumeModelMissing) {
     selection = restored

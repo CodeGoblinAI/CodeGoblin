@@ -1432,7 +1432,10 @@ async function openSession(id) {
     if (data.idleNote) note(data.idleNote)
     for (const m of data.session.messages) {
       if (m.role === "user" && m.typed) typedRow(m.display || m.content, true)
-      else if (m.role === "user") turn("user", m.display || m.content, undefined, m.at)
+      else if (m.role === "user" && m.media) {
+        turn("user", m.display || m.content, undefined, m.at)
+        showMedia(m.media.kind, { ok: true, output: m.media.output, model: m.media.model })
+      } else if (m.role === "user") turn("user", m.display || m.content, undefined, m.at)
       else if (m.role === "assistant" && m.content) turn("agent", m.content, undefined, m.at)
       if (m.stopped) turn("agent", "_stopped_")
     }
@@ -1645,6 +1648,7 @@ function openSettingsDialog(startSection = "General") {
   // Images, audio and 3D: every generator keeps its own settings, so each section says whose it is showing.
   for (const [kind, section, word, example] of [
     ["image", "Images", "image", "/image a goblin reading code"],
+    ["video", "Video", "video", "/video a paper boat on a rainy street"],
     ["audio", "Audio", "voice", "/audio hello there"],
     ["model3d", "3D models", "3D", "/model3d a small stone bridge"],
   ]) {
@@ -2105,11 +2109,24 @@ function showMedia(kind, result) {
     img.src = src
     img.alt = result.output
     wrap.appendChild(img)
+  } else if (kind === "video") {
+    const video = document.createElement("video")
+    video.controls = true
+    video.playsInline = true
+    video.preload = "metadata"
+    video.src = src
+    wrap.appendChild(video)
   } else if (kind === "audio") {
     const audio = document.createElement("audio")
     audio.controls = true
     audio.src = src
     wrap.appendChild(audio)
+  } else if (kind === "model3d" && /\.glb$/i.test(result.output)) {
+    wrap.appendChild(modelView(src, result.output))
+    const help = document.createElement("span")
+    help.className = "model-help"
+    help.textContent = "Drag to turn it, scroll or pinch to zoom, two fingers or right-drag to move."
+    wrap.appendChild(help)
   }
 
   const caption = document.createElement("a")
@@ -2122,6 +2139,48 @@ function showMedia(kind, result) {
   if (thread.querySelector(".empty-hint")) thread.innerHTML = ""
   thread.appendChild(wrap)
   scrollDown()
+}
+
+let modelViewerLoading
+/**
+ * Google's <model-viewer>, fetched the first time a 3D model is shown - about a megabyte that a conversation
+ * without one never loads. A failed load is forgotten, so the next model tries again.
+ */
+function loadModelViewer() {
+  if (!modelViewerLoading) {
+    modelViewerLoading = new Promise((resolve, reject) => {
+      const script = document.createElement("script")
+      script.type = "module"
+      script.src = "/vendor/model-viewer.js"
+      script.onload = () => resolve()
+      script.onerror = () => { modelViewerLoading = undefined; script.remove(); reject(new Error("the 3D viewer did not load")) }
+      document.head.appendChild(script)
+    })
+  }
+  return modelViewerLoading
+}
+
+/** A GLB to turn and zoom. One that cannot be shown says so, and its file is still linked underneath. */
+function modelView(src, name) {
+  const viewer = document.createElement("model-viewer")
+  for (const [key, value] of [["src", src], ["alt", "3D model " + name], ["camera-controls", ""], ["auto-rotate", ""], ["shadow-intensity", "1"], ["interaction-prompt", "none"], ["tabindex", "0"]]) viewer.setAttribute(key, value)
+  const failed = () => {
+    if (!viewer.isConnected) return
+    const said = document.createElement("span")
+    said.className = "model-help"
+    said.textContent = "This model could not be shown here - open the file below in a 3D viewer."
+    viewer.replaceWith(said)
+  }
+  viewer.addEventListener("error", failed)
+  loadModelViewer().catch(failed)
+  return viewer
+}
+
+/** A generation the server kept in a conversation: this page is in that conversation now. */
+function keptMedia(result) {
+  if (!result || !result.sessionId) return
+  sessionId = result.sessionId
+  refreshSessions()
 }
 
 /**
@@ -2683,7 +2742,7 @@ async function runCommand(text) {
     if (!options.length) {
       note(
         model && model.kind === "text"
-          ? modelName + " is a chat model, so it has no generation settings - pick an image, voice or 3D model"
+          ? modelName + " is a chat model, so it has no generation settings - pick an image, video, voice or 3D model"
           : "nothing on " + modelName + "'s request can be changed from here",
       )
       return true
@@ -2715,7 +2774,8 @@ async function runCommand(text) {
   if (MEDIA_COMMANDS.includes(name)) {
     const kind = name.slice(1) === "model3d" ? "model3d" : name.slice(1)
     if (!argument) {
-      note("usage: " + (paletteData.commands.find((c) => c.value === name) || {}).hint)
+      // Not in the command list (you pick a model and type), so the usage is written here.
+      note("usage: " + MEDIA_USAGE[name])
       return true
     }
     turn("user", text)
@@ -2723,10 +2783,11 @@ async function runCommand(text) {
     const result = await fetch("/api/media", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ kind, line: text, model: currentModel }),
+      body: JSON.stringify({ kind, line: text, model: currentModel, sessionId }),
     }).then((r) => r.json()).catch(() => ({ ok: false, message: "could not reach the server" }))
     setBusy(false)
     showMedia(kind, result)
+    keptMedia(result)
     return true
   }
 
@@ -3001,10 +3062,11 @@ async function submit() {
     const generated = await fetch("/api/media", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ kind: selected.kind, line: text, model: currentModel }),
+      body: JSON.stringify({ kind: selected.kind, line: text, model: currentModel, sessionId }),
     }).then((r) => r.json()).catch(() => ({ ok: false, message: "could not reach the server" }))
     setBusy(false)
     showMedia(selected.kind, generated)
+    keptMedia(generated)
     return
   }
 
@@ -3553,7 +3615,13 @@ function rankFiles(query) {
   return scored.sort((a, b) => a.score - b.score || a.file.length - b.file.length).slice(0, 8).map((e) => e.file)
 }
 
-const MEDIA_COMMANDS = ["/image", "/audio", "/model3d"]
+const MEDIA_COMMANDS = ["/image", "/video", "/audio", "/model3d"]
+const MEDIA_USAGE = {
+  "/image": "/image a goblin reading code",
+  "/video": "/video a paper boat on a rainy street  (--seconds 5, --image pic.png, --last-image, --silent)",
+  "/audio": "/audio hello there",
+  "/model3d": "/model3d a small stone bridge",
+}
 
 /**
  * Generation settings, mirrored from the server.

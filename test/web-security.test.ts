@@ -118,9 +118,9 @@ test("the page cannot be put inside another site's frame, and loads nothing from
   const policy = page.headers["content-security-policy"] ?? ""
   expect(policy).toContain("frame-ancestors 'none'")
   expect(policy).toContain("default-src 'none'")
-  expect(policy).toContain("script-src 'self'")
-  expect(policy).not.toContain("unsafe-eval")
-  expect(policy.split(";").find((part) => part.trim().startsWith("script-src"))).not.toContain("unsafe-inline")
+  // Our own files, and WebAssembly for the 3D viewer's decoder - never eval, never inline script.
+  expect(policy.split(";").find((part) => part.trim().startsWith("script-src"))?.trim()).toBe("script-src 'self' 'wasm-unsafe-eval'")
+  expect(policy).not.toContain("'unsafe-eval'")
   expect(page.headers["x-content-type-options"]).toBe("nosniff")
   expect(page.headers["referrer-policy"]).toBe("no-referrer")
 })

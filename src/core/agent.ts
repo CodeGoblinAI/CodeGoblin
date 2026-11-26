@@ -73,6 +73,8 @@ export type Message = {
   typed?: boolean
   /** When it was written, for /timestamps. Metadata only - never sent. */
   at?: number
+  /** Something the person generated (a picture, a sound, a 3D model, a video): drawn as that file. Metadata only. */
+  media?: { kind: string; output: string; model?: string }
 }
 
 function continuationContent(message: Message) {

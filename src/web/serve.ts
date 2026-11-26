@@ -80,7 +80,7 @@ import * as jobs from "../core/jobs"
 import { redactSecrets } from "../core/tools"
 import { storedSecrets } from "../core/auth"
 import { exportSession, sessionMarkdown } from "../core/export"
-import { runMedia, MEDIA_KINDS, withinMediaOutput } from "../core/media"
+import { runMedia, MEDIA_KINDS, mediaMessage, withinMediaOutput } from "../core/media"
 import {
   MEDIA_OPTIONS,
   optionsForModel,
@@ -371,10 +371,11 @@ function sameOrigin(request: Request, url: URL): boolean {
 /**
  * What every page and file this server sends says to the browser: load nothing from anywhere else, run no
  * script but the app's own file, and never show this inside another site's frame - a frame is how a page
- * gets someone to click "Allow" without knowing it.
+ * gets someone to click "Allow" without knowing it. 'wasm-unsafe-eval' lets the 3D viewer compile its
+ * WebAssembly mesh decoder (compressed models need it); it does not allow eval or any script but our files.
  */
 const PAGE_HEADERS = {
-  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:*; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:*; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
   "referrer-policy": "no-referrer",
@@ -418,8 +419,9 @@ async function projectFiles(force = false): Promise<string[]> {
   return fileWalk
 }
 
-/** The xterm.js files the terminal panel loads, served from node_modules and nothing else. */
+/** The xterm.js files the terminal panel loads and the 3D viewer, served from node_modules and nothing else. */
 const VENDOR: Record<string, { file: string; type: string }> = {
+  "/vendor/model-viewer.js": { file: ASSETS.modelViewer, type: "text/javascript; charset=utf-8" },
   "/vendor/xterm.js": { file: ASSETS.xtermJs, type: "text/javascript; charset=utf-8" },
   "/vendor/xterm.css": { file: ASSETS.xtermCss, type: "text/css; charset=utf-8" },
   "/vendor/addon-fit.js": { file: ASSETS.addonFit, type: "text/javascript; charset=utf-8" },
@@ -779,7 +781,9 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
   if (url.pathname === "/api/session" && request.method === "GET") {
     const session = await sessions.load(url.searchParams.get("id") ?? "")
     const resolved = session ? await resolveStartupModel(session.model ? session.provider + "/" + session.model : session.provider) : undefined
-    const selected = resolved && kindOf(resolved.model) === "text" ? resolved : undefined
+    // Any model that still exists comes back, a generator too; only a chat model has a context to measure.
+    const selected = resolved
+    const chat = selected && kindOf(selected.model) === "text" ? selected : undefined
     if (session) session.activity = normaliseActivity(session.activity, true)
     // The page draws the recent end; the full record is one /export away.
     const shown = session ? sessions.displayWindow(session.messages) : undefined
@@ -789,7 +793,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
       archived: await sessions.hasArchive(session.id),
       idleNote: session.idleCompacted ? idleNote(session.idleCompacted.saving) : undefined,
       selection: selected ? selected.provider.id + "/" + selected.model.id : undefined,
-      context: selected ? usage(isLocalChat(selected.provider, selected.model.id) ? localChatMessages(session.messages) : session.messages, selected.model.contextWindow) : undefined,
+      context: chat ? usage(isLocalChat(chat.provider, chat.model.id) ? localChatMessages(session.messages) : session.messages, chat.model.contextWindow) : undefined,
       reviewNotice: editsFor(session.id, session.review).reviewNotice,
     }) : json({ error: "not found" }, 404)
   }
@@ -1065,7 +1069,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     }
   }
   if (url.pathname === "/api/media" && request.method === "POST") {
-    const body = (await request.json()) as { kind?: string; line?: string; model?: string }
+    const body = (await request.json()) as { kind?: string; line?: string; model?: string; sessionId?: string }
     const kind = MEDIA_KINDS.find((entry) => entry.kind === body.kind)
     if (!kind) return json({ ok: false, message: "unknown media kind" }, 400)
     // The browser sends whichever model the picker is on, so the generator
@@ -1081,6 +1085,17 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
       // settings.
       await loadMedia(),
     )
+    // Kept in the conversation, so it is still there after a reload and the next prompt can refer to it. Not
+    // while an answer runs there: that turn saves the conversation as it holds it, which would drop this.
+    const made = mediaMessage(kind.kind, String(body.line ?? ""), result)
+    const sessionId = typeof body.sessionId === "string" ? body.sessionId : ""
+    if (made && selected && !(sessionId && activeTurns.has(sessionId))) {
+      const session = (sessionId ? await sessions.load(sessionId) : undefined) ?? sessions.create(selected.provider.id, selected.model.id, root)
+      if (session.messages.length === 0) session.messages.push({ role: "system", content: systemPrompt("browser") })
+      session.messages.push(made)
+      await saveReviewSession(session)
+      return json({ ...result, sessionId: session.id })
+    }
     return json(result)
   }
 

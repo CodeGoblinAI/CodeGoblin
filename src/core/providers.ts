@@ -26,7 +26,7 @@ import type { Price } from "./context"
 
 export type Capabilities = {
   input?: { text?: boolean; image?: boolean; audio?: boolean }
-  output?: { text?: boolean; image?: boolean; audio?: boolean; model3d?: boolean }
+  output?: { text?: boolean; image?: boolean; audio?: boolean; model3d?: boolean; video?: boolean }
 }
 
 export type Model = {
@@ -266,6 +266,14 @@ export const PROVIDERS: Record<string, Provider> = {
         contextWindow: 0,
         capabilities: { input: { text: true, image: true }, output: { image: true } },
       },
+      // Google Cloud Text-to-Speech (domain/audio-providers/google.ts), on the same Google key.
+      { id: "chirp3-hd", label: "Cloud TTS Chirp 3 HD", contextWindow: 0, capabilities: { input: { text: true }, output: { audio: true } } },
+      { id: "neural2", label: "Cloud TTS Neural2", contextWindow: 0, capabilities: { input: { text: true }, output: { audio: true } } },
+      { id: "studio", label: "Cloud TTS Studio", contextWindow: 0, capabilities: { input: { text: true }, output: { audio: true } } },
+      { id: "wavenet", label: "Cloud TTS WaveNet", contextWindow: 0, capabilities: { input: { text: true }, output: { audio: true } } },
+      { id: "standard", label: "Cloud TTS Standard", contextWindow: 0, capabilities: { input: { text: true }, output: { audio: true } } },
+      // Google's video model since Veo 3.1's previews closed (2026-10-22): a picture attached is animated.
+      { id: "gemini-omni-1.2-flash", label: "Gemini Omni 1.2 Flash (video)", contextWindow: 0, capabilities: { input: { text: true, image: true }, output: { video: true } } },
     ],
   },
   xai: {
@@ -290,6 +298,10 @@ export const PROVIDERS: Record<string, Provider> = {
         contextWindow: 0,
         capabilities: { input: { text: true, image: true }, output: { image: true } },
       },
+      // Video, with sound unless turned off; a picture attached is animated. Per second: lite $0.02, 1.5 $0.08, classic $0.05.
+      { id: "grok-imagine-video-1.5-lite", label: "Grok Imagine Video 1.5 Lite", contextWindow: 0, capabilities: { input: { text: true, image: true }, output: { video: true } } },
+      { id: "grok-imagine-video-1.5", label: "Grok Imagine Video 1.5", contextWindow: 0, capabilities: { input: { text: true, image: true }, output: { video: true } } },
+      { id: "grok-imagine-video", label: "Grok Imagine Video", contextWindow: 0, capabilities: { input: { text: true, image: true }, output: { video: true } } },
     ],
   },
   openai: {
@@ -313,6 +325,13 @@ export const PROVIDERS: Record<string, Provider> = {
       {
         id: "gpt-image-1",
         label: "GPT Image 1",
+        contextWindow: 0,
+        capabilities: { input: { text: true, image: true }, output: { image: true } },
+      },
+      // The fork's cheaper one: about a quarter of the price, same edit route.
+      {
+        id: "gpt-image-1-mini",
+        label: "GPT Image 1 Mini",
         contextWindow: 0,
         capabilities: { input: { text: true, image: true }, output: { image: true } },
       },
@@ -371,6 +390,13 @@ export const PROVIDERS: Record<string, Provider> = {
       {
         id: "wan2.7-image-pro",
         label: "Wan 2.7 Image Pro",
+        contextWindow: 0,
+        capabilities: { input: { text: true, image: true }, output: { image: true } },
+      },
+      // Changes a picture you give it (attach one, or --last-image) rather than drawing from nothing.
+      {
+        id: "wan2.7-image-edit",
+        label: "Qwen Image Edit",
         contextWindow: 0,
         capabilities: { input: { text: true, image: true }, output: { image: true } },
       },
@@ -683,12 +709,13 @@ export function exactSelection(named: string | undefined): Selection | undefined
   return resolved && resolved.provider.id + "/" + resolved.model.id === id ? resolved : undefined
 }
 
-export type ModelKind = "text" | "image" | "audio" | "model3d"
+export type ModelKind = "text" | "image" | "video" | "audio" | "model3d"
 
 export function kindOf(model: Model): ModelKind {
   const output = model.capabilities?.output
   if (!output) return "text"
   if (output.model3d) return "model3d"
+  if (output.video) return "video"
   if (output.image) return "image"
   if (output.audio) return "audio"
   return "text"
@@ -722,11 +749,12 @@ export function acceptsImages(selection: Selection): boolean {
 export const KIND_LABEL: Record<ModelKind, string> = {
   text: "Text models",
   image: "Image models",
+  video: "Video models",
   audio: "Voice & audio models",
   model3d: "3D models",
 }
 
-export const KIND_ORDER: ModelKind[] = ["text", "image", "audio", "model3d"]
+export const KIND_ORDER: ModelKind[] = ["text", "image", "video", "audio", "model3d"]
 
 /** What someone might type after /model to narrow the list. */
 const KIND_ALIASES: Record<string, ModelKind> = {
@@ -735,6 +763,10 @@ const KIND_ALIASES: Record<string, ModelKind> = {
   image: "image",
   images: "image",
   picture: "image",
+  video: "video",
+  videos: "video",
+  clip: "video",
+  movie: "video",
   audio: "audio",
   voice: "audio",
   speech: "audio",

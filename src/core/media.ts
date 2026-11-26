@@ -1,8 +1,10 @@
 import path from "node:path"
+import type { Message } from "./agent"
 import {
   audioOverrides,
   imageOverrides,
   model3dOverrides,
+  videoOverrides,
   type MediaSettings,
   type On,
 } from "./media-settings"
@@ -55,7 +57,7 @@ export type Tuning = MediaSettings
  * belong to a model, and a generation with no model selected has none.
  */
 const on = (chosen: Chosen): On => ({ provider: chosen.provider ?? "", model: chosen.model ?? "" })
-export type MediaKind = "image" | "audio" | "model3d"
+export type MediaKind = "image" | "video" | "audio" | "model3d"
 
 export type MediaResult = {
   ok: boolean
@@ -73,6 +75,7 @@ export type MediaResult = {
 
 export const MEDIA_KINDS: { kind: MediaKind; command: string; description: string }[] = [
   { kind: "image", command: "/image", description: "generate an image: /image a goblin reading code" },
+  { kind: "video", command: "/video", description: "make a video: /video a paper boat on a rainy street" },
   { kind: "audio", command: "/audio", description: "speak some text: /audio hello there" },
   { kind: "model3d", command: "/model3d", description: "generate a 3D model: /model3d a small stone bridge" },
 ]
@@ -103,6 +106,12 @@ async function runImage(line: string, cwd: string, chosen: Chosen, tuning: Tunin
     provider: result.provider,
     cost: result.cost,
   }
+}
+
+async function runVideo(line: string, cwd: string, chosen: Chosen, tuning: Tuning): Promise<MediaResult> {
+  const { generateVideo } = await import("../domain/video-command")
+  const result = await generateVideo({ line, cwd, provider: chosen.provider, model: chosen.model, ...videoOverrides(tuning, on(chosen)) })
+  return { ok: result.ok, message: result.message, output: result.output, model: result.model, provider: result.provider, cost: result.cost }
 }
 
 async function runAudio(line: string, cwd: string, chosen: Chosen, tuning: Tuning): Promise<MediaResult> {
@@ -169,7 +178,9 @@ export async function runMedia(
     const result =
       kind === "image"
         ? await runImage(line, cwd, chosen, tuning)
-        : kind === "audio"
+        : kind === "video"
+          ? await runVideo(line, cwd, chosen, tuning)
+          : kind === "audio"
           ? await runAudio(line, cwd, chosen, tuning)
           : await runModel3d(line, cwd, chosen, tuning)
     return { ...result, output: relativise(result.output, cwd), dryRun }
@@ -206,6 +217,29 @@ export function withinMediaOutput(root: string, target: string): boolean {
   const within = path.relative(outputRoot, absolute)
   if (within === "") return false
   return !within.startsWith("..") && !path.isAbsolute(within)
+}
+
+const WHAT: Record<MediaKind, string> = { image: "an image", video: "a video", audio: "audio", model3d: "a 3D model" }
+
+/**
+ * A finished generation, as a message in the conversation.
+ *
+ * Kept so the picture is still there after a reload or a switch to another conversation and back - it used to
+ * vanish - and so the next model knows the file exists and where ("make the last one bluer", "use it as the
+ * logo"). Written as the person's, like a `!` command: they made it, the model did not. Nothing is kept for a
+ * failure or a dry run, which made nothing.
+ */
+export function mediaMessage(kind: MediaKind, line: string, result: MediaResult): Message | undefined {
+  if (!result.ok || result.dryRun || !result.output) return undefined
+  const by = result.model ? " with " + (result.provider ? result.provider + "/" : "") + result.model : ""
+  return {
+    role: "user",
+    content: `I generated ${WHAT[kind]} myself${by} (you did not make it) from: ${line.trim()}
+It is saved at ${result.output}`,
+    display: line.trim(),
+    media: { kind, output: result.output, ...(result.model ? { model: result.model } : {}) },
+    at: Date.now(),
+  }
 }
 
 /** One line describing what came back, for a status bar or a transcript. */

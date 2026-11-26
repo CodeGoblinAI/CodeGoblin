@@ -5,3 +5,4 @@ declare module "*.css" { const path: string; export default path }
 declare module "*/app.js" { const path: string; export default path }
 declare module "*/xterm.js" { const path: string; export default path }
 declare module "*/addon-fit.js" { const path: string; export default path }
+declare module "*/model-viewer.min.js" { const path: string; export default path }

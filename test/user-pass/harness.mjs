@@ -84,13 +84,14 @@ export function env(model, profile, extra = {}) {
 
 // What is started: the one entry point from source, or - with CG_BIN set to a built program - that program,
 // so every pass can be run against what is shipped.
-const started = (word, args) => process.env.CG_BIN
+// `bunArgs` (a --preload, say) go to Bun before the entry point; a built program has no Bun to give them to.
+const started = (word, args, bunArgs = []) => process.env.CG_BIN
   ? [process.env.CG_BIN, [...word, ...args]]
-  : [process.platform === "win32" ? "bun.exe" : "bun", [(process.env.CG_ROOT ?? "C:/Users/shawn/code/CG-Next") + "/src/cli/main.ts", ...word, ...args]]
+  : [process.platform === "win32" ? "bun.exe" : "bun", [...bunArgs, (process.env.CG_ROOT ?? "C:/Users/shawn/code/CG-Next") + "/src/cli/main.ts", ...word, ...args]]
 
-export async function tui({ model, cwd, profile = tempDir("cg-pass-profile-"), cols = 140, rows = 42, extraEnv = {}, args = ["--model", "local"] }) {
+export async function tui({ model, cwd, profile = tempDir("cg-pass-profile-"), cols = 140, rows = 42, extraEnv = {}, args = ["--model", "local"], bunArgs = [] }) {
   let out = ""
-  const term = pty.spawn(...started([], args), { cwd, cols, rows, name: "xterm-256color", env: env(model, profile, extraEnv) })
+  const term = pty.spawn(...started([], args, bunArgs), { cwd, cols, rows, name: "xterm-256color", env: env(model, profile, extraEnv) })
   term.onData((d) => out += d)
   const api = {
     term, profile,
@@ -109,8 +110,8 @@ export async function tui({ model, cwd, profile = tempDir("cg-pass-profile-"), c
   return api
 }
 
-export async function web({ model, cwd, profile = tempDir("cg-pass-web-"), extraEnv = {}, viewport = { width: 1280, height: 860 }, browserArgs = [], permissions = [], scale = 1 }) {
-  const server = spawn(...started(["web"], []), { cwd, env: env(model, profile, extraEnv), windowsHide: true })
+export async function web({ model, cwd, profile = tempDir("cg-pass-web-"), extraEnv = {}, viewport = { width: 1280, height: 860 }, browserArgs = [], permissions = [], scale = 1, bunArgs = [] }) {
+  const server = spawn(...started(["web"], [], bunArgs), { cwd, env: env(model, profile, extraEnv), windowsHide: true })
   let log = ""
   server.stderr.on("data", (d) => log += d)
   const url = await new Promise((resolve, reject) => { let t = ""; server.stdout.on("data", (d) => { t += d; const m = /http:\/\/localhost:(\d+)/.exec(t); if (m) resolve(m[0]) }); setTimeout(() => reject(new Error("web did not start: " + t + log)), 25000) })
