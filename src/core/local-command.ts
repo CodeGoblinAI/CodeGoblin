@@ -1,5 +1,6 @@
 import { contextFor, findEngine, installedModels, localRuntime, logPath, modelDirs, ownedEngineDir, readPrefs, savePrefs, toolsFor, type LocalRuntime } from "./local-runtime"
 import { LOCAL_CATALOG, cancelDownload, currentDownload, isInstalled, lastDownload, progressText } from "./local-downloads"
+import { ENGINE_BUILD, buildsFor, engineChoices, engineInstall, installEngine, installedEngine } from "./local-engine"
 
 /**
  * /local - what CG-Next's own llama.cpp runtime is doing, and the few things
@@ -14,7 +15,7 @@ const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1) + " GB"
 const count = (value: number) => value.toLocaleString("en-US")
 const minutes = (ms: number) => ms < 60_000 ? Math.max(1, Math.round(ms / 1000)) + " s" : Math.round(ms / 60_000) + " min"
 
-export const LOCAL_USAGE = "usage: /local, /local pull, /local cancel, /local stop, /local tools on|off|auto [model], /local context <tokens>|auto [model]"
+export const LOCAL_USAGE = "usage: /local, /local engine [install [vulkan|cuda|cpu|metal]], /local pull, /local cancel, /local stop, /local tools on|off|auto [model], /local context <tokens>|auto [model]"
 
 export async function localCommand(argument: string, current?: string, runtime: LocalRuntime = localRuntime): Promise<string> {
   const [action = "", value, named] = argument.trim().split(/\s+/).filter(Boolean)
@@ -30,6 +31,17 @@ export async function localCommand(argument: string, current?: string, runtime: 
     case "":
     case "status":
       return localStatus(runtime)
+    case "engine": {
+      if (!value) return engineStatus()
+      if (value !== "install") return LOCAL_USAGE
+      const builds = buildsFor()
+      const chosen = named ? builds.find((build) => build.flavor === named) : builds[0]
+      if (!chosen) return builds.length ? `Choose one of: ${builds.map((build) => build.flavor).join(", ")}.` : "There is no llama.cpp build for this computer to install."
+      if (runtime.status().state !== "stopped") return "A local model is running; /local stop it first, since a running engine cannot be replaced."
+      // It runs on; /local shows how far it is, and says how it ended.
+      void installEngine({ flavor: chosen.flavor, runtime })
+      return `Installing llama.cpp ${ENGINE_BUILD} (v1.0.0), ${chosen.label}, from GitHub, checked against its pinned SHA-256. /local shows progress; /local cancel stops it.`
+    }
     // The surfaces open a picker and ask before downloading; this is the typed fallback.
     case "pull":
       return "Downloads: " + LOCAL_CATALOG.map((entry) => `${entry.id} (${gb(entry.bytes)}${isInstalled(entry) ? ", installed" : ""})`).join(", ") + ". /local pull opens the list."
@@ -78,6 +90,34 @@ export async function localCommand(argument: string, current?: string, runtime: 
   }
 }
 
+/** Which llama-server runs, and how an install is going. */
+function engineLines(): string[] {
+  const lines: string[] = []
+  const engine = findEngine()
+  if (engine) {
+    const note = engine.source === "owned" ? installedEngine() : undefined
+    const whose = engine.source === "shared" ? "the CodeGoblin fork's, used read-only" : engine.source === "configured" ? "set by CODEGOBLIN_LOCAL_ENGINE" : "CG-Next's own" + (note ? ` (llama.cpp ${note.build}, ${note.label})` : "")
+    lines.push(`Engine: ${whose} · ${engine.gpu ? "layers on the GPU" : "processor only"}`, "  " + engine.path)
+  } else lines.push("Engine: none yet. /local engine install sets up llama.cpp's server (about 36 MB).")
+  const installing = engineInstall()
+  if (installing && (installing.state === "downloading" || installing.state === "unpacking")) {
+    const download = currentDownload()
+    lines.push("Engine install: " + (installing.state === "downloading" && download ? progressText(download).replace(/^downloading /, "") : installing.message))
+  } else if (installing && Date.now() - installing.at < 10 * 60_000) lines.push("Engine install: " + installing.message)
+  return lines
+}
+
+/** /local engine: what runs Local models, and what could. */
+export function engineStatus(): string {
+  return [
+    ...engineLines(),
+    "",
+    `Builds of llama.cpp ${ENGINE_BUILD} (v1.0.0) for this computer - /local engine install <name>:`,
+    ...(engineChoices().length ? engineChoices() : ["  none; put a llama-server in " + ownedEngineDir() + " or set CODEGOBLIN_LOCAL_ENGINE"]),
+    "Bonsai models still use the fork's engine when it is there: they need its kernels.",
+  ].join(NEWLINE)
+}
+
 /**
  * Short lines joined by middots rather than padded columns: the terminal
  * wraps a long line and the browser draws this in a proportional font, and
@@ -85,11 +125,7 @@ export async function localCommand(argument: string, current?: string, runtime: 
  */
 export function localStatus(runtime: LocalRuntime = localRuntime): string {
   const lines: string[] = ["Local models: llama.cpp, run by CG-Next on this machine"]
-  const engine = findEngine()
-  if (engine) {
-    const whose = engine.source === "shared" ? "the CodeGoblin fork's, used read-only" : engine.source === "configured" ? "set by CODEGOBLIN_LOCAL_ENGINE" : "CG-Next's own"
-    lines.push(`Engine: ${whose} · ${engine.gpu ? "CUDA, layers on the GPU" : "CPU only"}`, "  " + engine.path)
-  } else lines.push("Engine: none found. Put llama.cpp's llama-server in", "  " + ownedEngineDir(), "  or set CODEGOBLIN_LOCAL_ENGINE.")
+  lines.push(...engineLines())
 
   const status = runtime.status()
   if (status.state === "stopped") {
@@ -118,6 +154,6 @@ export function localStatus(runtime: LocalRuntime = localRuntime): string {
     }
   }
   lines.push("Looked in:", ...modelDirs().map((entry) => "  " + entry.dir + (entry.source === "owned" ? " (CG-Next's own)" : "")))
-  lines.push("", "/local pull · /local stop · /local tools on|off|auto [model] · /local context <tokens>|auto [model]")
+  lines.push("", "/local engine · /local pull · /local stop · /local tools on|off|auto [model] · /local context <tokens>|auto [model]")
   return lines.join(NEWLINE)
 }

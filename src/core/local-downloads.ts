@@ -22,6 +22,10 @@ export type CatalogEntry = {
   bytes: number
   sha256: string
   about: string
+  /** A file that is not a Hugging Face model (the llama.cpp engine): fetched from here, from GitHub only. */
+  url?: string
+  /** What to say when it has downloaded, instead of "pick it under Local models". */
+  done?: string
 }
 
 export const LOCAL_CATALOG: CatalogEntry[] = [
@@ -35,10 +39,13 @@ export const LOCAL_CATALOG: CatalogEntry[] = [
     sha256: "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785", about: "best local coder here; 5/5 with tools" },
 ]
 
-export const sourceUrl = (entry: CatalogEntry) => `https://huggingface.co/${entry.repo}/resolve/${entry.revision ?? "main"}/${entry.file}`
+export const sourceUrl = (entry: CatalogEntry) => entry.url ?? `https://huggingface.co/${entry.repo}/resolve/${entry.revision ?? "main"}/${entry.file}`
 
 /** Hugging Face serves LFS files from its CDN; a redirect anywhere else is refused. */
 const TRUSTED = (host: string) => host === "huggingface.co" || host.endsWith(".huggingface.co") || host.endsWith(".hf.co")
+/** GitHub serves release files from its own asset hosts. */
+const TRUSTED_GITHUB = (host: string) => host === "github.com" || host === "objects.githubusercontent.com" || host === "release-assets.githubusercontent.com"
+const trusts = (entry: CatalogEntry) => entry.url ? TRUSTED_GITHUB : TRUSTED
 
 export const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1) + " GB"
 /** Progress in MB until there is a whole gigabyte of it: "0.0 GB" for the first minutes read as stuck. */
@@ -67,7 +74,7 @@ export function progressText(progress: Progress): string {
 }
 
 function ended(entry: CatalogEntry, error?: unknown): string {
-  if (!error) return `Downloaded and verified ${entry.file} (${gb(entry.bytes)}, SHA-256 matches). Pick it under Local models.`
+  if (!error) return entry.done ?? `Downloaded and verified ${entry.file} (${gb(entry.bytes)}, SHA-256 matches). Pick it under Local models.`
   const message = error instanceof Error ? error.message : String(error)
   return /cancel|abort/i.test(message) ? `Stopped downloading ${entry.label}; the partial file is kept and /local pull resumes it.` : message
 }
@@ -131,7 +138,7 @@ async function run(entry: CatalogEntry, progress: Progress, options: DownloadOpt
     throw new Error(`Not enough disk space for ${entry.label}: needs ${gb(needed)} free in ${dir}, ${gb(free)} available.`)
   }
 
-  const response = await fetchTrusted(sourceUrl(entry), have, options)
+  const response = await fetchTrusted(sourceUrl(entry), have, options, trusts(entry))
   if (!response.ok || !response.body) throw new Error(`Download of ${entry.label} failed: HTTP ${response.status}.`)
   // A 200 to a ranged request is the whole file again: start the .part over.
   if (have && response.status !== 206) return finish(response, 0, createHash("sha256"))
@@ -175,17 +182,17 @@ async function run(entry: CatalogEntry, progress: Progress, options: DownloadOpt
       throw new Error(`${entry.label} did not match its pinned SHA-256 and was discarded (got ${sha.slice(0, 12)}…, expected ${entry.sha256.slice(0, 12)}…).`)
     }
     replaceFileSync(part, final, { keep: true })
-    installedModels({ fresh: true })
+    if (!entry.url) installedModels({ fresh: true })
     return final
   }
 }
 
 /** Follows redirects by hand so each hop can be checked against the trusted hosts. */
-async function fetchTrusted(start: string, from: number, options: DownloadOptions & { signal: AbortSignal }): Promise<Response> {
+async function fetchTrusted(start: string, from: number, options: DownloadOptions & { signal: AbortSignal }, trusted = TRUSTED): Promise<Response> {
   const get = options.fetch ?? fetch
   let url = new URL(start)
   for (let hop = 0; hop < 6; hop++) {
-    if (url.protocol !== "https:" || !TRUSTED(url.hostname)) throw new Error(`Refusing to download from ${url.host}: only Hugging Face is trusted for models.`)
+    if (url.protocol !== "https:" || !trusted(url.hostname)) throw new Error(`Refusing to download from ${url.host}: only ${trusted === TRUSTED ? "Hugging Face is trusted for models" : "GitHub is trusted for the engine"}.`)
     const response = await get(url, { redirect: "manual", signal: options.signal, headers: from ? { range: `bytes=${from}-` } : {} })
     if (response.status >= 300 && response.status < 400) {
       const next = response.headers.get("location")

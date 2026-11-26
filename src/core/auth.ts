@@ -111,7 +111,7 @@ export function storedSecrets(env: NodeJS.ProcessEnv = process.env): string[] {
  */
 export function apiKey(providerId: string): string | undefined {
   // Local servers need no key; the CLI owns its own authentication. Never forward a stored key.
-  if (providerId === "local" || providerId === "llama" || providerId === "claude-code" || providerId === "codex" || providerId === "cursor") return ""
+  if (providerId === "local" || providerId === "llama" || providerId === "ollama" || providerId === "lmstudio" || providerId === "claude-code" || providerId === "codex" || providerId === "cursor") return ""
   const fromEnv = process.env[envName(providerId)]
   if (fromEnv) return fromEnv
   // A models.dev provider's key under the name the catalog gives (GOOGLE_GENERATIVE_AI_API_KEY and so on).

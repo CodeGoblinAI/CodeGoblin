@@ -113,17 +113,26 @@ export function installedModels(options: { env?: Env; fresh?: boolean } = {}): M
  * CG-Next's own engine folder, then the fork's (read-only use: running an
  * executable changes nothing on disk).
  */
-export function findEngine(env: Env = process.env, platform: NodeJS.Platform = process.platform): Engine | undefined {
+export function findEngine(env: Env = process.env, platform: NodeJS.Platform = process.platform, modelId?: string): Engine | undefined {
   const configured = env.CODEGOBLIN_LOCAL_ENGINE?.trim()
+  const owned: [string, Engine["source"]] = [path.join(ownedEngineDir(), exe(platform)), "owned"]
+  const shared: [string, Engine["source"]] = [path.join(sharedRuntime(), "engine", exe(platform)), "shared"]
+  // Bonsai's ternary weights need the fork's own engine build; llama.cpp's release cannot load them.
   const candidates: [string, Engine["source"]][] = configured
     ? [[path.resolve(configured), "configured"]]
-    : [[path.join(ownedEngineDir(), exe(platform)), "owned"], [path.join(sharedRuntime(), "engine", exe(platform)), "shared"]]
+    : modelId && isBonsai(modelId) ? [shared, owned] : [owned, shared]
   for (const [file, source] of candidates) {
     if (!fs.existsSync(file)) continue
-    const cuda = fs.existsSync(path.join(path.dirname(file), platform === "win32" ? "ggml-cuda.dll" : "libggml-cuda.so"))
-    return { path: file, source, gpu: cuda && env.CODEGOBLIN_LOCAL_GPU !== "0" }
+    return { path: file, source, gpu: hasGpuBackend(path.dirname(file), platform) && env.CODEGOBLIN_LOCAL_GPU !== "0" }
   }
   return undefined
+}
+
+/** Whether an engine folder can put layers on a GPU: a CUDA, Vulkan or ROCm backend beside it, or a Mac (Metal). */
+export function hasGpuBackend(dir: string, platform: NodeJS.Platform = process.platform): boolean {
+  if (platform === "darwin") return true
+  const names = platform === "win32" ? ["ggml-cuda.dll", "ggml-vulkan.dll", "ggml-hip.dll"] : ["libggml-cuda.so", "libggml-vulkan.so", "libggml-hip.so"]
+  return names.some((name) => fs.existsSync(path.join(dir, name)))
 }
 
 export function readPrefs(): Record<string, ModelPrefs> {
@@ -306,11 +315,11 @@ export class LocalRuntime {
   }
 
   private async start(model: ModelFile, signal?: AbortSignal): Promise<Running> {
-    const engine = findEngine(this.deps.env)
+    const engine = findEngine(this.deps.env, process.platform, model.id)
     if (!engine) {
       throw new Error(this.deps.env.CODEGOBLIN_LOCAL_ENGINE?.trim()
         ? `CODEGOBLIN_LOCAL_ENGINE points at ${this.deps.env.CODEGOBLIN_LOCAL_ENGINE}, which does not exist.`
-        : `No llama-server found. Put llama.cpp's server in ${ownedEngineDir()} or set CODEGOBLIN_LOCAL_ENGINE.`)
+        : `No llama.cpp engine yet. /local engine install sets one up (about 36 MB), or put a llama-server in ${ownedEngineDir()}.`)
     }
     const context = contextFor(model)
     const key = randomBytes(24).toString("hex")

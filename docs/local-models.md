@@ -1,13 +1,13 @@
 # Local models
 
-There are two routes. Most of the time you want the first.
+There are three routes. Most of the time you want the first; if Ollama or LM Studio already runs here, the second needs nothing at all.
 
 ## CG-Next's own runtime (Local models in the picker)
 
 Every GGUF CG-Next can find appears under **Local models** in the TUI and web pickers as `llama/<file name>`. Pick one and send a prompt: CG-Next starts `llama-server` for it (a few seconds on the GPU), swaps it when another local model is picked, and stops it when CG-Next exits. Nothing to launch by hand.
 
 - **Models** are read from CG-Next's own folder (`<data>/local/models`) plus, read-only, `~/.local/share/cg-next/models` (earlier test downloads) and the fork's `~/.local/share/codegoblin/runtime/models`. `CODEGOBLIN_LOCAL_MODEL_DIRS` (path-separated) replaces the shared folders; empty means none. Projector (`mmproj`) files and later parts of split models are not offered.
-- **Engine**: `CODEGOBLIN_LOCAL_ENGINE` if set (and only that), else `<data>/local/engine/llama-server.exe`, else the fork's engine, run read-only. A CUDA build (`ggml-cuda.dll` beside it) offloads all layers to the GPU; `CODEGOBLIN_LOCAL_GPU=0` forces CPU.
+- **Engine**: `CODEGOBLIN_LOCAL_ENGINE` if set (and only that), else `<data>/local/engine/llama-server.exe`, else the fork's engine, run read-only. A Bonsai model looks at the fork's engine first, since llama.cpp's release cannot load its ternary weights. A build with a CUDA, Vulkan or ROCm backend beside it (`ggml-cuda.dll`, `ggml-vulkan.dll`, `ggml-hip.dll`), or any Mac build (Metal), offloads all layers to the GPU; `CODEGOBLIN_LOCAL_GPU=0` forces the processor.
 - **Ownership**: one server per CG-Next process, as its child, on a free loopback port. Each start gets a random API key (passed in `LLAMA_API_KEY`, not on the command line); a server counts as CG-Next's only if it answers to that key. The fork's `runtime.json` and port 8787 are never read as ours, stopped or swapped. If a CG-Next process is killed outright, the next one stops the server it left behind, but only if that server still answers to the recorded key.
 - **Concurrency**: a running answer leases the server, compaction and subagents included. Another conversation asking for a different local model meanwhile gets a clear refusal rather than a swap mid-answer.
 - **Tools**: models of 4 GB and up (and Bonsai) are offered CG's tools. Smaller ones get the lean chat prompt, since they mostly misuse tools. `/local tools on|off|auto` overrides it per model.
@@ -19,7 +19,23 @@ Every GGUF CG-Next can find appears under **Local models** in the TUI and web pi
 
 `/local pull` opens a list of official Qwen3 GGUFs (0.6B, 1.7B, 4B, 8B). Picking one shows its size, source (`huggingface.co/Qwen/...`) and destination, and nothing is fetched until you confirm. Each file is pinned to the size and SHA-256 the Hugging Face API reported on 2026-10-30. The download goes to `<file>.part` and is renamed only when both match; a mismatch is discarded. Redirects are followed only to Hugging Face hosts over HTTPS. Free disk space is checked first. One download runs at a time; `/local cancel` stops it and keeps the `.part`, and the next `/local pull` resumes it with a Range request. The web dialog can be closed while it runs; `/local` shows progress in both surfaces.
 
-Engine downloads are not built yet. The fork's CUDA engine is used read-only, or drop `llama-server.exe` and its DLLs into `<data>/local/engine`.
+### Installing the engine
+
+`/local engine` shows which llama-server runs Local models and the builds of llama.cpp **v1.0.0 (build b12359, 2026-11-13)** made for this computer; `/local engine install [vulkan|cuda|cpu|metal]` installs one. Each file is pinned to the size and SHA-256 GitHub reports for that release, fetched over HTTPS from GitHub's own hosts only, through the same resumable, verified download as the models (one at a time; `/local cancel` stops it). It is unpacked with the system's `tar` (Windows' own `System32	ar.exe`, which reads zip) into a folder beside the engine and swapped in only when `llama-server` is there, so a failed install leaves the working engine alone; the one replaced is kept as `engine.previous`. It refuses while a local model is running.
+
+| Computer | Default | Also |
+|---|---|---|
+| Windows x64 | Vulkan, 36 MB: NVIDIA, AMD or Intel graphics, or the processor | CUDA 12.4, 678 MB with its runtime (NVIDIA, driver 551+); CPU, 24 MB |
+| Windows arm64 | Vulkan, 25 MB | CPU |
+| Linux x64 | Vulkan, 34 MB | CUDA 12.8 (0.7 GB with its runtime); CPU |
+| Linux arm64 | Vulkan | CPU |
+| macOS | Metal (Apple silicon), or the Intel build | |
+
+Vulkan is the default because it is a twentieth of CUDA's size and runs on any recent GPU; CUDA is there for an NVIDIA card that wants the last of its speed.
+
+## Ollama or LM Studio, already running
+
+If Ollama (`127.0.0.1:11434`) or LM Studio's server (`127.0.0.1:1234`) is running when CG-Next starts, its chat models appear under **Local models** as `ollama/<name>` or `lmstudio/<name>`; embedding and speech models are left out, and nothing shows when neither runs. CG-Next only asks each for its model list and then chats with the one picked: no key is sent, and it never starts, stops or reconfigures them. They get the lean chat prompt without tools, since their default context (4,096 tokens) cannot hold CG's tool list. `CODEGOBLIN_OLLAMA_URL` / `CODEGOBLIN_LMSTUDIO_URL` name another port (loopback only). A server started after CG-Next shows from its next start.
 
 ### Measured tool use (2026-10-30)
 

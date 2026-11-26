@@ -455,6 +455,30 @@ export const PROVIDERS: Record<string, Provider> = {
 const local = localProvider()
 if (local) PROVIDERS.local = local
 PROVIDERS.llama = { id: "llama", label: "Local", local: true, runtime: true, auth: () => ({}), models: [] }
+for (const server of localServers()) PROVIDERS[server.id] = server
+
+/**
+ * Ollama and LM Studio, when one runs on this computer: their models are listed by asking the server, so
+ * they appear under Local models with nothing to set up, and nothing shows when neither runs. Both speak the
+ * OpenAI chat wire on /v1. They get the lean chat prompt without tools, as CODEGOBLIN_LOCAL_URL does unless
+ * told otherwise: their default context (4096 tokens) cannot hold CG's tool list. A server on another port is
+ * named with CODEGOBLIN_OLLAMA_URL or CODEGOBLIN_LMSTUDIO_URL; like the other local settings, loopback only.
+ */
+export function localServers(env: Record<string, string | undefined> = process.env): Provider[] {
+  const servers: Provider[] = []
+  for (const [id, label, fallback, setting] of [
+    ["ollama", "Ollama", "http://127.0.0.1:11434", "CODEGOBLIN_OLLAMA_URL"],
+    ["lmstudio", "LM Studio", "http://127.0.0.1:1234", "CODEGOBLIN_LMSTUDIO_URL"],
+  ] as const) {
+    const url = new URL(env[setting]?.trim() || fallback)
+    if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || url.username || url.password) {
+      throw new Error(`${setting} must be an unauthenticated HTTP loopback URL`)
+    }
+    const base = url.origin + url.pathname.replace(/\/$/, "").replace(/\/v1$/, "")
+    servers.push({ id, label, baseUrl: base + "/v1/chat/completions", local: true, auth: () => ({}), liveModels: { context: 4096 }, models: [] })
+  }
+  return servers
+}
 
 /**
  * The installed GGUFs, as models.
@@ -630,7 +654,8 @@ let liveRefresh: Promise<void> | undefined
 /** Discovery for every provider that has a key here, once per run, without holding up startup. */
 export function refreshLiveModels(keyFor: (id: string) => string | undefined): Promise<void> {
   liveRefresh ??= Promise.all(Object.values(PROVIDERS).filter((provider) => provider.liveModels).map((provider) => {
-    const key = keyFor(provider.id)
+    // A server on this computer takes no key; asking it is how we learn it is running at all.
+    const key = provider.local ? "local" : keyFor(provider.id)
     return key ? discoverModels(provider, key) : false
   })).then(() => {})
   return liveRefresh

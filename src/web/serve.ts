@@ -572,7 +572,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
         ...(s.model.defaultEffort ? { defaultEffort: s.model.defaultEffort } : {}),
         ready: s.provider.cli ? cli[s.provider.id]?.ready === true : s.provider.runtime ? Boolean(engine) : apiKey(s.provider.id) !== undefined,
         connectionHint: s.provider.cli ? cli[s.provider.id]?.detail
-          : s.provider.runtime ? (engine ? "Runs on this machine; CG-Next starts llama.cpp for it" : "No llama-server found; /local says where to put one") : undefined,
+          : s.provider.runtime ? (engine ? "Runs on this machine; CG-Next starts llama.cpp for it" : "No llama.cpp engine yet; /local engine install sets one up") : undefined,
         /** Can be shown a picture, as distinct from one that draws them. */
         vision: acceptsImages(s),
         /**
