@@ -911,12 +911,15 @@ function authProvider(provider: ImageProvider) {
   return provider
 }
 
-function estimateCost(provider: string, model: string) {
+/**
+ * What one picture costs, where the price is known; otherwise nothing, and the message leaves the cost out
+ * rather than calling a picture free ("~$0.0000" was printed for Nano Banana 2.1, which is not).
+ */
+function estimateCost(provider: string, model: string): number | undefined {
   if (provider === "xai") return 0.02
   if (provider === "openai") return model.includes("mini") ? 0.011 : 0.042
-  if (provider === "qwen") return 0
-  if (model.includes("flash-image")) return 0.039
-  return 0
+  if (provider === "google" && model === "gemini-2.5-flash-image") return 0.039
+  return undefined
 }
 
 function missingKeyMessage(provider: ImageProvider) {
@@ -1039,7 +1042,7 @@ function stringValue(value: unknown) {
 }
 
 function successMessage(provider: string, model: string, output: string, cost?: number) {
-  return `Image generated with ${provider}/${model} and saved to ${output}. Goblin pocketed ~${formatCost(cost)} from the token pile.`
+  return `Image generated with ${provider}/${model} and saved to ${output}.` + (cost ? ` Goblin pocketed ~${formatCost(cost)} from the token pile.` : "")
 }
 
 async function resolveInputImages(root: string, input: Pick<GenerateInput, "inputImages" | "prompt" | "useLastImage">) {

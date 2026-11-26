@@ -249,6 +249,8 @@ export const PROVIDERS: Record<string, Provider> = {
     label: "Kimi",
     baseUrl: "https://api.moonshot.ai/v1/chat/completions",
     models: [
+      { id: "kimi-k3.1-pro", label: "K3.1 Pro", reasoning: true, contextWindow: 1_048_576, price: { input: 2, output: 10, cacheRead: 0.2 }, capabilities: { input: { text: true, image: true } } },
+      { id: "kimi-k3.1-pro-highspeed", label: "K3.1 Pro Highspeed", reasoning: true, contextWindow: 1_048_576, price: { input: 4, output: 20, cacheRead: 0.2 }, capabilities: { input: { text: true, image: true } } },
       { id: "kimi-k3", label: "K3", contextWindow: 256000, price: { input: 3, output: 15, cacheRead: 0.3 }, capabilities: { input: { text: true, image: true } } },
       { id: "kimi-k2.7-code", label: "K2.7 Code", contextWindow: 256000, price: { input: 0.95, output: 4, cacheRead: 0.19 }, capabilities: { input: { text: true, image: true } } },
       { id: "kimi-k2.7-code-highspeed", label: "K2.7 Code Highspeed", contextWindow: 256000, price: { input: 1.9, output: 8, cacheRead: 0.38 }, capabilities: { input: { text: true, image: true } } },
@@ -259,10 +261,27 @@ export const PROVIDERS: Record<string, Provider> = {
   google: {
     id: "google",
     label: "Google",
+    // Gemini's OpenAI-compatible endpoint, the same key as its pictures, voices and video. Without it a Google key
+    // gave pictures but no Gemini to talk to: a built-in Google stood in the catalogue's place.
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    // Asked for, or a streamed answer carries no token counts: no cost shown and the spend brake blind to it.
+    usageOnStream: true,
     models: [
+      { id: "gemini-4-carbon", label: "Gemini 4 Carbon", reasoning: true, contextWindow: 1_048_576, price: { input: 2, output: 10, cacheRead: 0.1 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", reasoning: true, contextWindow: 1_048_576, price: { input: 1.5, output: 7.5, cacheRead: 0.075 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gemini-4-neon", label: "Gemini 4 Neon", reasoning: true, contextWindow: 1_048_576, price: { input: 3, output: 15, cacheRead: 0.15 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gemini-4-argon", label: "Gemini 4 Argon", reasoning: true, contextWindow: 1_048_576, price: { input: 2, output: 10, cacheRead: 0.1 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", reasoning: true, contextWindow: 1_048_576, price: { input: 0.75, output: 3.75, cacheRead: 0.075 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", reasoning: true, contextWindow: 1_048_576, price: { input: 1.5, output: 9, cacheRead: 0.15 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite", reasoning: true, contextWindow: 1_048_576, price: { input: 0.3, output: 2.5, cacheRead: 0.03 }, capabilities: { input: { text: true, image: true } } },
+      // Nano Banana: Google's picture models, newest first.
+      { id: "gemini-nano-banana-2.1", label: "Nano Banana 2.1", contextWindow: 0, capabilities: { input: { text: true, image: true }, output: { image: true } } },
+      { id: "gemini-3.1-flash-image", label: "Nano Banana 2 (Gemini 3.1 Flash Image)", contextWindow: 0, capabilities: { input: { text: true, image: true }, output: { image: true } } },
+      { id: "gemini-3-pro-image", label: "Nano Banana Pro (Gemini 3 Pro Image)", contextWindow: 0, capabilities: { input: { text: true, image: true }, output: { image: true } } },
+      { id: "gemini-3.1-flash-lite-image", label: "Gemini 3.1 Flash Lite Image", contextWindow: 0, capabilities: { input: { text: true, image: true }, output: { image: true } } },
       {
         id: "gemini-2.5-flash-image",
-        label: "Gemini 2.5 Flash Image",
+        label: "Nano Banana (Gemini 2.5 Flash Image)",
         contextWindow: 0,
         capabilities: { input: { text: true, image: true }, output: { image: true } },
       },
@@ -279,7 +298,13 @@ export const PROVIDERS: Record<string, Provider> = {
   xai: {
     id: "xai",
     label: "xAI",
+    // Grok to talk to, on the same key as its pictures and video.
+    baseUrl: "https://api.x.ai/v1/chat/completions",
+    usageOnStream: true,
     models: [
+      { id: "grok-4.7", label: "Grok 4.7", reasoning: true, contextWindow: 500_000, price: { input: 2, output: 6, cacheRead: 0.5 }, capabilities: { input: { text: true, image: true } } },
+      { id: "grok-4.6", label: "Grok 4.6", reasoning: true, contextWindow: 500_000, price: { input: 2, output: 6, cacheRead: 0.5 }, capabilities: { input: { text: true, image: true } } },
+      { id: "grok-4.5", label: "Grok 4.5", reasoning: true, contextWindow: 500_000, price: { input: 2, output: 6, cacheRead: 0.3 }, capabilities: { input: { text: true, image: true } } },
       {
         id: "grok-imagine-image-quality",
         label: "Grok Imagine (quality)",
@@ -318,6 +343,12 @@ export const PROVIDERS: Record<string, Provider> = {
       { id: "gpt-5.6-terra", label: "GPT-5.6 Terra", reasoning: true, contextWindow: 1_050_000, price: { input: 2, output: 12, cacheRead: 0.2 }, capabilities: { input: { text: true, image: true } } },
       { id: "gpt-5.6-luna", label: "GPT-5.6 Luna", reasoning: true, contextWindow: 1_050_000, price: { input: 0.2, output: 1.2, cacheRead: 0.02 }, capabilities: { input: { text: true, image: true } } },
       { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", reasoning: true, contextWindow: 1_050_000, price: { input: 4, output: 20, cacheRead: 0.4 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", reasoning: true, contextWindow: 1_050_000, price: { input: 8, output: 40, cacheRead: 0.4 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", reasoning: true, contextWindow: 1_050_000, price: { input: 2, output: 10, cacheRead: 0.1 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", reasoning: true, contextWindow: 1_050_000, price: { input: 1, output: 5, cacheRead: 0.05 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", reasoning: true, contextWindow: 1_050_000, price: { input: 2, output: 10, cacheRead: 0.1 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gpt-6-sol", label: "GPT-6 Sol", reasoning: true, contextWindow: 1_050_000, price: { input: 2, output: 10, cacheRead: 0.2 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gpt-6-luna", label: "GPT-6 Luna", reasoning: true, contextWindow: 1_050_000, price: { input: 0.1, output: 0.5, cacheRead: 0.01 }, capabilities: { input: { text: true, image: true } } },
       { id: "gpt-6-astra", label: "GPT-6 Astra", reasoning: true, contextWindow: 1_050_000, price: { input: 10, output: 50, cacheRead: 1 }, capabilities: { input: { text: true, image: true } } },
       { id: "gpt-5.5", label: "GPT-5.5", reasoning: true, contextWindow: 1_050_000, price: { input: 5, output: 30, cacheRead: 0.5 }, capabilities: { input: { text: true, image: true } } },
       { id: "gpt-5.4-mini", label: "GPT-5.4 mini", reasoning: true, contextWindow: 400_000, price: { input: 0.75, output: 4.5, cacheRead: 0.075 }, capabilities: { input: { text: true, image: true } } },

@@ -994,3 +994,22 @@ describe("the cost of an answer reported in pieces", () => {
     expect(dollars).toBeCloseTo(0.023, 9)
   })
 })
+
+// Gemini 3 attaches a thought signature to each tool call and refuses the next step unless it comes back
+// exactly as sent: "Function call is missing a thought_signature in functionCall parts".
+test("what a provider attaches to a tool call goes back to it with the call", async () => {
+  const sent: any[] = []
+  let turn = 0
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)))
+    turn++
+    return turn === 1
+      ? stream({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call-1", function: { name: "list_files", arguments: '{"path":"."}' }, extra_content: { google: { thought_signature: "sig-abc" } } }] } }] })
+      : answers("done")
+  }) as typeof fetch
+  for await (const _ of runAgent({ provider, modelId: "test-model", apiKey: "k", messages: [{ role: "user", content: "go" }], root: process.cwd(), maxTurns: 3 })) {}
+  const replayed = sent[1].messages.find((message: any) => message.role === "assistant" && message.tool_calls)
+  expect(replayed.tool_calls[0].extra_content).toEqual({ google: { thought_signature: "sig-abc" } })
+  // A call that came with nothing extra goes back with nothing extra.
+  expect(sent[0].messages.every((message: any) => !message.tool_calls?.some((call: any) => "extra_content" in call))).toBe(true)
+})

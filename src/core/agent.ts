@@ -43,7 +43,11 @@ export type Subagents = ExtraTools & {
 }
 
 export type Role = "user" | "assistant" | "system" | "tool"
-export type ToolCall = { id: string; name: string; args: string }
+/**
+ * `extra` is anything a provider attached to a call that it needs back verbatim: Gemini 3 puts a thought
+ * signature there (`extra_content.google.thought_signature`) and refuses the next step without it.
+ */
+export type ToolCall = { id: string; name: string; args: string; extra?: Record<string, unknown> }
 
 /**
  * A picture attached to a message.
@@ -63,7 +67,7 @@ export type Message = {
   display?: string
   /** Images attached to this message, for models that can be shown one. */
   images?: Attachment[]
-  tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[]
+  tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string }; extra_content?: Record<string, unknown> }[]
   tool_call_id?: string
   /** The reasoning behind a message that made tool calls; sent back only to providers with `replayReasoning`. */
   reasoning?: string
@@ -686,6 +690,7 @@ async function* runTurns(input: {
           if (part.id) existing.id = part.id
           if (part.function?.name) existing.name = part.function.name
           if (part.function?.arguments) existing.args += part.function.arguments
+          if (part.extra_content && typeof part.extra_content === "object") existing.extra = { ...existing.extra, ...part.extra_content }
           calls.set(index, existing)
         }
       }
@@ -732,6 +737,7 @@ async function* runTurns(input: {
         id: call.id,
         type: "function" as const,
         function: { name: call.name, arguments: call.args || "{}" },
+        ...(call.extra ? { extra_content: call.extra } : {}),
       })),
     })
     partial = ""

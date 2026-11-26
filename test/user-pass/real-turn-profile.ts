@@ -3,7 +3,7 @@
 // (system prompt + the index of your skills). Prints a timeline - for each step, how long the model took
 // to say anything, how long it wrote for, and how long each tool ran - and the totals.
 // The key is read into this process's environment only and never printed.
-// Run: bun test/user-pass/real-turn-profile.ts [provider/model] [effort]
+// Run: bun test/user-pass/real-turn-profile.ts [provider/model] [effort]   (CG_REAL_KEY=<key> to use one not stored)
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -11,8 +11,9 @@ const target = process.argv[2] ?? "refuseless/deepseek-v4.1-flash-abliterated-fa
 const level = process.argv[3] ?? "auto"
 const providerId = target.slice(0, target.indexOf("/")), modelId = target.slice(target.indexOf("/") + 1)
 const store = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".local", "share", "codegoblin", "auth.json"), "utf8")) as Record<string, { type?: string; key?: string }>
-if (store[providerId]?.type !== "api" || !store[providerId]!.key) { console.log("no " + providerId + " key stored - skipped"); process.exit(0) }
-const secret = store[providerId]!.key!
+// CG_REAL_KEY, when set, is used instead of a stored key (a key kept elsewhere, read into this process only).
+if (!process.env.CG_REAL_KEY && (store[providerId]?.type !== "api" || !store[providerId]!.key)) { console.log("no " + providerId + " key stored - skipped"); process.exit(0) }
+const secret = process.env.CG_REAL_KEY ?? store[providerId]!.key!
 process.env.CODEGOBLIN_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cg-profile-"))
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-profile-root-"))
