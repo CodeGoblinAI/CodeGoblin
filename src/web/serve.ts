@@ -819,7 +819,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
   // Preferences live on the server so the TUI and the browser agree about
   // which theme is current rather than each remembering its own.
   if (url.pathname === "/api/settings" && request.method === "POST") {
-    const body = (await request.json()) as { theme?: unknown; thinking?: unknown; effort?: unknown; model?: string; appearance?: unknown; pasteSummary?: unknown; animations?: unknown; diffWrap?: unknown; approvalMode?: unknown; planOpen?: unknown }
+    const body = (await request.json()) as { theme?: unknown; thinking?: unknown; effort?: unknown; model?: string; appearance?: unknown; pasteSummary?: unknown; animations?: unknown; diffWrap?: unknown; approvalMode?: unknown; planOpen?: unknown; modelMemory?: unknown }
     const current = await settingsStore.load()
     if (body.approvalMode !== undefined && !settingsStore.isApprovalMode(body.approvalMode)) return json({ message: "Unknown approval mode" }, 400)
     if (body.effort !== undefined && (!settingsStore.isEffort(body.effort) || !exactSelection(body.model || ""))) return json({ message: "Select a valid model and effort level" }, 400)
@@ -835,6 +835,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
       thinking: body.thinking ?? current.thinking,
       appearance: body.appearance ?? current.appearance,
       pasteSummary: body.pasteSummary ?? current.pasteSummary,
+      modelMemory: body.modelMemory ?? current.modelMemory,
       animations: body.animations ?? current.animations,
       diffWrap: body.diffWrap ?? current.diffWrap,
       approvalMode: body.approvalMode ?? current.approvalMode,
@@ -1468,6 +1469,8 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
             extraTools: withBrowserPanel(withoutServers(mcp, session.mcpOff ?? [])),
             askUser,
             memory: await memory.recall({ project: root, session: session.id }),
+            // Read fresh: the switch in Settings applies from the next answer.
+            memoryTool: (await settingsStore.load()).modelMemory,
             // Servers that are configured but down are named, so the model says so
             // rather than reaching for an unrelated tool in their place.
             instructions: [profile ? "Active agent: " + profile.name + "\n" + profile.prompt : undefined, skillIndex(listSkills(root)), withoutServers(mcp, session.mcpOff ?? []).notice()].filter(Boolean).join(String.fromCharCode(10, 10)) || undefined,

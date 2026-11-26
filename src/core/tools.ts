@@ -8,6 +8,7 @@ import path from "node:path"
 import { decodeText, encodeText, lineEndingOf, replaceOnce, withLineEnding } from "./text-edit"
 import { isSecretPath, unescapeCmdCarets } from "./secret-files"
 import { hasQuotedNewline } from "../platform/process"
+import { MEMORY_TOOL } from "./memory-tool"
 
 /**
  * Tools the model can call.
@@ -743,7 +744,8 @@ export function redactSecrets(text: string, secrets: string[]): string {
   return out
 }
 
-export const ALL_TOOLS: Tool[] = [...TOOLS, ...EXTRA_TOOLS]
+// The memory tool is offered only while Settings > Memory allows it (agent.ts offeredTools).
+export const ALL_TOOLS: Tool[] = [...TOOLS, ...EXTRA_TOOLS, MEMORY_TOOL]
 
 /**
  * Whether this tool may run alongside the others in the same turn.

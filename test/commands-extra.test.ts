@@ -95,6 +95,7 @@ describe("settings", () => {
       effortByModel: {},
       appearance: "dark",
       pasteSummary: true,
+      modelMemory: true,
       animations: true,
       diffWrap: false,
       favourites: [],

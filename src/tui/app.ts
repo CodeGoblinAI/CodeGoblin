@@ -2154,6 +2154,7 @@ function settingsRows(): Dialogs.DialogRow[] {
     general.push({ label: section.label, hint: count + (count === 1 ? " model" : " models") + " - each keeps its own settings", value: "ui:media:" + section.kind })
   }
   general.push({ label: "Memory", hint: "what is remembered for this project", value: "ui:memory" })
+  general.push({ label: "Model memory", hint: settings.modelMemory ? "on - the model can save and forget notes itself" : "off - only you add them (/memory)", value: "ui:modelMemory" })
   general.push({ label: "Voice input", hint: voiceState().ready ? (settings.voiceHold ? "ready - hold space to talk" : "ready - /voice records") : "not set up - speak instead of typing", value: "ui:voice" })
   if (!options.length) {
     // Say why the list is empty - a chat model has no generation settings at
@@ -2689,7 +2690,7 @@ async function chooseInDialog() {
       if (action.startsWith("media:")) openGenerators(action.slice(6) as MediaKind)
       if (action === "memory") void openMemory()
       if (action === "voice") openVoiceSetup()
-      if (action === "thinking" || action === "mouse" || action === "pasteSummary" || action === "animations" || action === "diffWrap" || action === "planOpen") {
+      if (action === "thinking" || action === "mouse" || action === "pasteSummary" || action === "animations" || action === "diffWrap" || action === "planOpen" || action === "modelMemory") {
         settings = { ...settings, [action]: !settings[action] }
         void settingsStore.save(settings)
         if (action === "mouse") applyMouse()
@@ -3670,6 +3671,7 @@ async function send() {
       signal: turn.signal,
       onToolOutput: showToolOutput,
       memory: await memory.recall({ project: process.cwd(), session: session.id }),
+      memoryTool: settings.modelMemory,
       instructions: [profile ? "Active agent: " + profile.name + "\n" + profile.prompt : undefined, skillIndex(listSkills(process.cwd())), withoutServers(mcp, session.mcpOff ?? []).notice()].filter(Boolean).join(String.fromCharCode(10, 10)) || undefined,
     })) {
       session.activity ??= normaliseActivity(undefined)

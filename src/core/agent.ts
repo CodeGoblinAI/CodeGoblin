@@ -328,12 +328,12 @@ export function usesPatch(modelId: string): boolean {
   return (id.includes("gpt-") || id.includes("codex")) && !id.includes("oss") && !id.includes("gpt-4")
 }
 
-function offeredTools(input: { modelId?: string; permissions?: Permissions; extraTools?: ExtraTools; subagents?: Subagents; tools?: string[]; askUser?: AskUser }) {
+function offeredTools(input: { modelId?: string; permissions?: Permissions; extraTools?: ExtraTools; subagents?: Subagents; tools?: string[]; askUser?: AskUser; memoryTool?: boolean }) {
   const planning = input.permissions?.planning === true
   // The job tools go with the shell that starts the jobs.
   const listed = (asked: string): boolean => { const name = asked === "job_output" || asked === "job_stop" ? "shell" : asked; return listedExactly(name) }
   const listedExactly = (name: string) => (name === "apply_patch" ? Boolean(input.modelId && usesPatch(input.modelId)) && (!input.tools || input.tools.includes("edit_file") || input.tools.includes("apply_patch")) : !input.tools || input.tools.includes(name))
-  const own = TOOL_SCHEMA.filter((tool) => listed(tool.function.name) && !(planning && CHANGES_FILES.has(tool.function.name)))
+  const own = TOOL_SCHEMA.filter((tool) => listed(tool.function.name) && !(planning && CHANGES_FILES.has(tool.function.name)) && (tool.function.name !== "memory" || input.memoryTool === true))
   // MCP tools can do anything, and nothing says which of them only read.
   const mcp = planning || !listed("mcp") ? [] : (input.extraTools?.schema() ?? [])
   // Only where someone is there to answer.
@@ -442,6 +442,8 @@ async function* runTurns(input: {
   tools?: string[]
   /** Asks the person a question and waits; the question tool is offered only when this is set. */
   askUser?: AskUser
+  /** The model may save and forget memories with its memory tool (Settings > Memory). Off when unset. */
+  memoryTool?: boolean
   /**
    * How hard the model should think, for models that take it.
    *
@@ -789,6 +791,8 @@ async function* runTurns(input: {
         ? Promise.resolve(`error: ${entry.call.name} is not available to this agent`)
         : (entry.call.name === "task" || entry.call.name === "task_result") && !input.subagents
           ? Promise.resolve(SUBAGENTS_OFF)
+          : entry.call.name === "memory" && input.memoryTool !== true
+          ? Promise.resolve("error: the memory tool is turned off in Settings > Memory; tell the user what to remember instead")
           : entry.call.name === "question"
           ? (input.askUser
               ? (async () => {

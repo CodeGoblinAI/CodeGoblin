@@ -1674,6 +1674,7 @@ function openSettingsDialog(startSection = "General") {
 
   // Memory: what the goblin is told at the start of every turn in this project.
   {
+    toggle("Memory", "The model can remember things", "It saves a short note with its memory tool when you tell it something worth keeping, and can forget one. Every note shows below, where you can forget it too. Off: only you add them.", webSettings.modelMemory !== false, (modelMemory) => saveSettings({ modelMemory }))
     const field = el("input")
     field.type = "text"; field.placeholder = "e.g. tests run with bun run test"; field.setAttribute("aria-label", "Something to remember")
     field.onkeydown = (event) => { if (event.key === "Enter" && field.value.trim()) { event.preventDefault(); void remember("add " + field.value.trim()) } }

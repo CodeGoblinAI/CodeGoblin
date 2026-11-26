@@ -702,7 +702,12 @@ export class Permissions {
     return child
   }
 
-  needsConsent(tool: string): boolean {
+  needsConsent(tool: string, detail = ""): boolean {
+    // Looking memories up changes nothing; saving or forgetting one changes every later prompt, so in Ask
+    // mode the person sees exactly what is to be kept.
+    if (tool === "memory") {
+      try { return !["list", "search"].includes(JSON.parse(detail).action) } catch { return true }
+    }
     return !HARMLESS.has(tool)
   }
 
@@ -720,7 +725,7 @@ export class Permissions {
   /** Re-evaluate a waiting request after a mode change, without prompting again. */
   automaticVerdict(tool: string, detail: string, root: string | undefined = this.root): Verdict | undefined {
     const secrets = secretScopes(tool, detail, root)
-    if (!this.needsConsent(tool) && !secrets.length) return { allowed: true }
+    if (!this.needsConsent(tool, detail) && !secrets.length) return { allowed: true }
 
     // The rules come first - before the mode, before anything approved earlier
     // in the session, before anyone is asked. The fork learned that a command
@@ -744,7 +749,7 @@ export class Permissions {
     // Planning refuses before anything is asked: the point is that nothing
     // changes until the plan is agreed. Looking still works - a read-only
     // command, or a page - so the plan can rest on what is actually there.
-    const onlyLooks = !this.needsConsent(tool) || tool === "webfetch" || tool === "websearch" || tool === "repo_clone" || BROWSER_LOOKS.has(tool) || (tool === "shell" && isReadOnlyCommand(commandOf(detail)))
+    const onlyLooks = !this.needsConsent(tool, detail) || tool === "webfetch" || tool === "websearch" || tool === "repo_clone" || BROWSER_LOOKS.has(tool) || (tool === "shell" && isReadOnlyCommand(commandOf(detail)))
     if (this.planning && !onlyLooks) {
       return {
         allowed: false,
@@ -756,7 +761,7 @@ export class Permissions {
     // A secret file is asked about in every mode, full access included, until
     // that file is approved for the session.
     if (secrets.some((scope) => !this.granted.has(scope.key))) return undefined
-    if (!this.needsConsent(tool)) return { allowed: true }
+    if (!this.needsConsent(tool, detail)) return { allowed: true }
 
     // An ask rule means ask - in every mode, and even after an approval.
     const forced = rule?.action === "ask"
