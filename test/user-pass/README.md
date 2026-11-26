@@ -61,6 +61,18 @@ everywhere). `pass-browser-keys.mjs [scale]` does the browser panel; run it at 1
 Windows clipboard and put back what was on it (`keepClipboard` in `harness.mjs`), so run them while you are
 not copying anything.
 
+`pass-monkey.mjs tui|web [seed] [steps]` is the seeded monkey run: random typing, keys, pastes, safe commands,
+clicks, the wheel and resizes, the same ones for the same seed (logged step by step), then checks the app is
+alive, nothing broke, nothing empty was sent and a plain message still reaches the model. It cannot reach
+anything real: no tools from the fake model, nothing typed starting with `!` or `/` except harmless commands,
+no terminal, browser, project switcher or Settings, Claude/Codex/Cursor CLIs off the PATH, no local model files.
+
+## The whole suite
+
+Run every pass one at a time (they share the machine; under load a few fail on timing alone). On Windows the
+clipboard passes need a clipboard nothing else is holding: a program that syncs the clipboard (an Android
+emulator, Phone Link) was seen to block writes for seconds at a time on 2026-11-25.
+
 ## Generated media
 
 `fake-media.mjs` stands in for the media providers (Tripo tasks, xAI video jobs, OpenAI images) and makes a

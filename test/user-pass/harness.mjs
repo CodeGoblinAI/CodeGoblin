@@ -32,13 +32,15 @@ export function tempDir(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), p
  */
 export function keepClipboard() {
   const scratch = tempDir("cg-clip-")
-  const run = (script) => execFileSync("powershell.exe", ["-NoProfile", "-STA", "-Command", script], { encoding: "utf8" }).trim()
+  // Its own hidden console (windowsHide): a pass that drove the terminal app through a pseudo-console left its
+  // console in a state where a PowerShell started from it could not reach the clipboard for minutes.
+  const run = (script) => execFileSync("powershell.exe", ["-NoProfile", "-STA", "-Command", script], { encoding: "utf8", windowsHide: true }).trim()
   const kept = run(`Add-Type -AssemblyName System.Windows.Forms; $i=[Windows.Forms.Clipboard]::GetImage(); if ($i) { $i.Save('${scratch}\\clip.png'); 'image' } elseif ([Windows.Forms.Clipboard]::ContainsText()) { [IO.File]::WriteAllText('${scratch}\\clip.txt',[Windows.Forms.Clipboard]::GetText()); 'text' } else { 'empty' }`)
   console.log("clipboard kept:", kept)
-  // Text gets a second way back: Set-Clipboard, from a fresh process, once the first has given up. Twice the
-  // Forms call failed for its whole twenty seconds and the text had to be put back by hand.
+  // Text gets a second way back: Set-Clipboard, from a fresh process, for up to 45 s once the first has given up.
+  // Right after a terminal pass closes, something can hold the clipboard for half a minute; it lets go after.
   const second = () => fs.existsSync(path.join(scratch, "clip.txt"))
-    ? run(`for ($n = 0; $n -lt 10; $n++) { try { Set-Clipboard -Value ([IO.File]::ReadAllText('${scratch}\\clip.txt')) -ErrorAction Stop; 'text back (second try)'; return } catch { Start-Sleep -Seconds 1 } }; 'could not put it back - it is in ${scratch}'`)
+    ? run(`for ($n = 0; $n -lt 45; $n++) { try { Set-Clipboard -Value ([IO.File]::ReadAllText('${scratch}\\clip.txt')) -ErrorAction Stop; 'text back (second try)'; return } catch { Start-Sleep -Seconds 1 } }; 'could not put it back - it is in ${scratch}'`)
     : undefined
   return () => {
     const said = first()
@@ -52,9 +54,11 @@ export async function fakeModel(reply, id = "fixture") {
   const seen = []
   const server = http.createServer((request, response) => {
     if (request.method === "GET") { response.setHeader("content-type", "application/json"); response.end(JSON.stringify({ data: [{ id }] })); return }
-    let body = ""
-    request.on("data", (d) => body += d)
+    // Decoded once, whole: chunk by chunk, a character split between two network reads became replacement marks.
+    const parts = []
+    request.on("data", (d) => parts.push(d))
     request.on("end", async () => {
+      const body = Buffer.concat(parts).toString("utf8")
       const sent = JSON.parse(body)
       seen.push(sent)
       const answer = await reply(sent, seen.length)

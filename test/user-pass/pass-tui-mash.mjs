@@ -110,8 +110,10 @@ try {
   check("stop: the stopped answer is not shown when it arrives late", !/answer to: slow one/.test(screenOf(t)))
   await type(t, "slow two"); t.write(ENTER)
   await waitFor(t, () => /esc to stop/.test(screenOf(t)), 5000)
-  t.write("/"); await delay(300)
-  const listOpen = /\/model/.test(screenOf(t))
+  t.write("/")
+  // Open when a boxed row lists a command; which commands lead depends on what was used recently.
+  let listOpen = false
+  for (let i = 0; i < 20 && !listOpen; i++) { listOpen = screenOf(t).split("\n").some((line) => /│\s*\/[a-z]/.test(line)); if (!listOpen) await delay(100) }
   t.write(ESC); await delay(120); t.write(ESC); await delay(500)
   check("stop: a double Esc that closes the / list does not stop the answer", listOpen && /esc to stop/.test(screenOf(t)), screenOf(t).split("\n").filter((l) => /stop|working/.test(l)).slice(-2).join(" | "))
   check("stop: and the answer still arrives", await waitFor(t, () => /answer to: slow two/.test(screenOf(t)), 8000))

@@ -19,9 +19,10 @@ export async function fakeMedia(files) {
   const polls = {}
   let base = ""
   const server = http.createServer((request, response) => {
-    let body = ""
-    request.on("data", (d) => (body += d))
+    const parts = []
+    request.on("data", (d) => parts.push(d))
     request.on("end", () => {
+      const body = Buffer.concat(parts).toString("utf8")
       const url = new URL(request.url, "http://x")
       let parsed
       try { parsed = body && String(request.headers["content-type"]).includes("json") ? JSON.parse(body) : undefined } catch {}

@@ -5,22 +5,24 @@
 import fs from "node:fs"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
-import { check, failed, fakeModel, tempDir, tui, delay, plain } from "./harness.mjs"
+import { check, failed, fakeModel, keepClipboard, tempDir, tui, delay, plain } from "./harness.mjs"
 
 let lastSent
 const model = await fakeModel((sent) => { lastSent = sent; return { text: "The quick brown fox jumps over the lazy dog.\n\nSecond paragraph, with `code` in it." } })
 const screenOf = (t) => plain(t.out.split("\x1b[2J").at(-1)).replace(/\r/g, "")
 const rawOf = (t) => t.out.split("\x1b[2J").at(-1)
 const waitFor = async (t, pattern, ms = 15000) => { for (let waited = 0; waited < ms; waited += 200) { if (pattern.test(screenOf(t))) return true; await delay(200) } return false }
-const clipboard = () => process.platform === "win32" ? execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-Clipboard -Raw"], { encoding: "utf8" }).replace(/\r/g, "").trimEnd() : ""
-const setClipboard = (text) => { if (process.platform === "win32" && text) execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Set-Clipboard -Value ([Console]::In.ReadToEnd())"], { input: text }) }
+// Another program can hold the Windows clipboard open for a moment; both directions retry instead of failing.
+const retried = (run, fallback) => { for (let n = 0; n < 12; n++) { try { return run() } catch { execFileSync("powershell.exe", ["-NoProfile", "-Command", "Start-Sleep -Milliseconds 300"]) } } return fallback }
+const clipboard = () => process.platform === "win32" ? retried(() => execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-Clipboard -Raw"], { encoding: "utf8" }).replace(/\r/g, "").trimEnd(), "") : ""
 /** Where a piece of text is on the screen, 1-based. */
 const find = (t, text) => { const rows = screenOf(t).split("\n"); const row = rows.findIndex((line) => line.includes(text)); return row < 0 ? undefined : { row: row + 1, col: rows[row].indexOf(text) + 1 } }
 const mouse = (t, kind, col, row) => t.write(`\x1b[<${kind === "drag" ? 32 : 0};${col};${row}${kind === "up" ? "m" : "M"}`)
 
 const profile = tempDir("cg-pass-profile-")
 const project = tempDir("cg-select-project-")
-const before = process.platform === "win32" ? clipboard() : ""
+// What was on the clipboard, image or text, is put back at the end by the shared helper.
+const restoreClipboard = process.platform === "win32" ? keepClipboard() : () => "not Windows"
 let t = await tui({ model, cwd: project, profile, cols: 110, rows: 30 })
 try {
   await waitFor(t, /ask · /)
@@ -35,7 +37,7 @@ try {
   const during = rawOf(t)
   check("dragging highlights the text under it", /48;2;38;79;120m/.test(during), JSON.stringify(during.slice(-260)))
   mouse(t, "up", to.col + 7, to.row)
-  check("letting go says how much was copied", await waitFor(t, /copied 39 chars to clipboard/, 5000), screenOf(t).split("\n").filter((l) => /copied|clipboard/.test(l)).join(" | "))
+  check("letting go says how much was copied", await waitFor(t, /copied 39 chars to clipboard/, 12000), screenOf(t).split("\n").filter((l) => /copied|clipboard/.test(l)).join(" | "))
   if (process.platform === "win32") check("and it is on the clipboard", clipboard() === "quick brown fox jumps over the lazy dog", JSON.stringify(clipboard()))
   check("the highlight stays after copying", /48;2;38;79;120m/.test(rawOf(t)))
   t.write("x"); await delay(300)
@@ -45,7 +47,7 @@ try {
   // Two rows: from the middle of one paragraph to the middle of the next.
   const second = find(t, "Second paragraph")
   mouse(t, "down", to.col, to.row); await delay(60); mouse(t, "drag", second.col + 5, second.row); await delay(200); mouse(t, "up", second.col + 5, second.row)
-  await waitFor(t, /copied \d+ chars to clipboard/, 5000); await delay(400)
+  await waitFor(t, /copied \d+ chars to clipboard/, 12000); await delay(400)
   if (process.platform === "win32") check("a drag across rows copies them as lines, without the margin", clipboard() === "lazy dog.\n\nSecond", JSON.stringify(clipboard()))
   t.write("\x1b"); await delay(200)
 
@@ -94,7 +96,7 @@ t = await tui({ model, cwd: project, profile, cols: 110, rows: 30, args: [] })
 try {
   check("opened again with no model asked for, it is on the one used last", await waitFor(t, /ask · Local server fixture/, 8000), screenOf(t).split("\n").slice(-3).join(" | "))
 } catch (error) { check("reopen pass", false, error.message) } finally { t.kill() }
-setClipboard(before)
+try { console.log("clipboard:", restoreClipboard()) } catch (error) { console.log("clipboard: could not put it back -", error.message) }
 model.close()
 // Ended outright once the result is written: after the second terminal, a plain process.exit never returns
 // here (the pseudo-console library's exit handler waits on a console that is already gone).

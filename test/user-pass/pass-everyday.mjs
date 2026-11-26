@@ -5,7 +5,7 @@
 // 4. A command being waited on can be sent to the background (ctrl+b, or a click), the answer goes on,
 //    the jobs button opens the list, and when the job ends by itself the model is told without being asked.
 import { execFileSync } from "node:child_process"
-import { check, failed, fakeModel, tempDir, tui, delay, plain } from "./harness.mjs"
+import { check, failed, fakeModel, keepClipboard, tempDir, tui, delay, plain } from "./harness.mjs"
 
 const windows = process.platform === "win32"
 const SLOW = windows ? "ping -n 9 127.0.0.1 > nul & echo build finished" : "sleep 8; echo build finished"
@@ -29,9 +29,13 @@ const waitFor = async (t, pattern, ms = 15000) => { for (let waited = 0; waited 
 const type = async (t, text) => { for (const char of text) { t.write(char); await delay(25) } }
 const find = (t, text) => { const rows = screenOf(t).split("\n"); const row = rows.findLastIndex((line) => line.includes(text)); return row < 0 ? undefined : { row: row + 1, col: rows[row].indexOf(text) + 1 } }
 const mouse = (t, kind, col, row) => t.write(`\x1b[<${kind === "drag" ? 32 : 0};${col};${row}${kind === "up" ? "m" : "M"}`)
-const clipboard = () => (windows ? execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-Clipboard -Raw"], { encoding: "utf8" }).replace(/\r/g, "").trimEnd() : "")
-const setClipboard = (text) => { if (windows) execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Set-Clipboard -Value ([Console]::In.ReadToEnd())"], { input: text }) }
-const keep = clipboard()
+// Another program can hold the Windows clipboard open for a moment ("Requested Clipboard operation did not
+// succeed"); both directions retry for a few seconds instead of failing the pass or hanging it.
+const retried = (run, fallback) => { for (let n = 0; n < 12; n++) { try { return run() } catch { execFileSync("powershell.exe", ["-NoProfile", "-Command", "Start-Sleep -Milliseconds 300"]) } } return fallback }
+const clipboard = () => (windows ? retried(() => execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-Clipboard -Raw"], { encoding: "utf8" }).replace(/\r/g, "").trimEnd(), "") : "")
+const setClipboard = (text) => { if (windows) retried(() => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Set-Clipboard -Value ([Console]::In.ReadToEnd())"], { input: text, stdio: ["pipe", "ignore", "pipe"] })) }
+// What was on it, image or text, is put back at the end by the shared helper.
+const restoreClipboard = windows ? keepClipboard() : () => "not Windows"
 
 const t = await tui({ model, cwd: tempDir("cg-everyday-"), cols: 150, rows: 40, extraEnv: { CODEGOBLIN_LOCAL_TOOLS: "1" } })
 try {
@@ -57,7 +61,7 @@ try {
     for (let col = at.col + 3; col < at.col + 15; col += 4) { mouse(t, "drag", col, at.row); await delay(30) }
     // The box selects between characters, as an editor does: to take the last letter the mouse passes it.
     mouse(t, "drag", at.col + 15, at.row); await delay(200); mouse(t, "up", at.col + 15, at.row)
-    check("letting go after a drag in the prompt box says it copied", await waitFor(t, /copied 15 chars to clipboard/, 4000), screenOf(t).split("\n").filter((l) => /copied/.test(l)).join(" | "))
+    check("letting go after a drag in the prompt box says it copied", await waitFor(t, /copied 15 chars to clipboard/, 12000), screenOf(t).split("\n").filter((l) => /copied/.test(l)).join(" | "))
     check("and the words are on the clipboard", clipboard() === "words of my own", JSON.stringify(clipboard()))
     check("the words are still in the box", /some words of my own to copy/.test(boxOf(t)))
     t.write("\x15"); await delay(300)
@@ -101,7 +105,7 @@ try {
   // Past the top of the answer altogether, or with its first rows on screen: either way 400 lines were covered.
   check("spun, it covers the whole 400-line answer in one go", afterSpin.every((row) => row < 60), "rows on screen: " + (afterSpin.length ? Math.min(...afterSpin) + " to " + Math.max(...afterSpin) : "none - above the answer"))
   t.write("\x1b[1;5F"); await delay(400)
-} catch (error) { check("pass", false, error.message + "\n" + screenOf(t).slice(-700)) } finally { t.kill(); if (keep) setClipboard(keep) }
+} catch (error) { check("pass", false, error.message + "\n" + screenOf(t).slice(-700)) } finally { t.kill(); try { console.log("clipboard:", restoreClipboard()) } catch (error) { console.log("clipboard: could not put it back -", error.message) } }
 model.close()
 console.log(failed() ? `\n${failed()} failed` : "\nall passed")
 if (windows) process.kill(process.pid)

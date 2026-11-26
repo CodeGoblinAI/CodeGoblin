@@ -10,17 +10,32 @@ export function ctrlCAction(input: { selected: boolean; busy: boolean; draft: bo
   return "quit"
 }
 
+/**
+ * Windows' clipboard is held open for a moment by whatever else watches it (clipboard history, a phone or
+ * emulator syncing it); Set-Clipboard then fails at once with "Requested Clipboard operation did not succeed".
+ * So it is tried again for up to three seconds, inside the one PowerShell, before saying it could not.
+ * It says "copied" the moment Set-Clipboard returns: with such a program running, PowerShell has been seen to sit
+ * for seconds after that before exiting, and waiting for the exit reported a copy that had worked as failed.
+ */
+export const WINDOWS_COPY = "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false); $text = [Console]::In.ReadToEnd(); " +
+  "for ($n = 0; $n -lt 15; $n++) { try { Set-Clipboard -Value $text -ErrorAction Stop; [Console]::Out.Write('copied'); [Console]::Out.Flush(); exit 0 } catch { Start-Sleep -Milliseconds 200 } }; exit 1"
+
 export async function copyText(text: string) {
-  const command = process.platform === "win32"
-    ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false); Set-Clipboard -Value ([Console]::In.ReadToEnd())"]
+  const windows = process.platform === "win32"
+  const command = windows
+    ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_COPY]
     : process.platform === "darwin" ? ["pbcopy"] : ["xclip", "-selection", "clipboard"]
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(command[0]!, command.slice(1), { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] })
-    const timer = setTimeout(() => { child.kill(); reject(new Error("Clipboard timed out")) }, 3000)
-    child.on("error", reject)
-    child.on("close", (code) => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error("Clipboard unavailable; use your terminal's copy shortcut")) })
-    child.stdin.on("error", reject)
-    child.stdin.end(text, "utf8")
+    const child = spawn(command[0]!, command.slice(1), { windowsHide: true, stdio: ["pipe", windows ? "pipe" : "ignore", "ignore"] })
+    let settled = false
+    const done = (error?: Error) => { if (settled) return; settled = true; clearTimeout(timer); error ? reject(error) : resolve() }
+    // PowerShell alone can take seconds to start on a busy machine, and the retries above need their three.
+    const timer = setTimeout(() => { child.kill(); done(new Error("Clipboard timed out")) }, 10_000)
+    child.stdout?.on("data", (chunk) => { if (String(chunk).includes("copied")) { done(); setTimeout(() => child.kill(), 5000).unref?.() } })
+    child.on("error", (error) => done(error))
+    child.on("close", (code) => done(code === 0 ? undefined : new Error("Clipboard unavailable; use your terminal's copy shortcut")))
+    child.stdin!.on("error", (error) => done(error))
+    child.stdin!.end(text, "utf8")
   })
 }
 
@@ -79,14 +94,20 @@ export async function readClipboardImage(): Promise<{ name: string; dataUrl: str
   if (process.platform === "win32") {
     const file = path.join(os.tmpdir(), `cg-next-clip-${stamp}-${Math.random().toString(36).slice(2, 6)}.png`)
     const code = await new Promise<number>((resolve) => {
+      // Asked of the clipboard directly, and again while another program holds it open: Get-Clipboard answered
+      // "no image" then, and a pasted picture was simply not taken.
       const child = spawn(
         "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-Command",
-          `$img = Get-Clipboard -Format Image; if ($null -eq $img) { exit 2 }; $img.Save('${file}', 'Png')`],
+        ["-NoProfile", "-NonInteractive", "-STA", "-Command",
+          "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; " +
+          "for ($n = 0; $n -lt 15; $n++) { try { if (-not [Windows.Forms.Clipboard]::ContainsImage()) { exit 2 }; " +
+          "$img = [Windows.Forms.Clipboard]::GetImage(); if ($null -eq $img) { exit 2 }; " +
+          `$img.Save('${file}', [Drawing.Imaging.ImageFormat]::Png); exit 0 } catch { Start-Sleep -Milliseconds 200 } }; exit 1`],
         { windowsHide: true, stdio: "ignore" },
       )
+      const timer = setTimeout(() => child.kill(), 10_000)
       child.on("error", () => resolve(1))
-      child.on("close", (exited) => resolve(exited ?? 1))
+      child.on("close", (exited) => { clearTimeout(timer); resolve(exited ?? 1) })
     })
     if (code === 2) throw new Error("no image on the clipboard - copy one first")
     if (code !== 0) throw new Error("could not read the clipboard")
