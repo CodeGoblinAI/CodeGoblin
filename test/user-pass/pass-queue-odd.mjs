@@ -21,7 +21,7 @@ const t = await tui({ model, cwd: tempDir("cg-queue-odd-"), cols: 130, rows: 40 
 try {
   // --- several queued, one dropped, one changed, one sent now ---
   await type(t, "slow first"); t.write("\r")
-  await waitFor(t, /esc twice stops|enter queue/, 5000)
+  await waitFor(t, /esc stops|enter queue/, 5000)
   // Each read waits for the frame: one caught half drawn has no box in it, and fixed waits made these flaky.
   await type(t, "second"); t.write("\r")
   check("a queued message says how to send it now and how to take it back", await waitFor(t, /queued · ctrl\+s sends now · up takes it back/, 2500), screenOf(t).split("\n").filter((l) => /queued|ctrl\+s/.test(l)).join("\n"))
@@ -46,14 +46,14 @@ try {
   check("the model was sent them in that order, and never the dropped one", JSON.stringify(saidList()) === JSON.stringify(["slow first", "urgent", "second edited"]), JSON.stringify(saidList()))
 
   // --- ctrl+s with nothing typed sends the queued one now ---
-  await type(t, "slow again"); t.write("\r"); await waitFor(t, /esc twice stops|enter queue/, 5000)
+  await type(t, "slow again"); t.write("\r"); await waitFor(t, /esc stops|enter queue/, 5000)
   await type(t, "waiting one"); t.write("\r"); await delay(300)
   const before = Date.now()
   t.write(CTRL_S)
   check("ctrl+s with nothing typed sends the waiting message at once", await waitFor(t, /answer to: waiting one/, 5000) && Date.now() - before < 5000, `${Date.now() - before} ms`)
 
   // --- model and effort changed while an answer runs ---
-  await type(t, "slow third"); t.write("\r"); await waitFor(t, /esc twice stops|enter queue/, 5000)
+  await type(t, "slow third"); t.write("\r"); await waitFor(t, /esc stops|enter queue/, 5000)
   await type(t, "/effort high"); t.write("\r"); await delay(500)
   const effortScreen = screenOf(t)
   await type(t, "/model local"); t.write("\r"); await delay(500)
@@ -65,12 +65,12 @@ try {
 
   // --- stopping with messages waiting ---
   const count = asked.length
-  await type(t, "slow fourth"); t.write("\r"); await waitFor(t, /esc twice stops|enter queue/, 5000)
+  await type(t, "slow fourth"); t.write("\r"); await waitFor(t, /esc stops|enter queue/, 5000)
   await type(t, "left waiting"); t.write("\r"); await delay(300)
   t.write(ESC); await delay(150); t.write(ESC); await delay(2500)
   const after = screenOf(t)
   const sentAnyway = asked.slice(count).some((each) => /left waiting/.test(each.said))
-  check("esc twice stops the answer; what was waiting is not thrown away", sentAnyway || /left waiting/.test(after), sentAnyway ? "it was sent after the stop" : "it is still on screen: " + after.split("\n").filter((l) => /left waiting|queued|stopped/.test(l)).slice(-3).join(" | "))
+  check("a double Esc stops the answer; what was waiting is not thrown away", sentAnyway || /left waiting/.test(after), sentAnyway ? "it was sent after the stop" : "it is still on screen: " + after.split("\n").filter((l) => /left waiting|queued|stopped/.test(l)).slice(-3).join(" | "))
   console.log("     (after a stop the waiting message was " + (sentAnyway ? "sent" : "kept, not sent") + ")")
 } catch (error) { check("pass", false, error.message + "\n" + screenOf(t).slice(-600)) } finally { t.kill() }
 model.close()

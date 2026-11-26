@@ -35,7 +35,7 @@ export const TIPS = [
   "/memory keeps facts from one conversation to the next",
   "/boost lets the model hand work to subagents",
   "/theme changes the colours; /settings has the rest",
-  "esc twice stops a turn; what was done so far is kept",
+  "esc stops a turn; what was done so far is kept",
   "/connect adds a provider's key; /model picks from what you have",
 ]
 let tip = ""

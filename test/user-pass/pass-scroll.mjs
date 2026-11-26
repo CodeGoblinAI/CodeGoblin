@@ -42,14 +42,11 @@ const frame = (t) => plain(t.out.split("\x1b[2J").at(-1)).replace(/\r/g, "").spl
     const after = frame(t).slice(0, 4).join("|")
     check("TUI: new output arriving below leaves the view where it was, and the pill says there is more", before === after, before + "  ->  " + after)
     t.write("\x1b[1;5F"); await delay(400)
-    // Two presses stop a turn; one only asks for the second.
+    // One press stops a turn, as in the web app.
     t.write("another slow one\r")
     await t.until(() => /working/.test(frame(t).join("\n")), 5000, "the slow turn to start"); await delay(200)
-    t.write("\x1b"); await delay(500)
-    const once = frame(t).join("\n")
-    check("TUI: one Esc asks for another and does not stop", /press esc again to stop/.test(once) && !/✗ stopped/.test(once))
     t.write("\x1b"); await delay(800)
-    check("TUI: a second Esc stops it", /stopped/.test(frame(t).join("\n")))
+    check("TUI: one Esc stops it", /stopped/.test(frame(t).join("\n")))
     // The / list ranks matches: a word inside a name finds it.
     t.write("/brain"); await delay(500)
     const listed = frame(t).filter((line) => /\/[a-z]/.test(line) && /│/.test(line)).map((line) => line.trim())

@@ -16,6 +16,8 @@ try {
   for (let i = 0; i < 30 && !/❯\s+Audio\b/.test(screen()); i++) await key(down, 120)
   await key("\r", 600); show("audio models")
   check("Audio opens a list of voice models", /ElevenLabs/.test(screen()) && /enter opens a model's settings/.test(screen()))
+  // Google's voices come first and take no settings; ElevenLabs' do. The list is searched by typing.
+  await key("eleven", 500)
   await key("\r", 600); show("one model's settings")
   check("a model opens its own settings", /Audio format/.test(screen()) && /Settings\s+·\s+ElevenLabs/.test(screen()))
   for (let i = 0; i < 10 && !/❯\s+Audio format/.test(screen()); i++) await key(down, 120)

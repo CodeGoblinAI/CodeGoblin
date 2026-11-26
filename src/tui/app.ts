@@ -442,7 +442,13 @@ let userStarts: number[] = []
 /** Output arrived below while scrolled up. */
 let newBelow = false
 /** Esc pressed once during a turn: a second press before this time stops it. */
-let stopArmedUntil = 0
+/**
+ * When an Escape last did something - closed a list or a dialog, or stopped an answer. One Escape stops an answer,
+ * as in the web app and Claude Code; an Escape just after one that did something does nothing, so the second
+ * press of a habitual double Escape neither stops the answer behind a list it closed nor clears what was typed.
+ */
+let escapeUsedAt = 0
+const ESCAPE_SETTLE_MS = 800
 const history: string[] = []
 let historyIndex = -1
 let historyDraft = ""
@@ -1327,7 +1333,7 @@ function draw() {
     body.push(
       theme.goblin + "  " + spinnerFrame() + " working" + ansi.reset +
         dim + " \u00b7 " + sessions.workedFor(Date.now() - workingSince) + " \u00b7 " + ansi.reset +
-        (Date.now() < stopArmedUntil ? theme.gold + "press esc again to stop" : dim + "esc twice to stop") + ansi.reset,
+        dim + "esc to stop" + ansi.reset,
     )
   }
   // What just happened - "switched to ...", "no key for ..." - on a line of
@@ -1396,7 +1402,7 @@ function draw() {
     : asking && !pending
     ? asking.typing ? "enter answers \u00b7 esc back to the choices" : compactHints ? "number or enter \u00b7 esc" : "up/down \u00b7 number or enter picks \u00b7 esc dismiss"
     : streaming
-    ? (queued ? (compactHints ? "ctrl+s now · up edit" : "ctrl+s sends now · up takes it back · esc twice stops") : compactHints ? "enter queue · esc esc stop" : "enter queue · ctrl+s now · esc twice stops")
+    ? (queued ? (compactHints ? "ctrl+s now · up edit" : "ctrl+s sends now · up takes it back · esc stops") : compactHints ? "enter queue · esc stop" : "enter queue · ctrl+s now · esc stops")
     : renaming
     ? compactHints ? "enter save · esc" : "enter saves the name · esc cancels"
     : secret
@@ -3672,8 +3678,8 @@ async function send() {
       // or the provider has stopped answering.
       if (event.type === "quiet") {
         status = selection.provider.local
-          ? "no output from the local model for " + ago(event.ms) + " - reading a long prompt on the CPU can take minutes. Esc twice stops"
-          : "no reply from " + selection.provider.label + " for " + ago(event.ms) + " - it may be busy, or thinking without showing it. Esc twice stops; it is given up on after 5m"
+          ? "no output from the local model for " + ago(event.ms) + " - reading a long prompt on the CPU can take minutes. Esc stops"
+          : "no reply from " + selection.provider.label + " for " + ago(event.ms) + " - it may be busy, or thinking without showing it. Esc stops; it is given up on after 5m"
         providerNote = true
         render()
         continue
@@ -3810,7 +3816,6 @@ async function send() {
     if (messages.at(-1)?.stopped) transcript.push({ kind: "tool", text: "stopped", state: "failed" })
     else transcript.push({ kind: "worked", text: "worked for " + sessions.workedFor(Date.now() - turnStarted) + " · " + selection.provider.label + " " + selection.model.label })
     streaming = false
-    stopArmedUntil = 0
     stopSpinner()
     turn = undefined
     edits.commit(process.cwd())
@@ -4737,7 +4742,7 @@ process.stdin.on("data", (chunk) => {
     // which is the difference between a popup and a panel.
     if (dialog) {
       const height = Dialogs.dialogHeight(dialog, size().rows)
-      if (pressed.type === "escape") { closeDialog(); render(); continue }
+      if (pressed.type === "escape") { escapeUsedAt = Date.now(); closeDialog(); render(); continue }
       if (pressed.type === "up") { dialog = Dialogs.move(dialog, -1); render(); continue }
       if (pressed.type === "down") { dialog = Dialogs.move(dialog, 1); render(); continue }
       if (pressed.type === "wheelup") { dialog = Dialogs.move(dialog, -3); render(); continue }
@@ -4843,7 +4848,7 @@ process.stdin.on("data", (chunk) => {
     if (palette) {
       if (pressed.type === "up") { paletteIndex = Math.max(0, paletteIndex - 1); dirty = true; continue }
       if (pressed.type === "down") { paletteIndex = Math.min(palette.length - 1, paletteIndex + 1); dirty = true; continue }
-      if (pressed.type === "escape") { palette = undefined; render(); continue }
+      if (pressed.type === "escape") { escapeUsedAt = Date.now(); palette = undefined; render(); continue }
       if (pressed.type === "wheelup") { paletteIndex = Math.max(0, paletteIndex - 1); dirty = true; continue }
       if (pressed.type === "wheeldown") { paletteIndex = Math.min(palette.length - 1, paletteIndex + 1); dirty = true; continue }
       if (pressed.type === "pageup") { paletteIndex = Math.max(0, paletteIndex - 8); dirty = true; continue }
@@ -4884,17 +4889,17 @@ process.stdin.on("data", (chunk) => {
         break
       }
       case "escape":
+        // The second press of a double Escape: the first already did what was meant.
+        if (Date.now() - escapeUsedAt < ESCAPE_SETTLE_MS) break
         if (secret) { secret = undefined; input = ""; cursor = 0; anchor = undefined; status = "cancelled"; dirty = true; break }
         if (renaming) { renaming = undefined; input = ""; cursor = 0; anchor = undefined; status = "not renamed"; dirty = true; break }
         if (anchor !== undefined) { anchor = undefined; dragged = false; dirty = true; break }
         if (input && !streaming) { historyIndex = -1; historyDraft = ""; applyComposer({ text: "", cursor: 0 }, true); dirty = true }
         else if (streaming) {
-          if (Date.now() < stopArmedUntil) {
-            stopArmedUntil = 0
-            turn?.abort()
-            subagents.stopAll()
-            status = "stopped"
-          } else stopArmedUntil = Date.now() + 2000
+          escapeUsedAt = Date.now()
+          turn?.abort()
+          subagents.stopAll()
+          status = "stopped"
           dirty = true
         }
         break
@@ -5036,10 +5041,10 @@ process.stdin.on("data", (chunk) => {
         }
         if (pressed.value === "l") { applyComposer(selectAll(composerState())); dirty = true }
         if (pressed.value === "w") {
-          const before = input.slice(0, cursor)
-          const trimmed = before.replace(/\s*\S+\s*$/, "")
-          input = trimmed + input.slice(cursor)
-          cursor = trimmed.length
+          // The word before the caret and the spaces after it, as a shell does: "alpha beta gamma" leaves
+          // "alpha beta ", so the next word typed is not run into the last. Ctrl+Z brings it back.
+          const kept = input.slice(0, cursor).replace(/\S+\s*$/, "")
+          applyComposer({ text: kept + input.slice(cursor), cursor: kept.length }, true)
           dirty = true
           refreshPalette()
         }

@@ -36,7 +36,7 @@ for (const [cols, rows] of [[80, 24], [60, 18], [44, 14]]) {
     await delay(800); fits("home")
     t.write("/mo"); await delay(500); fits("the / list"); t.write("\x15"); await delay(200)
     t.write("find the notes\r"); await done("answer"); await delay(300); fits("an answer with a tool row")
-    t.write("a long one\r"); await delay(600); await t.until(() => !/esc twice/.test(screen().join("\n")), 10000, "long answer"); await delay(300)
+    t.write("a long one\r"); await delay(600); await t.until(() => !/esc to stop|esc stops/.test(screen().join("\n")), 10000, "long answer"); await delay(300)
     t.write("\x1b[5~"); await delay(400); fits("scrolled up")
     check(`${tag} scrolled up: the jump pill shows`, /Jump to bottom|ctrl\+end/.test(screen().join("\n")))
     t.write("\x1b[1;5F"); await delay(300)

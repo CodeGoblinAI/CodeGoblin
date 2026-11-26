@@ -35,7 +35,16 @@ export function keepClipboard() {
   const run = (script) => execFileSync("powershell.exe", ["-NoProfile", "-STA", "-Command", script], { encoding: "utf8" }).trim()
   const kept = run(`Add-Type -AssemblyName System.Windows.Forms; $i=[Windows.Forms.Clipboard]::GetImage(); if ($i) { $i.Save('${scratch}\\clip.png'); 'image' } elseif ([Windows.Forms.Clipboard]::ContainsText()) { [IO.File]::WriteAllText('${scratch}\\clip.txt',[Windows.Forms.Clipboard]::GetText()); 'text' } else { 'empty' }`)
   console.log("clipboard kept:", kept)
-  return () => run(`Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $done = 'could not put it back - it is in ${scratch}'; for ($n = 0; $n -lt 40; $n++) { try { if (Test-Path '${scratch}\\clip.png') { [Windows.Forms.Clipboard]::SetImage([Drawing.Image]::FromFile('${scratch}\\clip.png')); $done = 'image back' } elseif (Test-Path '${scratch}\\clip.txt') { [Windows.Forms.Clipboard]::SetText([IO.File]::ReadAllText('${scratch}\\clip.txt')); $done = 'text back' } else { [Windows.Forms.Clipboard]::Clear(); $done = 'was empty' }; break } catch { Start-Sleep -Milliseconds 500 } }; $done`)
+  // Text gets a second way back: Set-Clipboard, from a fresh process, once the first has given up. Twice the
+  // Forms call failed for its whole twenty seconds and the text had to be put back by hand.
+  const second = () => fs.existsSync(path.join(scratch, "clip.txt"))
+    ? run(`for ($n = 0; $n -lt 10; $n++) { try { Set-Clipboard -Value ([IO.File]::ReadAllText('${scratch}\\clip.txt')) -ErrorAction Stop; 'text back (second try)'; return } catch { Start-Sleep -Seconds 1 } }; 'could not put it back - it is in ${scratch}'`)
+    : undefined
+  return () => {
+    const said = first()
+    return /could not/.test(said) ? second() ?? said : said
+  }
+  function first() { return run(`Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $done = 'could not put it back - it is in ${scratch}'; for ($n = 0; $n -lt 40; $n++) { try { if (Test-Path '${scratch}\\clip.png') { [Windows.Forms.Clipboard]::SetImage([Drawing.Image]::FromFile('${scratch}\\clip.png')); $done = 'image back' } elseif (Test-Path '${scratch}\\clip.txt') { [Windows.Forms.Clipboard]::SetText([IO.File]::ReadAllText('${scratch}\\clip.txt')); $done = 'text back' } else { [Windows.Forms.Clipboard]::Clear(); $done = 'was empty' }; break } catch { Start-Sleep -Milliseconds 500 } }; $done`) }
 }
 
 /** A model that answers by `reply(sentBody, n)`: returns { text } or { tool: name, args } or { tools: [{name,args}] }. */

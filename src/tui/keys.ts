@@ -33,6 +33,8 @@ export type Key =
   | { type: "paste"; value: string }
   | { type: "escape" }
   | { type: "ctrl"; value: string }
+  /** Alt with a key: the terminal sends Escape and the key together. Nothing uses one yet; it must not type. */
+  | { type: "alt"; value: string }
   /** A function key. Only F2 is read: it cycles recent models, as in the fork. */
   | { type: "fn"; n: number; shift?: boolean }
 
@@ -125,6 +127,13 @@ export function parseKeys(input: string): Key[] {
       if (next === "\r" || next === "\n") {
         keys.push({ type: "newline" })
         i += next === "\r" && input[i + 2] === "\n" ? 3 : 2
+        continue
+      }
+      // Alt+letter arrives as Escape and the letter in one piece; a real Escape press arrives alone. Read as
+      // Escape-then-letter it emptied the box and typed the letter.
+      if (next !== undefined && next !== "[" && next !== "O" && next.charCodeAt(0) >= 32 && next.charCodeAt(0) < 127) {
+        keys.push({ type: "alt", value: next })
+        i += 2
         continue
       }
       if (next !== "[" && next !== "O") {

@@ -1654,7 +1654,8 @@ function openSettingsDialog(startSection = "General") {
   ]) {
     const models = modelOptions.filter((option) => option.kind === kind)
     if (!models.length) { row(section, "No " + word + " models", "None are in the model list yet. Connect a provider that has them.", el("span")); continue }
-    const model = models.find((option) => option.value === shownModel[kind]) || models.find((option) => option.value === currentModel) || models.find((option) => option.ready) || models[0]
+    // Nothing picked or connected: open on a model that has settings to show, not one with none.
+    const model = models.find((option) => option.value === shownModel[kind]) || models.find((option) => option.value === currentModel) || models.find((option) => option.ready) || models.find((option) => (option.settings || []).length) || models[0]
     shownModel[kind] = model.value
     choice(section, "Model", "Whose settings show below. Each " + word + " model keeps its own.", models.map((option) => [option.value, option.label + (option.ready ? "" : " (not connected)")]), model.value, (value) => { shownModel[kind] = value; rebuild() })
     const selected = model.value === currentModel

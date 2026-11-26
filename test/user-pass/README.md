@@ -53,9 +53,22 @@ Shawn's name for it: press every key and button a person presses without thinkin
 holds - the text kept, what the model was sent, which conversation is on screen - not only that nothing
 threw. `pass-web-mash.mjs` does the web app (typing every character, editing keys and undo, the clipboard,
 / and @ mid-sentence, Enter and Send mashed, Escape, conversations clicked fast, dialogs, pickers, the
-terminal, Up for history, dropped files, a narrow window, a reload). `pass-browser-keys.mjs [scale]` does
-the browser panel; run it at 1 and 1.25. Both use the Windows clipboard and put back what was on it
-(`keepClipboard` in `harness.mjs`), so run them while you are not copying anything.
+terminal, Up for history, dropped files, a narrow window, a reload). `pass-tui-mash.mjs` does the terminal
+app (every character, Alt+Enter, editing keys and Ctrl+Z, Esc and Ctrl+C on a draft, a long paste, / in a
+sentence, Tab, Enter mashed, history, one Esc to stop and a double Esc that only closes a list, typing while
+an answer runs, function, Alt and spare Ctrl keys, the window resized over and over, clicks and the wheel
+everywhere). `pass-browser-keys.mjs [scale]` does the browser panel; run it at 1 and 1.25. They use the
+Windows clipboard and put back what was on it (`keepClipboard` in `harness.mjs`), so run them while you are
+not copying anything.
+
+## Generated media
+
+`fake-media.mjs` stands in for the media providers (Tripo tasks, xAI video jobs, OpenAI images) and makes a
+small GLB; `fake-media-preload.ts`, given to Bun with `bunArgs: MEDIA_PRELOAD`, sends every media host's
+requests to it, so the real generators run and nothing reaches a provider. `pass-media-web.mjs` (a 3D model
+you can turn, a video that plays, a picture; each back after a reload and told to the next model; Settings >
+Video; a broken model; a narrow window; the page's security policy) and `pass-media-tui.mjs` use it.
+`pass-local-servers-web.mjs` has a fake server stand in for Ollama.
 
 ## Background jobs
 

@@ -44,7 +44,7 @@ async function settle(t, ms = 90000) {
   let quiet = 0
   while (Date.now() < end && quiet < 4) {
     if (/Allow once/.test(frame(t))) { asked++; t.write("\x1b"); await delay(600); continue }
-    quiet = /esc twice|esc again|esc esc stop/.test(frame(t)) ? 0 : quiet + 1; await delay(400)
+    quiet = /esc to stop|esc stops|esc stop/.test(frame(t)) ? 0 : quiet + 1; await delay(400)
   }
   if (quiet < 4) throw new Error("turn did not finish\n" + frame(t).slice(-1500))
 }

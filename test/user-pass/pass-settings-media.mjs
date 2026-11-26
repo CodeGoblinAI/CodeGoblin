@@ -26,7 +26,9 @@ try {
   // Change a setting on one voice model, look at another, and see each keeps its own.
   await tab("Audio").click(); await page.waitForTimeout(300)
   const picker = rowOf("Model").first().locator("select")
-  const voiceModels = await picker.locator("option").evaluateAll((options) => options.map((option) => option.value))
+  // ElevenLabs' voices take settings; Google's Cloud TTS ones, listed with them, take none.
+  const voiceModels = (await picker.locator("option").evaluateAll((options) => options.map((option) => option.value))).filter((value) => /elevenlabs/.test(value))
+  check("Audio: with nothing connected it opens on a voice that has settings", /elevenlabs/.test(await picker.inputValue()), await picker.inputValue())
   const format = () => rowOf("Audio format").locator("select")
   const values = await format().locator("option").evaluateAll((options) => options.map((option) => option.value))
   const wanted = values.find((value) => value !== "default")

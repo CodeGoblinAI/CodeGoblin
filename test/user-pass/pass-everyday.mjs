@@ -40,14 +40,11 @@ try {
   t.write("\x1b[Z"); await delay(300); t.write("\x1b[Z"); await delay(400)
 
   // --- 1. Esc and the draft ---
-  await type(t, "slow answer please"); t.write("\r"); await waitFor(t, /esc twice stops|enter queue/, 5000)
+  await type(t, "slow answer please"); t.write("\r"); await waitFor(t, /esc stops|enter queue/, 5000)
   await type(t, "the correction I was writing"); await delay(200)
-  t.write("\x1b"); await delay(400)
-  // Read by waiting: a frame caught half drawn has no box in it.
-  check("Esc while an answer runs arms the stop", await waitFor(t, /press esc again to stop/, 2500), screenOf(t).split("\n").filter((l) => /esc/.test(l)).slice(-2).join(" | "))
-  check("and leaves what is typed in the box", await waitFor(t, /\| the correction I was writing/, 2500), boxOf(t))
-  t.write("\x1b"); await delay(1500)
-  check("a second Esc stops the answer, and the draft is still there", /stopped/.test(screenOf(t)) && /the correction I was writing/.test(boxOf(t)) && !/the slow answer/.test(screenOf(t)), boxOf(t))
+  // One Esc stops it, as in the web app; the second press of a habitual double Esc does nothing.
+  t.write("\x1b"); await delay(150); t.write("\x1b"); await delay(1500)
+  check("one Esc stops the answer, and a quick second one leaves the draft in the box", /stopped/.test(screenOf(t)) && /the correction I was writing/.test(boxOf(t)) && !/the slow answer/.test(screenOf(t)), boxOf(t))
   t.write("\x1b"); await delay(300)
   check("with nothing running, Esc clears the box as before", !/the correction/.test(boxOf(t)), boxOf(t))
 
