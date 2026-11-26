@@ -1000,7 +1000,19 @@ let askingHit: { firstRow: number; colFrom: number; colTo: number; count: number
 /** Draws the screen. An error in the drawing itself ends the app (see crash.ts): the next redraw would only throw it again. */
 function render() {
   if (!started) return
+  if (renderTimer) { clearTimeout(renderTimer); renderTimer = undefined }
   try { draw() } catch (error) { unexpected("drawing the screen", error, true) }
+}
+
+/**
+ * Streamed text redraws at most every 33 ms, every 200 ms once the answer is long. Drawing the whole screen
+ * on every piece that arrived made a long answer cost time growing with its square: a 300 KB answer kept the
+ * app busy for over twenty seconds, keys and all.
+ */
+let renderTimer: ReturnType<typeof setTimeout> | undefined
+function renderSoon(long: boolean) {
+  if (renderTimer) return
+  renderTimer = setTimeout(() => { renderTimer = undefined; render() }, long ? 200 : 33)
 }
 
 function draw() {
@@ -3797,7 +3809,8 @@ async function send() {
           if (shown.lines.length) row.detail = shown.lines
         }
       }
-      render()
+      if (event.type === "text" || event.type === "thinking") renderSoon((stepAnswer?.text.length ?? 0) > 50_000)
+      else render()
     }
   } catch (error) {
     // Stopping is not a failure, and the runtime word for it is not one

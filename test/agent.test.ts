@@ -1013,3 +1013,50 @@ test("what a provider attaches to a tool call goes back to it with the call", as
   // A call that came with nothing extra goes back with nothing extra.
   expect(sent[0].messages.every((message: any) => !message.tool_calls?.some((call: any) => "extra_content" in call))).toBe(true)
 })
+
+describe("what a provider does that it should not", () => {
+  const textOf = (events: AgentEvent[]) => events.filter((event) => event.type === "text").map((event: any) => event.delta).join("")
+
+  test("a content filter that blocks the whole answer is named, not called empty", async () => {
+    serve(() => stream({ choices: [{ delta: {}, finish_reason: "content_filter" }] }))
+    const said = textOf(await collect(1))
+    expect(said).toBe("(Test's content filter blocked this answer, so nothing came back. Rephrase it, or try another model.)")
+  })
+
+  test("one that cuts an answer off keeps what came and says where it stopped", async () => {
+    serve(() => stream({ choices: [{ delta: { content: "Sure, here" } }] }, { choices: [{ delta: {}, finish_reason: "content_filter" }] }))
+    expect(textOf(await collect(1))).toBe("Sure, here\n\n[Test's content filter stopped this answer here.]")
+  })
+
+  test("a refusal sent on its own field is the answer", async () => {
+    serve(() => stream({ choices: [{ delta: { refusal: "I can't help with that." } }] }))
+    expect(textOf(await collect(1))).toBe("I can't help with that.")
+  })
+
+  test("a tool that does not exist is not asked about, and the model is told", async () => {
+    let asked = false
+    const sent: any[] = []
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)))
+      return sent.length === 1 ? stream({ choices: [{ delta: { tool_calls: [{ index: 0, id: "x1", function: { name: "launch_rockets", arguments: "{}" } }] } }] }) : answers("ok")
+    }) as typeof fetch
+    const { Permissions } = await import("../src/core/permission")
+    const permissions = new Permissions(async () => { asked = true; return "once" })
+    for await (const _ of runAgent({ provider, modelId: "test-model", apiKey: "k", messages: [{ role: "user", content: "go" }], root: process.cwd(), maxTurns: 3, permissions })) {}
+    expect(asked).toBe(false)
+    expect(sent[1].messages.find((message: any) => message.role === "tool").content).toMatch(/^error: there is no tool called launch_rockets\. Nothing was run\./)
+  })
+
+  test("a connection dropped mid-answer is said in words, after what arrived", async () => {
+    globalThis.fetch = (async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify({ choices: [{ delta: { content: "The first part" } }] }) + "\n\n"))
+        // Later, as a real drop is: erroring at once throws away what was already queued.
+        setTimeout(() => controller.error(new Error("The socket connection was closed unexpectedly. For more information, pass `verbose: true`")), 20)
+      },
+    }), { status: 200 })) as typeof fetch
+    let failure = ""
+    try { await collect(1) } catch (error) { failure = (error as Error).message }
+    expect(failure).toBe("The connection to Test dropped part way through the answer; what arrived is above. Ask again, or say \"continue\".")
+  })
+})

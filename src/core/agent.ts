@@ -539,6 +539,8 @@ async function* runTurns(input: {
     let text = ""
     let reasoning = ""
     let outputLimited = false
+    // The provider's own filter stopped the answer (finish_reason content_filter): said, not shown as empty.
+    let filtered = false
     const calls = new Map<number, ToolCall>()
     if (input.provider.cli) {
       for await (const event of (input.completion ?? cliCompletion)({
@@ -626,7 +628,16 @@ async function* runTurns(input: {
     let counted: StreamUsage | undefined
 
     for (;;) {
-      const { done, value } = yield* patiently(reader.read(), () => { void reader.cancel().catch(() => {}) }, input.provider.label, { endless: Boolean(input.provider.local) })
+      let read: Awaited<ReturnType<typeof reader.read>>
+      try {
+        read = yield* patiently(reader.read(), () => { void reader.cancel().catch(() => {}) }, input.provider.label, { endless: Boolean(input.provider.local) })
+      } catch (error) {
+        // The connection dropped mid-answer. Bun's own words ("The socket connection was closed unexpectedly.
+        // For more information, pass `verbose: true`...") meant nothing to the person reading them.
+        if (input.signal?.aborted || !/socket|connection|ECONNRESET|closed|reset|network|terminated/i.test(String((error as Error)?.message ?? error))) throw error
+        throw new Error(`The connection to ${input.provider.label} dropped part way through the answer${text.trim() ? "; what arrived is above" : ""}. Ask again, or say "continue".`, { cause: error })
+      }
+      const { done, value } = read
       if (done) break
       buffer += decoder.decode(value, { stream: true })
       const lines = buffer.split("\n")
@@ -671,6 +682,7 @@ async function* runTurns(input: {
 
         const delta = chunk?.choices?.[0]?.delta
         if (chunk?.choices?.[0]?.finish_reason === "length") outputLimited = true
+        if (chunk?.choices?.[0]?.finish_reason === "content_filter") filtered = true
 
         // Reasoning models stream their thinking on a separate field. The
         // name is not standardised, so accept the variants seen in the wild.
@@ -684,6 +696,12 @@ async function* runTurns(input: {
           text += delta.content
           partial = text
           yield { type: "text", delta: delta.content }
+        }
+        // A refusal some providers send on a field of its own ("I can't help with that"): it is the answer.
+        if (typeof delta?.refusal === "string" && delta.refusal) {
+          text += delta.refusal
+          partial = text
+          yield { type: "text", delta: delta.refusal }
         }
 
         for (const part of delta?.tool_calls ?? []) {
@@ -707,6 +725,14 @@ async function* runTurns(input: {
       yield { type: "output_limit" }
       yield { type: "turn_end" }
       return
+    }
+
+    if (filtered) {
+      const note = text.trim()
+        ? String.fromCharCode(10, 10) + "[" + input.provider.label + "'s content filter stopped this answer here.]"
+        : "(" + input.provider.label + "'s content filter blocked this answer, so nothing came back. Rephrase it, or try another model.)"
+      text += note
+      yield { type: "text", delta: note }
     }
 
     if (calls.size === 0) {
@@ -771,6 +797,14 @@ async function* runTurns(input: {
       // result when it is refused. The verdict carries its reason, so a call
       // stopped by a rule in codegoblin.jsonc says which rule rather than
       // telling the model the user refused something they were never asked.
+      // A tool that does not exist is not asked about: the person was shown "Allow launch_rockets?" and the
+      // turn waited on an answer to a question about nothing.
+      const exists = TOOL_SCHEMA.some((tool) => tool.function.name === call.name) || call.name === "question" || call.name === "task" || call.name === "task_result" ||
+        Boolean(input.extraTools?.has(call.name)) || Boolean(input.subagents?.has(call.name))
+      if (!exists) {
+        decided.push({ call, args, allowed: true, invalid: `error: there is no tool called ${call.name.slice(0, 80)}. Nothing was run. Use one of the tools you were given.` })
+        continue
+      }
       const verdict = input.permissions && usable(call.name) ? await input.permissions.decide(call.name, call.args, input.root) : undefined
       if (!verdict || verdict.allowed) decided.push({ call, args, allowed: true })
       else decided.push({ call, args, allowed: false, refusal: verdict })

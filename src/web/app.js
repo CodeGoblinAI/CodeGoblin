@@ -3083,6 +3083,26 @@ async function submit() {
 
   let body = null
   let raw = ""
+  // An answer is drawn at most once a frame, four times a second once it is long. Re-rendering the whole
+  // answer as markdown on every piece that arrived made a long one cost time growing with its square: a
+  // 300 KB answer kept the page busy for over twenty seconds. The pending draw keeps its own element, so an
+  // answer that ends while one is waiting is still drawn in full.
+  let drawing = null
+  let drawTimer = 0
+  const drawNow = () => {
+    clearTimeout(drawTimer); drawTimer = 0
+    if (!drawing) return
+    const { el, text } = drawing
+    drawing = null
+    const stick = atBottom()
+    el.innerHTML = markdown(text)
+    if (stick) scrollDown()
+  }
+  const drawSoon = (el, text) => {
+    if (drawing && drawing.el !== el) drawNow()
+    drawing = { el, text }
+    if (!drawTimer) drawTimer = setTimeout(drawNow, text.length > 50000 ? 250 : 16)
+  }
   let thinking = null
   let thinkingRaw = ""
   // This step's reasoning box, kept once the answer starts: a sliver of
@@ -3183,7 +3203,7 @@ async function submit() {
           thinking = null
           if (!body) { raw = ""; body = turn("agent", "") }
           raw += event.delta
-          body.innerHTML = markdown(raw)
+          drawSoon(body, raw)
           if (stick) scrollDown()
         }
         if (event.type === "subagent_start") {
@@ -3365,6 +3385,7 @@ async function submit() {
     setTimeout(refreshSessions, 1000)
   }
 
+  drawNow()
   foldThinking(stepThinking)
   stopRequested = false
   setBusy(false)
