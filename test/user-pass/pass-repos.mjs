@@ -22,6 +22,7 @@ const project = tempDir("cg-repos-project-")
   try {
     t.write("how does Hello-World greet?\r")
     await t.until((s) => /allow repo_clone: octocat\/Hello-World\?/.test(s), 10000, "clone asks")
+    await delay(800)
     check("TUI: repo_clone asks, naming the repository", true)
     t.write("\r")
     await t.until((s) => /Read it\./.test(s), 60000, "done")

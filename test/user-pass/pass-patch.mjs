@@ -27,6 +27,7 @@ const env = { CODEGOBLIN_LOCAL_MODEL: "gpt-5.2-codex-fixture" }
     t.write("\x1b[Z"); await delay(300) // approve for me
     t.write("tidy the greeting\r")
     await t.until((s) => /allow apply_patch: deletes or moves files: app\.py, old\.txt\?/.test(s), 10000, "delete asks")
+    await delay(800)
     check("TUI: a Codex-family model is offered apply_patch", offered.includes("apply_patch"), offered.join(","))
     check("TUI: in approve mode, a patch that deletes still asks and names the files", true)
     t.write("\r")

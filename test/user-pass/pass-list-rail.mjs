@@ -41,7 +41,7 @@ try {
 
   // The side panel lists what the conversation changed.
   await key(t, "write the notes\r", 0)
-  await t.until(() => /Allow once/.test(screen(t)), 10000, "approval"); await key(t, "\r", 1800); show("rail", t)
+  await t.until(() => /Allow once/.test(screen(t)), 10000, "approval"); await delay(800); await key(t, "\r", 1800); show("rail", t)
   const rail = screen(t).split("\n").map((line) => line.slice(-36))
   check("the side panel lists the changed file with its line count", rail.some((line) => /changed files/.test(line)) && rail.some((line) => /notes\.md\s+\+4/.test(line)), rail.filter((line) => /changed|notes/.test(line)).join(" | "))
   t.kill()

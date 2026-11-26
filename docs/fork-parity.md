@@ -41,6 +41,23 @@ Pictures and video: Nano Banana, Nano Banana 2, 2.1 and Pro, Gemini Omni 1.2 Fla
 | Conversation share links | The fork could publish a conversation | Decide whether wanted |
 | Plan enter/exit tools | The fork's model could switch plan mode itself | CG-Next's plan mode is the person's switch; leave |
 
+## The fork's checks and bots (looked for 2026-11-26)
+
+The fork's own repository kept typecheck, test, native-test, Nix and Storybook workflows; the bots people remember
+were OpenCode's, deleted when it was forked (in its history: `review.yml`, `guidelines-check.yml`,
+`docs-update.yml`, `duplicate-issues.yml`, `triage.yml`, `pr-title.yml`, `pr-standards.yml`, stale/close and
+recap jobs, `opencode.yml` - the `/oc` GitHub agent). They ran OpenCode itself with OpenCode's keys.
+
+| What | Now in CG-Next |
+|---|---|
+| Typecheck, tests, build, install check on three systems | `test.yml` |
+| Known vulnerabilities in dependencies | `bun audit --audit-level=high` in `test.yml` (2026-11-26) |
+| Developer prompt commands (`/rmslop`, `/spellcheck`, `/learn`, `/commit`, dependency report) | `.codegoblin/command/` in this repository, for working on CG-Next; not shipped |
+| The "shouldn't happen" cases: no internet, provider errors, filters and refusals, broken streams | `pass-faults.mjs` (the fault bot) |
+| Mashing keys and clicks, and a seeded monkey | `pass-web-mash`, `pass-tui-mash`, `pass-work-mash-*`, `pass-monkey` |
+| An AI review of a pull request on `/review` | Not yet - needs `codegoblin run` to read a diff piped to it, and an API key as a repository secret (a cheap model costs cents a review). Shawn to decide |
+| PR title and standards checks, duplicate-issue and triage bots, stale jobs | Not needed until the public repository has outside contributors |
+
 ## Where CG-Next already goes further
 
 Video generation, the 3D viewer, media kept in conversations, the llama.cpp engine installer, Ollama and LM

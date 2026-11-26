@@ -17,6 +17,7 @@ try {
   await t.until((s) => /allow shell: git push origin main/.test(s), 10000, "first prompt")
   const box = t.screen().split("\n").filter((l) => /Allow|Reject|Never|allow shell/.test(l)).slice(-5).join("\n")
   check("TUI: the prompt offers Never for this session, naming what it covers", /Never for this session/.test(box) && /refuse "git push" without asking/.test(box), box)
+  await delay(800)
   t.write("\x1b[B\x1b[B\x1b[B\r")
   await t.until((s) => /Not pushing:/.test(s), 10000, "answer")
   await delay(500)

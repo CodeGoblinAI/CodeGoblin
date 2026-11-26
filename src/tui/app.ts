@@ -4847,10 +4847,18 @@ process.stdin.on("data", (chunk) => {
     }
 
     if (pending && !input && !palette && !(pressed.type === "char" && pressed.value === "/")) {
-      if (draftAside && Date.now() - pendingSince < PENDING_GRACE_MS) {
-        if (pressed.type === "char") { draftAside.text += pressed.value; draftAside.cursor = draftAside.text.length }
-        continue
+      // Letters typed while a question waits are kept for after it, as they are in the moment it appears; they
+      // used to vanish. The status line says what is being kept, and Backspace takes a letter off it.
+      if (pressed.type === "char" || (pressed.type === "backspace" && draftAside?.text)) {
+        draftAside ??= { text: "", cursor: 0 }
+        draftAside.text = pressed.type === "char" ? draftAside.text + pressed.value : draftAside.text.slice(0, -1)
+        draftAside.cursor = draftAside.text.length
+        status = draftAside.text ? "kept for after this question: " + draftAside.text.slice(-50) : ""
+        render(); continue
       }
+      // A question that has only just appeared is not answered by a key meant for what was there before - the
+      // second Enter of a double Enter approved the next command, unseen. Escape (Reject) is always safe.
+      if (Date.now() - pendingSince < PENDING_GRACE_MS && pressed.type !== "escape") continue
       if (pressed.type === "up") { pendingChoice = Math.max(0, pendingChoice - 1); render(); continue }
       const choices = decisionsFor(pending.tool)
       if (pressed.type === "down") { pendingChoice = Math.min(choices.length - 1, pendingChoice + 1); render(); continue }

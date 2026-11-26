@@ -31,6 +31,7 @@ try {
   t.write("start the server\r")
   check("the approval says the command will keep running", await waitFor(t, /bun server\.js\s+\(kept running in the background\)/) && /Allow once/.test(screenOf(t)), screenOf(t).split("\n").filter((l) => /server|Allow/.test(l)).join(" | "))
   show("approval", t)
+  await delay(800)
   t.write("\r")
   check("the answer arrives once the server says it is ready", await waitFor(t, /The server is up on port 4000/, 20000))
   show("answer", t)
@@ -56,7 +57,7 @@ try {
   check("the status bar no longer says a job is running", !/job running\]/.test(screenOf(t)), screenOf(t).split("\n").slice(-3).join(" | "))
 
   // Quitting ends what is still running.
-  t.write("start it again\r"); await waitFor(t, /Allow once/); t.write("\r")
+  t.write("start it again\r"); await waitFor(t, /Allow once/); await delay(800); t.write("\r")
   await waitFor(t, /\[1 job running\]/, 20000); await delay(500)
   const second = pids()[1]
   check("a second job runs", second > 0 && alive(second), String(second))

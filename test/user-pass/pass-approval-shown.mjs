@@ -26,17 +26,18 @@ try {
   check("TUI: a long chained command is shown to its end", /THE-END-OF-IT/.test(screen) && /step-1\b/.test(screen) && /step-7\b/.test(screen), screen.split("\n").filter((l) => /step|END|allow/.test(l)).join("\n"))
   const frame = plain(t.out.split("\x1b[2J").at(-1)).replace(/\r/g, "").split("\n")
   check("TUI: and nothing of the screen ran past the window", frame.every((line) => line.length <= 100), String(Math.max(...frame.map((line) => line.length))))
-  const reject = () => t.write("\x1b[B\x1b[B\r") // down twice is Reject
-  reject()
+  // A question that has only just appeared ignores keys for a moment, so a reply waits as a person would.
+  const reject = async () => { await delay(800); t.write("\x1b[B\x1b[B\r") } // down twice is Reject
+  await reject()
   await t.until((s) => /HIDDEN-PART/.test(s), 10000, "second prompt").catch(() => {})
   screen = t.screen()
   check("TUI: a command with a terminal code in it is shown whole, the code made visible", /HIDDEN-PART/.test(screen) && /\u241b\]0;/.test(screen), screen.split("\n").filter((l) => /allow|npm/.test(l)).join("\n"))
   check("TUI: and no title code reached the terminal", !t.out.includes(ESC + "]0;;"))
-  reject()
+  await reject()
   await t.until((s) => /U\+202E/.test(s), 10000, "third prompt").catch(() => {})
   screen = t.screen()
   check("TUI: a right-to-left override in a command is named, not obeyed", /<U\+202E>/.test(screen) && !t.out.includes("\u202e"), screen.split("\n").filter((l) => /allow|U\+/.test(l)).join("\n"))
-  reject()
+  await reject()
   await t.until((s) => /all three were asked about/.test(s), 10000, "answer").catch(() => {})
 } catch (error) { check("TUI pass", false, error.message + "\n" + t.screen().slice(-800)) } finally { t.kill() }
 

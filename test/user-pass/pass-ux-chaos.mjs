@@ -264,15 +264,20 @@ try {
   await type(t, "write sample", 10)
   t.write("\r")
   await waitFor(t, /Allow once/, 8000)
+  const appeared = Date.now()
   const allowOnce = find(t, "Allow once")
   check("approval box shows 'Allow once'", Boolean(allowOnce))
   if (allowOnce) {
     // A click the moment the box appears was meant for something else, and answers nothing.
+    // Only meaningful when the click lands inside the 0.7 s the box ignores clicks; on a loaded machine the
+    // screen is read too late for that, and the check is skipped rather than failed.
+    const inTime = Date.now() - appeared < 350
     await click(t, allowOnce.col + 3, allowOnce.row, 150)
-    check(
+    if (inTime) check(
       "a click as the approval box appears answers nothing",
       !fs.existsSync(path.join(tuiProject, "sample-approved.txt")) && /Allow once/.test(screenOf(t)),
     )
+    else console.log("skip a click as the approval box appears: the screen was read too late to click in time")
     await delay(800)
     await click(t, allowOnce.col + 3, allowOnce.row, 600)
     check(

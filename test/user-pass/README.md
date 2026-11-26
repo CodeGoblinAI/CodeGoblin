@@ -67,6 +67,20 @@ alive, nothing broke, nothing empty was sent and a plain message still reaches t
 anything real: no tools from the fake model, nothing typed starting with `!` or `/` except harmless commands,
 no terminal, browser, project switcher or Settings, Claude/Codex/Cursor CLIs off the PATH, no local model files.
 
+`pass-work-mash-web.mjs` and `pass-work-mash-tui.mjs` mash where the work happens - approvals clicked twice or
+answered two ways at once, Enter pressed as one appears, letters typed while one waits, Escape, undo and redo in
+a burst, planning on - and judge by the files on disk: each approved command ran once (they append to a log),
+nothing refused ran, undo puts files back.
+
+## Things that are not supposed to happen
+
+`pass-faults.mjs [fault,...]` is the fault bot. `fake-faults.mjs` is a provider that goes wrong on cue - a
+refused key, no credit, 429, 500, a gateway's HTML page, a connection dropped mid-answer, an error inside the
+stream, a content filter, a refusal, an empty answer, a broken line, broken and unknown tool calls, a 300 KB
+answer, thinking with no answer - and each must leave both apps saying something readable, keeping the
+question, and answering the next message. It also starts both apps with the provider gone, and the web app
+with no internet (every outside request to a dead proxy).
+
 ## The whole suite
 
 Run every pass one at a time (they share the machine; under load a few fail on timing alone). On Windows the

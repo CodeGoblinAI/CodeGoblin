@@ -32,7 +32,7 @@ const mouse = (t, kind, col, row) => t.write(`\x1b[<${kind === "drag" ? 32 : 0};
 // Another program can hold the Windows clipboard open for a moment ("Requested Clipboard operation did not
 // succeed"); both directions retry for a few seconds instead of failing the pass or hanging it.
 const retried = (run, fallback) => { for (let n = 0; n < 12; n++) { try { return run() } catch { execFileSync("powershell.exe", ["-NoProfile", "-Command", "Start-Sleep -Milliseconds 300"]) } } return fallback }
-const clipboard = () => (windows ? retried(() => execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-Clipboard -Raw"], { encoding: "utf8" }).replace(/\r/g, "").trimEnd(), "") : "")
+const clipboard = () => (windows ? retried(() => execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-Clipboard -Raw"], { encoding: "utf8", windowsHide: true }).replace(/\r/g, "").trimEnd(), "") : "")
 const setClipboard = (text) => { if (windows) retried(() => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Set-Clipboard -Value ([Console]::In.ReadToEnd())"], { input: text, stdio: ["pipe", "ignore", "pipe"] })) }
 // What was on it, image or text, is put back at the end by the shared helper.
 const restoreClipboard = windows ? keepClipboard() : () => "not Windows"

@@ -40,6 +40,9 @@ jobs:
       - name: Install
         run: bun install --frozen-lockfile
 
+      - name: Known vulnerabilities in dependencies
+        run: bun audit --audit-level=high
+
       - name: Typecheck
         run: bun run typecheck
 

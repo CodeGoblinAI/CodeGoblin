@@ -14,7 +14,7 @@ const rawOf = (t) => t.out.split("\x1b[2J").at(-1)
 const waitFor = async (t, pattern, ms = 15000) => { for (let waited = 0; waited < ms; waited += 200) { if (pattern.test(screenOf(t))) return true; await delay(200) } return false }
 // Another program can hold the Windows clipboard open for a moment; both directions retry instead of failing.
 const retried = (run, fallback) => { for (let n = 0; n < 12; n++) { try { return run() } catch { execFileSync("powershell.exe", ["-NoProfile", "-Command", "Start-Sleep -Milliseconds 300"]) } } return fallback }
-const clipboard = () => process.platform === "win32" ? retried(() => execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-Clipboard -Raw"], { encoding: "utf8" }).replace(/\r/g, "").trimEnd(), "") : ""
+const clipboard = () => process.platform === "win32" ? retried(() => execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-Clipboard -Raw"], { encoding: "utf8", windowsHide: true }).replace(/\r/g, "").trimEnd(), "") : ""
 /** Where a piece of text is on the screen, 1-based. */
 const find = (t, text) => { const rows = screenOf(t).split("\n"); const row = rows.findIndex((line) => line.includes(text)); return row < 0 ? undefined : { row: row + 1, col: rows[row].indexOf(text) + 1 } }
 const mouse = (t, kind, col, row) => t.write(`\x1b[<${kind === "drag" ? 32 : 0};${col};${row}${kind === "up" ? "m" : "M"}`)
@@ -61,7 +61,7 @@ try {
   if (process.platform === "win32") {
     const box = () => screenOf(t).split("\n").filter((line) => /^\s*\| /.test(line)).join(" / ")
     const pasteImage = async () => {
-      execFileSync("powershell.exe", ["-NoProfile", "-STA", "-Command", "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = New-Object System.Drawing.Bitmap 8, 8; [System.Windows.Forms.Clipboard]::SetImage($b); $b.Dispose()"])
+      execFileSync("powershell.exe", ["-NoProfile", "-STA", "-Command", "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = New-Object System.Drawing.Bitmap 8, 8; for ($n = 0; $n -lt 15; $n++) { try { [System.Windows.Forms.Clipboard]::SetImage($b); break } catch { Start-Sleep -Milliseconds 200 } }; $b.Dispose()"], { windowsHide: true })
       t.write("\x1b[200~\x1b[201~")
     }
     for (const char of "look at") { t.write(char); await delay(30) }

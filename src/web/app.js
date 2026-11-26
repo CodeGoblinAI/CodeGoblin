@@ -3414,6 +3414,11 @@ window.addEventListener("keydown", (event) => {
   }
   if (!busy || Date.now() - escapeClosedAt < 800) return
   event.preventDefault()
+  // An approval waiting: Escape answers it Reject, as in the terminal app (and Claude Code), and the model
+  // carries on knowing why; the whole answer is not thrown away.
+  const waiting = [...thread.querySelectorAll(".permission")].reverse().find((box) => box.querySelector("button.preject:not([disabled]), button:not([disabled])"))
+  const reject = waiting && [...waiting.querySelectorAll("button")].find((button) => !button.disabled && /^Reject$/.test(button.textContent.trim()))
+  if (reject) { escapeClosedAt = Date.now(); reject.click(); return }
   void stopTurn()
 }, true)
 

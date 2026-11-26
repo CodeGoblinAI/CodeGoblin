@@ -25,6 +25,7 @@ try {
   check("TUI: the question shows with its options, descriptions, and a way to type your own", /Bun \(Recommended\).*what the repo uses/.test(box) && /Type your own answer/.test(box) && /enter picks/.test(box), box)
   t.write("\x1b[B\r") // Node
   await t.until((s) => /allow websearch: "Bun 1\.4 release notes"\?/.test(s), 15000, "websearch approval")
+  await delay(800)
   check("TUI: websearch asks first and shows the query", true)
   t.write("\r") // allow once
   await t.until((s) => /DONE answer=/.test(s), 40000, "final answer")
