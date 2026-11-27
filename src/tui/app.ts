@@ -4438,7 +4438,11 @@ process.stdin.on("data", (chunk) => {
   // A held space bar repeats alone; spaces inside typed or pasted text come with other characters.
   const onlySpaces = /^ +$/.test(chunk.toString())
 
-  for (const pressed of readKeys(chunk.toString())) {
+  // While an answer runs, Esc to stop it and the next letter typed can arrive in one read, which reads as
+  // Alt+letter. Alt does nothing in this app, so there it is taken as what it most likely was: Esc, then the letter.
+  const keys = readKeys(chunk.toString()).flatMap((key) =>
+    key.type === "alt" && streaming ? [{ type: "escape" as const }, { type: "char" as const, value: key.value }] : [key])
+  for (const pressed of keys) {
     // A selection made with the mouse: Ctrl+C copies it again, and any key lets it go.
     if (screenSel && pressed.type !== "press" && pressed.type !== "drag" && pressed.type !== "click" && pressed.type !== "wheelup" && pressed.type !== "wheeldown") {
       const held = screenSel

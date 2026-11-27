@@ -14,6 +14,7 @@ const model = await fakeModel((sent) => {
   if (/three commands/.test(asked)) return { tools: ["one", "two", "three"].map((word) => ({ name: "shell", args: { command: `echo ${word}>>log.txt` } })) }
   if (/write notes/.test(asked)) return { tool: "write_file", args: { path: "notes.md", content: "first draft\n" } }
   if (/plan it/.test(asked)) return { tool: "write_file", args: { path: "planned.md", content: "should not exist\n" } }
+  if (/think slowly/.test(asked)) return new Promise((resolve) => setTimeout(() => resolve({ text: "far too late" }), 5000))
   return { text: "answer to: " + asked.slice(0, 50) }
 })
 const project = tempDir("cg-work-mash-tui-")
@@ -77,6 +78,15 @@ try {
   await type("plan it out please"); t.write(ENTER)
   await delay(2500)
   check("planning on: the model's write was refused, nothing written, nothing asked", !fs.existsSync(path.join(project, "planned.md")) && !/allow write_file/.test(screen()), screen().split("\n").filter((l) => /plan|refus/i.test(l)).slice(-3).join(" | "))
+  // Esc to stop and the next letter typed, arriving in one read while an answer runs, read as Alt+letter: lost.
+  await type("/plan"); t.write(ENTER); await delay(600)
+  await type("think slowly please"); t.write(ENTER)
+  await delay(1200)
+  t.write(ESC + "n")
+  await delay(800)
+  check("Esc and a letter in one read while it answers: it stops, and the letter is typed", /stopped/.test(screen()) && /\| n\b/.test(screen()), screen().split("\n").filter((l) => /stopped|^\s*\|/.test(l)).slice(-3).join(" | "))
+  await delay(5000)
+  check("and the stopped answer never arrives", !/far too late/.test(screen()))
   check("nothing went wrong in the app", !/something went wrong/.test(plain(t.out)) && !fs.existsSync(path.join(t.profile, "log", "tui-crash.log")))
 } catch (error) {
   check("pass ran to the end", false, (error?.stack ?? String(error)) + "\n" + screen().slice(-600))
