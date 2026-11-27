@@ -75,7 +75,7 @@ export function leftFrom(rows: Row[], root: number, startedAt: number, platform 
 export function leftBehind(root: number, startedAt: number): Promise<Left[]> {
   return new Promise((resolve) => {
     const windows = process.platform === "win32"
-    const [file, args] = windows ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_QUERY]] : ["ps", UNIX_QUERY]
+    const [file, args] = windows ? [systemTool("powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_QUERY]] : ["ps", UNIX_QUERY]
     execFile(file, args, { windowsHide: true, encoding: "utf8", timeout: 15_000, maxBuffer: 16 * 1024 * 1024, env: windows ? queryEnv() : process.env }, (error, stdout) => {
       if (error && !stdout) return resolve([])
       resolve(leftFrom(windows ? parseWindows(stdout) : parseUnix(stdout), root, startedAt))
@@ -93,7 +93,16 @@ export function leftBehindNow(root: number, startedAt: number): Left[] {
   return leftFrom(windows ? parseWindows(text) : parseUnix(text), root, startedAt)
 }
 
-/** Ends each of them and what each started. */
+/** Ends each of them and what each started, without holding up the app. Resolves once taskkill has answered. */
+export function endLeftSoon(left: Left[]): Promise<void> {
+  if (!left.length) return Promise.resolve()
+  if (process.platform !== "win32") { endLeft(left); return Promise.resolve() }
+  return new Promise((resolve) => {
+    execFile(systemTool("taskkill.exe"), ["/T", "/F", ...left.flatMap((each) => ["/PID", String(each.pid)])], { windowsHide: true, timeout: 15_000 }, () => resolve())
+  })
+}
+
+/** Ends each of them and what each started. Waited for: for an app on its way out. */
 export function endLeft(left: Left[]): void {
   if (!left.length) return
   if (process.platform === "win32") {

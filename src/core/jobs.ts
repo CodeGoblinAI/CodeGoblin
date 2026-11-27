@@ -3,7 +3,7 @@ import type { ChildProcess } from "node:child_process"
 import { shellCommand, spawn } from "../platform/process"
 import { killTree, shellEnvironment } from "./tools"
 import { endWithApp, endedAlready } from "../platform/reaper"
-import { describeLeft, endLeft, leftBehind, leftBehindNow, leftVerb, type Left } from "../platform/process-tree"
+import { describeLeft, endLeft, endLeftSoon, leftBehind, leftBehindNow, leftVerb, type Left } from "../platform/process-tree"
 
 /**
  * Background jobs: commands that keep running while the agent carries on.
@@ -324,14 +324,17 @@ export async function runForeground(
   return new Promise<string>((resolve) => {
     let settled = false
     const bounded = (text: string) => text.length > MAX_KEPT ? text.slice(0, MAX_KEPT / 2) + `\n… ${text.length - MAX_KEPT} characters dropped …\n` + text.slice(-MAX_KEPT / 2) : text
-    const finish = (text: string, kill = false) => {
+    // kill: "soon" ends it without holding up the app (the answer does not wait for that); "now" waits, for an
+    // app on its way out, which would be gone before a query it did not wait for answered.
+    const finish = (text: string, kill: false | "soon" | "now" = false) => {
       if (settled) return
       settled = true
       waiting = false
       clearTimeout(timer)
       options.signal?.removeEventListener("abort", onStop)
       waited.delete(entry)
-      if (kill) endEverything(job)
+      if (kill === "now") endEverything(job)
+      else if (kill === "soon") void endEverythingSoon(job)
       resolve(bounded(text))
     }
 
@@ -364,7 +367,7 @@ export async function runForeground(
       if (runningJobs() >= MAX_RUNNING) {
         // Asked for by the person, with no room for another job: keep waiting rather than end it.
         if (why) return false
-        finish(whole + NEWLINE + `... ended after ${waitedFor}: it was still running, and ${MAX_RUNNING} background jobs are already running, so it could not be left to carry on (job_output lists them)`, true)
+        finish(whole + NEWLINE + `... ended after ${waitedFor}: it was still running, and ${MAX_RUNNING} background jobs are already running, so it could not be left to carry on (job_output lists them)`, "soon")
         return false
       }
       // It carries on, as a job. What it has printed so far is in this answer, so job_output starts after it.
@@ -379,12 +382,12 @@ export async function runForeground(
       )
       return true
     }
-    const entry: Waited = { command, root, startedAt: job.startedAt, background: (why) => carryOn(why), kill: () => finish("stopped: CG-Next closed", true) }
+    const entry: Waited = { command, root, startedAt: job.startedAt, background: (why) => carryOn(why), kill: () => finish("stopped: CG-Next closed", "now") }
     hookExit()
     waited.add(entry)
     const timer = setTimeout(() => { carryOn() }, options.timeoutMs)
     // Stopping the turn ends a command that is being waited for.
-    const onStop = () => finish("stopped by the user" + (whole.trim() ? NEWLINE + whole.trim() : ""), true)
+    const onStop = () => finish("stopped by the user" + (whole.trim() ? NEWLINE + whole.trim() : ""), "soon")
     options.signal?.addEventListener("abort", onStop, { once: true })
 
     /**
@@ -466,6 +469,7 @@ export async function readJob(args: { id?: unknown; wait_ms?: unknown; until?: u
   return `${job.id}: ${state(job)}${missed}` + NEWLINE + (text || "(nothing new since it was last read)")
 }
 
+/** Ends a job, waited for in step: for an app on its way out. */
 function endJob(job: Job) {
   if (!running(job)) return
   job.stopped = true
@@ -479,14 +483,27 @@ function endJob(job: Job) {
  * Stopping a waited-for command (Esc) after its shell had exited used to leave a `start /b` server running.
  */
 function endEverything(job: Job) {
-  if (job.exitedAt !== undefined && process.platform === "win32" && job.child.pid) {
+  if (afterShell(job)) {
     // What was already found stands in when the query finds nothing (it failed, or timed out).
-    const left = leftBehindNow(job.child.pid, job.startedAt)
+    const left = leftBehindNow(job.child.pid!, job.startedAt)
     endLeft(left.length ? left : job.left ?? [])
     return
   }
   killTree(job.child)
 }
+
+/**
+ * The same without holding up the app, for Esc and job_stop. Finding what is left takes a PowerShell query of
+ * a second or more on Windows (up to its 15 s limit on a busy machine); done in step, it froze the web server for
+ * every conversation and the terminal app's screen on each stop. Only an app on its way out still waits for it.
+ */
+function endEverythingSoon(job: Job): Promise<void> {
+  if (!afterShell(job)) { killTree(job.child); return Promise.resolve() }
+  return leftBehind(job.child.pid!, job.startedAt).then((left) => endLeftSoon(left.length ? left : job.left ?? []))
+}
+
+/** Its shell has exited on Windows: what is left is found by the shell's number, not ended from it. */
+const afterShell = (job: Job) => job.exitedAt !== undefined && process.platform === "win32" && !!job.child.pid
 
 /**
  * Held by the reaper, which ends them if the app is closed hard: the command's own process until it exits - after
@@ -521,7 +538,10 @@ export async function stopJob(id: string, root?: string): Promise<string> {
   const job = jobs.get(id.trim())
   if (!job || (root && !sameRoot(job.root, root))) return `error: no job called ${id.trim() || "(nothing)"}`
   if (!running(job)) { job.told = true; return `${job.id} had already ended (${state(job)})` }
-  endJob(job)
+  job.stopped = true
+  // Waited for, but not in step: the app goes on answering while what it left is found and ended.
+  await endEverythingSoon(job)
+  // Then a moment for its output to close, which is what says it has ended.
   const until = Date.now() + 3000
   while (running(job) && Date.now() < until) await wait(job, until - Date.now())
   if (running(job)) return `error: ${job.id} was told to stop and has not ended yet`

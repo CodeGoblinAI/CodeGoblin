@@ -305,6 +305,30 @@ describe("a command that ends and leaves something running", () => {
     expect(alive(pid)).toBe(false)
   }, 40_000)
 
+  // Finding what a command left is a PowerShell query of a second or more on Windows; done in step on job_stop
+  // and Esc, it froze the web server for every conversation and the terminal app's screen.
+  test("stopping what a command left does not hold up the app", async () => {
+    const root = project()
+    await startJob(leaves("e.txt"), root)
+    const pid = await pidIn(root, "e.txt")
+    expect(alive(pid)).toBe(true)
+    await sleep(1500)
+    let last = Date.now()
+    let longest = 0
+    const ticker = setInterval(() => { const now = Date.now(); longest = Math.max(longest, now - last); last = now }, 20)
+    try {
+      expect(await stopJob("job1", root)).toStartWith("job1 stopped:")
+    } finally {
+      // Up to the end too: a stop that held the app the whole time let no tick run at all.
+      longest = Math.max(longest, Date.now() - last)
+      clearInterval(ticker)
+    }
+    await sleep(600)
+    expect(alive(pid)).toBe(false)
+    // The app kept answering the whole time: no gap anywhere near the query's half second or more.
+    expect(longest).toBeLessThan(250)
+  }, 40_000)
+
   test("what was left is found by parent and start time; a reused number's own children are not", async () => {
     const { leftFrom, describeLeft } = await import("../src/platform/process-tree")
     const rows = [
