@@ -53,7 +53,7 @@ import { apiKey } from "../core/auth"
 import * as auth from "../core/auth"
 import * as sessions from "../core/sessions"
 import { normaliseActivity, recordActivity } from "../core/session-activity"
-import { DECISIONS, MODES, Permissions, askedFor, refusalLabel, type Decision, type PermissionMode } from "../core/permission"
+import { DECISIONS, MODES, Permissions, askedFor, refusalLabel, setAppPort, type Decision, type PermissionMode } from "../core/permission"
 import { runTypedCommand, typedCommand } from "../core/user-shell"
 import { BrowserConsent } from "./consent"
 import { McpManager, withoutServers } from "../core/mcp"
@@ -1620,6 +1620,8 @@ if (!server) {
   process.exit(1)
 }
 
+// The model's browser going to this page asks in every mode: from it a page could call /api/shell.
+setAppPort(server.port)
 console.log(`CodeGoblin web -> http://localhost:${server.port}  (loopback only)`)
 
 // MCP servers started as child processes go when this server does.

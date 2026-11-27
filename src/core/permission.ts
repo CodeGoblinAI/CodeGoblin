@@ -121,38 +121,75 @@ export const BROWSER_LOOKS = new Set(
 const BROWSER_GOES = new Set(["open_browser", "mcp__browser__navigate_page", "mcp__browser__new_page"])
 
 /**
+ * The web app's own address, set by the web server once it listens. Its page open in the model's browser can call
+ * its API - /api/shell runs any command, with no approval and no secret-file check - so going there asks in every
+ * mode, as a secret file does.
+ */
+let appPort: number | undefined
+export function setAppPort(port: number | undefined): void {
+  appPort = port
+}
+
+const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)$/i
+
+/**
  * A browser sent to a file on this computer, or to one of the browser's own pages, is asked about in every mode,
  * like a secret file: a file:// address opens any file and the snapshot tools then hand it to the model, which in
  * full access reached ~/.aws/credentials without a word. A page in the project that is not a secret is not asked.
+ *
+ * The address is read as the browser reads it (the WHATWG URL rules): tabs and line breaks anywhere and control
+ * characters at either end are dropped first. "f<tab>ile:///C:/Users/x/.aws/credentials" read as words here and
+ * as a file to Chrome, and nothing asked.
  */
 function browserScopes(tool: string, detail: string, root?: string): Scope[] {
   if (!BROWSER_GOES.has(tool)) return []
-  let url = ""
+  let raw = ""
+  let script = false
   try {
-    const parsed = JSON.parse(detail) as { url?: unknown } | null
-    url = typeof parsed?.url === "string" ? parsed.url.trim() : ""
+    const parsed = JSON.parse(detail) as { url?: unknown; initScript?: unknown } | null
+    raw = typeof parsed?.url === "string" ? parsed.url : ""
+    script = typeof parsed?.initScript === "string" && parsed.initScript.trim() !== ""
   } catch {
     return []
   }
-  if (!url || /^(https?:|about:blank$|data:)/i.test(url)) return []
+  // A script run in every page it opens is a script, asked about as evaluate_script is - not covered by a
+  // "for this session" on navigating.
+  const scripted = script ? [{ key: "mcp__browser__evaluate_script", words: "running a script in the page" }] : []
+  const url = raw.replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "")
+  if (!url) return scripted
+  // Anything else unprintable left inside: no ordinary address has one.
+  if (/[\u0000-\u001f\u007f]/.test(url)) return [...scripted, { key: "secret:" + url.toLowerCase(), words: "opening " + JSON.stringify(raw) + " in the browser" }]
   let file: string | undefined
-  if (/^file:/i.test(url)) {
-    try { file = fileURLToPath(url) } catch { file = decodeURIComponent(url.replace(/^file:\/*/i, "")) }
-  } else if (/^[a-z]:[\\/]/i.test(url) || url.startsWith(BACKSLASH + BACKSLASH)) {
+  if (/^[a-z]:[\\/]/i.test(url) || url.startsWith(BACKSLASH + BACKSLASH)) {
     // A Windows path given as the address: the browser opens it as a file.
     file = url
-  } else if (!/^[a-z][a-z0-9+.-]*:/i.test(url) || /^localhost:\d/i.test(url)) {
-    // A bare host or words: the panel makes it an https address or a search.
-    return []
+  } else {
+    // A bare host ("localhost:4400", "example.com/x") is an http address to the panel; words become a search.
+    const scheme = /^[a-z][a-z0-9+.-]*:/i.test(url) && !/^[^/:]+:\d+(\/|$)/.test(url)
+    let parsed: URL | undefined
+    try { parsed = new URL(scheme ? url : "http://" + url) } catch { parsed = undefined }
+    if (!parsed) return scheme ? [...scripted, { key: "secret:" + url.toLowerCase(), words: "opening " + url + " in the browser" }] : scripted
+    const protocol = parsed.protocol.toLowerCase()
+    if (protocol === "http:" || protocol === "https:") {
+      const port = Number(parsed.port || (protocol === "https:" ? 443 : 80))
+      if (appPort !== undefined && port === appPort && LOOPBACK.test(parsed.hostname)) {
+        return [...scripted, { key: "secret:app:" + port, words: "opening CodeGoblin's own page in the browser (from there a page can run commands)" }]
+      }
+      return scripted
+    }
+    if (protocol === "about:" && parsed.href === "about:blank") return scripted
+    if (protocol === "data:") return scripted
+    if (protocol === "file:") {
+      try { file = fileURLToPath(parsed) } catch { file = decodeURIComponent(parsed.pathname) }
+    } else {
+      // chrome://, edge://, view-source:, chrome-extension://, devtools:// - the browser's own pages.
+      return [...scripted, { key: "secret:" + parsed.href.toLowerCase(), words: "opening " + parsed.href + " in the browser" }]
+    }
   }
-  if (file !== undefined) {
-    const relative = root ? path.relative(root, path.resolve(root, file)) : ".."
-    const inside = !relative.startsWith("..") && !path.isAbsolute(relative)
-    if (inside && !isSecretPath(file)) return []
-    return [{ key: "secret:" + file.split(BACKSLASH).join("/").toLowerCase(), words: "opening " + file + " in the browser" }]
-  }
-  // chrome://, edge://, view-source:, chrome-extension://, devtools:// - the browser's own pages.
-  return [{ key: "secret:" + url.toLowerCase(), words: "opening " + url + " in the browser" }]
+  const relative = root ? path.relative(root, path.resolve(root, file)) : ".."
+  const inside = !relative.startsWith("..") && !path.isAbsolute(relative)
+  if (inside && !isSecretPath(file)) return scripted
+  return [...scripted, { key: "secret:" + file.split(BACKSLASH).join("/").toLowerCase(), words: "opening " + file + " in the browser" }]
 }
 
 const NEWLINE = String.fromCharCode(10)

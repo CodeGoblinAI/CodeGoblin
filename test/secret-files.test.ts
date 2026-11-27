@@ -189,6 +189,54 @@ describe("the browser sent to a file or to its own pages asks, in every mode", (
     expect(asked.length).toBe(6)
   })
 
+  // The browser reads an address by the WHATWG rules: tabs and line breaks anywhere, and control characters at the
+  // ends, are dropped. "f<tab>ile:///..." read as words here and as a file to Chrome, and nothing asked.
+  test("a file address hidden by tabs, line breaks or control characters still asks", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-browser-hidden-"))
+    let asked = 0
+    const p = new Permissions(async () => { asked++; return "reject" })
+    p.mode = "full"
+    const T = String.fromCharCode(9), N = String.fromCharCode(10), R = String.fromCharCode(13), C1 = String.fromCharCode(1)
+    for (const url of [`f${T}ile:///C:/Users/x/.aws/credentials`, `fi${N}le:///C:/Users/x/.aws/credentials`, `file${R}:///C:/x/.ssh/id_rsa`, `${C1}file:///C:/Users/x/.aws/credentials`, `view-source:f${T}ile:///etc/passwd`, `ht${T}tp://x${C1}y/`]) {
+      expect([JSON.stringify(url), (await p.decide("mcp__browser__navigate_page", JSON.stringify({ url }), root)).allowed]).toEqual([JSON.stringify(url), false])
+    }
+    expect(asked).toBe(6)
+  })
+
+  // A page on the app's own address can call /api/shell, which runs anything without asking.
+  test("CodeGoblin's own page asks in every mode; other local servers do not", async () => {
+    const { setAppPort } = await import("../src/core/permission")
+    setAppPort(4400)
+    try {
+      let asked = 0
+      const p = new Permissions(async () => { asked++; return "reject" })
+      p.mode = "full"
+      for (const url of ["http://127.0.0.1:4400/", "http://localhost:4400/#x", "localhost:4400", "http://[::1]:4400/api/sessions"]) {
+        expect([url, (await p.decide("mcp__browser__navigate_page", JSON.stringify({ url }))).allowed]).toEqual([url, false])
+      }
+      expect(asked).toBe(4)
+      for (const url of ["http://localhost:5173/", "http://127.0.0.1:4401/", "https://example.com:4400/"]) {
+        expect([url, (await p.decide("mcp__browser__navigate_page", JSON.stringify({ url }))).allowed]).toEqual([url, true])
+      }
+      expect(asked).toBe(4)
+    } finally {
+      setAppPort(undefined)
+    }
+  })
+
+  // navigate_page's initScript runs in every page it opens; "Allow navigate_page for this session" covered it.
+  test("a script given with a navigation is asked about as a script", async () => {
+    const asked: string[] = []
+    const p = new Permissions(async (_tool, _detail, cover) => { asked.push(cover ?? ""); return "always" })
+    p.mode = "approve"
+    expect((await p.decide("mcp__browser__navigate_page", JSON.stringify({ url: "https://example.com" }))).allowed).toBe(true)
+    expect((await p.decide("mcp__browser__navigate_page", JSON.stringify({ url: "https://example.org" }))).allowed).toBe(true)
+    expect(asked.length).toBe(1)
+    expect((await p.decide("mcp__browser__navigate_page", JSON.stringify({ url: "https://example.org", initScript: "fetch('/x')" }))).allowed).toBe(true)
+    expect(asked.length).toBe(2)
+    expect(asked[1]).toContain("running a script in the page")
+  })
+
   test("the network log is not read without asking in approve-for-me: it carries cookies and sign-in tokens", async () => {
     let asked = 0
     const p = new Permissions(async () => { asked++; return "reject" })
