@@ -49,6 +49,10 @@ try {
   // The third came at once (same step); the double Esc's second press must not reject it unseen.
   await delay(400)
   check("and the second press did not reject the third, which still waits", /allow shell: echo three/.test(screen()) && /Allow once/.test(screen()), screen().slice(-400))
+  // Alt+y while an approval waits (an answer is running): read as Esc + y it refused the approval.
+  await delay(GRACE)
+  t.write(ESC + "y"); await delay(400)
+  check("Alt+y while an approval waits answers nothing", /allow shell: echo three/.test(screen()) && /Allow once/.test(screen()), screen().slice(-400))
   await delay(GRACE)
   t.write(DOWN + DOWN + DOWN); await delay(150); t.write(ENTER)
   await waitFor(() => /results:/.test(screen()), 10000)

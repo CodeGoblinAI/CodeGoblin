@@ -214,14 +214,27 @@ function withBrowserPanel(base: McpManager, off: string[] = []): McpManager {
           // A navigation the model was allowed to make may stay where it lands (it was asked about if it had to be).
           const target = (args as { url?: unknown } | null)?.url
           if (typeof target === "string" && /^mcp__browser__(navigate_page|new_page)$/.test(name)) panel.allow(target)
+          // Going somewhere else, closing or listing tabs is always let through: they are how the model gets away
+          // from a page it may not read, and refusing them too left it stuck.
+          const leaving = /^mcp__browser__(navigate_page|new_page|list_pages|close_page|select_page)$/.test(name)
           // A page that went somewhere it may not (a redirect, a click) is not read, whatever the tool.
-          const stray = (await panel.addresses()).find((address) => !panel.mayShow(address))
+          const stray = leaving ? undefined : (await panel.addresses()).find((address) => !panel.mayShow(address))
           if (stray) return `error: a page in the browser went to ${stray} by itself (a redirect, a link or a script). Opening that needs the user's approval: ask for it with navigate_page, which asks them. Nothing was read from it.`
-          if (panel.blocked && Date.now() - panel.blocked.at < 60_000 && !/^mcp__browser__(navigate_page|new_page|list_pages|close_page|select_page)$/.test(name)) {
+          if (panel.blocked && Date.now() - panel.blocked.at < 60_000 && !leaving) {
             const was = panel.blocked.url
             panel.blocked = undefined
             return `error: a page in the browser went to ${was} by itself (a redirect, a link or a script) and was stopped there: going there needs the user's approval - ask for it with navigate_page. Look again once you have navigated somewhere else.`
           }
+          // And after: a tool that moves the page and reads it in one go (a click that returns a snapshot) could
+          // otherwise hand back the page it went to before the tab was blanked.
+          const began = Date.now()
+          const result = await base.call(name, args)
+          const wentAway = panel.blocked && panel.blocked.at >= began ? panel.blocked.url : (await panel.addresses()).find((address) => !panel.mayShow(address))
+          if (wentAway) {
+            panel.blocked = undefined
+            return `error: during ${name.slice("mcp__browser__".length)} a page in the browser went to ${wentAway} by itself (a redirect, a link or a script). What the tool returned is not shown, since it may come from that page: going there needs the user's approval - ask for it with navigate_page.`
+          }
+          return result
         }
         return base.call(name, args)
       }

@@ -211,11 +211,14 @@ export function browserAddressAsks(url: string, root?: string): boolean {
 export function normalAddress(url: string): string {
   const clean = url.replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "")
   try {
-    if (/^[a-z]:[\\/]/i.test(clean) || clean.startsWith(BACKSLASH + BACKSLASH)) return pathToFileURL(clean).href.toLowerCase()
+    // Without a fragment or a trailing slash: Chrome reports chrome://version as chrome://version/ and a folder as
+    // .../out/, and an approved address was blanked for the difference.
+    const bare = (href: string) => href.toLowerCase().replace(/#.*$/, "").replace(/\/+$/, "")
+    if (/^[a-z]:[\\/]/i.test(clean) || clean.startsWith(BACKSLASH + BACKSLASH)) return bare(pathToFileURL(clean).href)
     const scheme = /^[a-z][a-z0-9+.-]*:/i.test(clean) && !/^[^/:]+:\d+(\/|$)/.test(clean)
-    return new URL(scheme ? clean : "http://" + clean).href.toLowerCase()
+    return bare(new URL(scheme ? clean : "http://" + clean).href)
   } catch {
-    return clean.toLowerCase()
+    return clean.toLowerCase().replace(/#.*$/, "").replace(/\/+$/, "")
   }
 }
 

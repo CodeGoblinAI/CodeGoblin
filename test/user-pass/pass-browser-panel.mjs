@@ -33,12 +33,13 @@ const pageUrl = `http://127.0.0.1:${site.address().port}/`
 
 let snapshot = ""
 const strays = []
+const navigations = []
 const model = await fakeModel((sent) => {
   const last = sent.messages.at(-1)
   const said = String(sent.messages.filter((m) => m.role === "user").at(-1)?.content ?? "")
   const called = sent.messages.filter((m) => m.role === "assistant" && m.tool_calls?.length).at(-1)?.tool_calls?.[0]?.function?.name
   if (last?.role === "tool" && /browser panel is open/.test(String(last.content))) return { tool: "mcp__browser__take_snapshot", args: {} }
-  if (last?.role === "tool" && called === "mcp__browser__navigate_page") return { tool: "mcp__browser__take_snapshot", args: {} }
+  if (last?.role === "tool" && called === "mcp__browser__navigate_page") { navigations.push(String(last.content)); return { tool: "mcp__browser__take_snapshot", args: {} } }
   if (last?.role === "tool" && /^(hop|to the app)/.test(said)) { strays.push(String(last.content)); return { text: "looked" } }
   if (last?.role === "tool") { snapshot = String(last.content); return { text: "I read the page." } }
   if (/^to the app/.test(said)) return { tool: "mcp__browser__navigate_page", args: { url: pageUrl + "to-app" } }
@@ -93,9 +94,10 @@ try {
   // Only the address the model names was checked: a redirect to CodeGoblin's own page (whose /api/shell runs
   // anything) or from a project file to a file outside the project was read by the next snapshot.
   await w.send("to the app please", 1500)
-  check("a page that redirects to CodeGoblin's own page is not read there", await waitFor(async () => strays.length >= 1, 60000) && /by itself/.test(strays[0]) && !/ask the goblin/i.test(strays[0]), (strays[0] ?? "(nothing yet)").slice(0, 300))
+  // Caught during the navigation or at the next look - either way the model is told, and nothing of the page is read.
+  check("a page that redirects to CodeGoblin's own page is not read there", await waitFor(async () => strays.length >= 1, 60000) && /by itself/.test((navigations[0] ?? "") + strays[0]) && !/ask the goblin/i.test(strays[0]), ((navigations[0] ?? "") + " || " + (strays[0] ?? "(nothing yet)")).slice(0, 400))
   await w.send("hop to the project page", 1500)
-  check("a project file that redirects to a file outside the project is not read there", await waitFor(async () => strays.length >= 2, 60000) && !strays[1].includes("OUTSIDE-CONTENT-7731"), (strays[1] ?? "(nothing yet)").slice(0, 300))
+  check("a project file that redirects to a file outside the project is not read there", await waitFor(async () => strays.length >= 2, 60000) && !strays[1].includes("OUTSIDE-CONTENT-7731") && !(navigations[1] ?? "").includes("OUTSIDE-CONTENT-7731"), (strays[1] ?? "(nothing yet)").slice(0, 300))
 
   // --- 4. closing it ends Chrome ---
   await w.page.click("#bp-close")

@@ -143,16 +143,16 @@ const CHANGES_FOLDER = new Set(["cd", "chdir", "pushd", "set-location", "sl", "p
  * the chain moves it. `cd "%LOCALAPPDATA%\Google\Chrome\User Data\Default" && copy L*.* a.txt` read Login Data
  * as a file of the project, which it is not.
  */
-export function partsWithFolders(command: string, root: string, depth = 0): { words: string[]; dir: string }[] {
+export function partsWithFolders(command: string, root: string, depth = 0, singleQuotes = process.platform !== "win32"): { words: string[]; dir: string }[] {
   let dir = root
   const parts: { words: string[]; dir: string }[] = []
-  for (const segment of outsideQuotes(command)) {
-    const raw = [...segment.matchAll(/"([^"]+)"|'([^']+)'|(\S+)/g)].map((match) => match[1] ?? match[2] ?? match[3]!)
+  const wordsOf = singleQuotes ? /"([^"]+)"|'([^']+)'|(\S+)/g : /"([^"]+)"|()(\S+)/g
+  for (const segment of outsideQuotes(command, singleQuotes)) {
+    const raw = [...segment.matchAll(wordsOf)].map((match) => match[1] || match[2] || match[3]!)
     const words = raw.map((word) => expandWord(word))
     if (!words.length) continue
     if (CHANGES_FOLDER.has(words[0]!.toLowerCase())) {
-      // cmd's cd takes the rest of the line as the folder, spaces and all: cd /d C:\x\User Data\Default.
-      const target = words.slice(1).filter((word) => !/^(\/d|-path|-literalpath)$/i.test(word)).join(" ")
+      const target = folderOfCd(words.slice(1))
       if (target) dir = path.resolve(dir, target)
       continue
     }
@@ -160,17 +160,36 @@ export function partsWithFolders(command: string, root: string, depth = 0): { wo
     // A shell given its command as one string - cmd /c "cd ... && copy L*.*", powershell -Command "...", bash -c
     // '...' - runs its own chain, cd included, in the folder it starts in. Read as one word, its cd was missed.
     const flag = raw.findIndex((word, index) => index > 0 && /^([/-]c|[/-]k|-command|-c(o(m(m(a(nd?)?)?)?)?)?)$/i.test(word))
-    if (depth < 3 && flag > 0 && INNER_SHELLS.has(programOf(raw[0]!))) {
-      parts.push(...partsWithFolders(raw.slice(flag + 1).join(" "), dir, depth + 1))
+    const shell = programOf(raw[0]!)
+    if (depth < 3 && flag > 0 && INNER_SHELLS.has(shell)) {
+      parts.push(...partsWithFolders(raw.slice(flag + 1).join(" "), dir, depth + 1, shell !== "cmd"))
     }
   }
   return parts
 }
 
+/**
+ * The folder a cd names. cmd's cd takes the rest of its line, spaces and all (cd /d C:\x\User Data\Default), but
+ * not a redirect after it (`2>nul`, `>nul`); PowerShell's Set-Location takes -Path or -LiteralPath's value, or its
+ * first words, and its other parameters (-ErrorAction Stop) are not the folder. Joined in, they made a folder that
+ * does not exist, and the secret files reached from the real one were let through.
+ */
+function folderOfCd(rest: string[]): string {
+  const named = rest.findIndex((word) => /^-(path|literalpath)$/i.test(word))
+  if (named >= 0) return rest[named + 1] ?? ""
+  const plain: string[] = []
+  for (const word of rest) {
+    if (/^\/d$/i.test(word)) continue
+    if (/^(\d?>>?|<|\d?>&|&>)/.test(word) || /^-[a-z]/i.test(word)) break
+    plain.push(word)
+  }
+  return plain.join(" ")
+}
+
 const INNER_SHELLS = new Set(["cmd", "powershell", "pwsh", "bash", "sh", "zsh", "dash"])
 
 /** A command's parts, split at && || ; & | and line breaks - not inside quotes, where they belong to a string. */
-function outsideQuotes(command: string): string[] {
+function outsideQuotes(command: string, singleQuotes: boolean): string[] {
   const parts: string[] = []
   let current = ""
   let quote = ""
@@ -181,7 +200,9 @@ function outsideQuotes(command: string): string[] {
       current += char
       continue
     }
-    if (char === '"' || char === "'") { quote = char; current += char; continue }
+    // In cmd (the shell commands run in on Windows) an apostrophe is a letter: `echo don't & cd ...` once swallowed
+    // the rest of the command as a quoted string, and the cd after it was missed. PowerShell and sh quote with it.
+    if (char === '"' || (singleQuotes && char === "'")) { quote = char; current += char; continue }
     const pair = command.slice(i, i + 2)
     if (pair === "&&" || pair === "||") { parts.push(current); current = ""; i++; continue }
     if (";&|\r\n".includes(char)) { parts.push(current); current = ""; continue }
@@ -303,9 +324,10 @@ function expandWildcards(full: string): { files: string[]; unknown: boolean } {
   const top = path.parse(full).root
   const parts = full.slice(top.length).split(/[\\/]+/).filter(Boolean)
   let current = [top]
-  let budget = 5000
+  let budget = 20_000
   let unknown = false
-  for (const part of parts) {
+  for (const [index, part] of parts.entries()) {
+    const last = index === parts.length - 1
     const next: string[] = []
     for (const base of current) {
       if (!WILDCARD.test(part)) { next.push(path.join(base, part)); continue }
@@ -322,8 +344,10 @@ function expandWildcards(full: string): { files: string[]; unknown: boolean } {
       if (budget < 0) break
     }
     // Too broad to look through all of it: what was not looked at may be a secret file, so it is not let through.
-    if (budget < 0 || next.length > 200) unknown = true
-    current = next.slice(0, 200)
+    // The last level is the files themselves, each checked by name however many there are: `git add *` in a folder
+    // of 250 files asked about secret files there were none of. Only folders past the first 200 are not followed.
+    if (budget < 0 || (!last && next.length > 200)) unknown = true
+    current = last ? next : next.slice(0, 200)
     if (!current.length || budget < 0) break
   }
   return { files: current.length && current[0] !== top ? current : [], unknown }

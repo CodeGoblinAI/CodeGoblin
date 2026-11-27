@@ -215,6 +215,8 @@ export class BrowserPanel {
   }
   /** Whether a page at this address may stay. */
   mayShow(url: string): boolean {
+    // chrome-error:// is a page that failed to load, not somewhere it went: the model is told the load failed.
+    if (/^chrome-error:/i.test(url)) return true
     return !url || !this.guard || this.allowed.has(normalAddress(url)) || !this.guard(url)
   }
   private landed(tab: Tab, url: string) {
@@ -698,6 +700,8 @@ export class BrowserPanel {
           await Promise.all(this.adopting.values()).catch(() => {})
           const shown = this.tabs.get(this.shown ?? "")
           const address = addressFor(String(input.url ?? ""))
+          // The person clicked it: it may stay.
+          this.allow(address)
           if (shown?.session && (!shown.url || shown.url === "about:blank")) await this.send("Page.navigate", { url: address }, shown.session)
           else await this.send("Target.createTarget", { url: address })
           break

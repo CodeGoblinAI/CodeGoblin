@@ -512,6 +512,10 @@ const afterShell = (job: Job) => job.exitedAt !== undefined && process.platform 
  */
 function trackForApp(job: Job, child: ChildProcess) {
   endWithApp(child.pid)
+  // Windows: let go of the shell's number once what it left has been looked for (holdLeft), and in any case a
+  // short while after it exits - a lookup that never ran, or ran and timed out, must not keep a number that
+  // Windows may give to an unrelated process, which a hard close would then end with its children.
+  if (process.platform === "win32") child.once("exit", () => { setTimeout(() => endedAlready(child.pid), RELEASE_AFTER_EXIT_MS).unref?.() })
   child.once("close", () => {
     endedAlready(child.pid)
     for (const each of job.left ?? []) endedAlready(each.pid)
@@ -527,8 +531,11 @@ function trackForApp(job: Job, child: ChildProcess) {
 function holdLeft(job: Job, left: Left[]) {
   job.left = left
   for (const each of left) endWithApp(each.pid)
-  if (left.length && process.platform === "win32") endedAlready(job.child.pid)
+  if (process.platform === "win32") endedAlready(job.child.pid)
 }
+
+/** How long after a shell exits its number is still held, at most (see trackForApp). */
+const RELEASE_AFTER_EXIT_MS = 20_000
 
 /**
  * Ends a job and everything it started. The answer starts with the job, not with "stopped": every surface

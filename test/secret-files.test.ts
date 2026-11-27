@@ -423,7 +423,8 @@ test("a cd inside a shell's quoted command is followed too", () => {
   const login = path.join(base, "User Data", "Default", "Login Data")
   expect(secretsByPattern(`cmd /c "cd /d ${base}\\User Data\\Default && copy L*.* a.txt"`, root)).toEqual([login])
   expect(secretsByPattern(`powershell -NoProfile -Command "Set-Location '${base}\\User Data\\Default'; Copy-Item L*.* a.txt"`, root)).toEqual([login])
-  expect(secretsByPattern(`bash -c 'cd "${base}/User Data/Default" && cp L* /tmp/x'`, root)).toEqual([login])
+  // Double quotes outside: cmd (where commands run on Windows) does not quote with ', and would split '... && ...'.
+  expect(secretsByPattern(`bash -c "cd '${base}/User Data/Default' && cp L* /tmp/x"`, root)).toEqual([login])
   // Separators inside quotes are the string's, not the command's.
   expect(secretsByPattern(`echo "a && b; c" & dir *.txt`, root)).toEqual([])
 })
@@ -433,8 +434,48 @@ test("an address as the browser reports it matches the one the model named", asy
   const T = String.fromCharCode(9)
   expect(normalAddress("file:///C:/Proj/x.html")).toBe(normalAddress("f" + T + "ile:///c:/proj/x.html"))
   if (process.platform === "win32") expect(normalAddress("C:\\Proj\\x.html")).toBe(normalAddress("file:///c:/proj/x.html"))
-  expect(normalAddress("localhost:4400")).toBe("http://localhost:4400/")
+  expect(normalAddress("localhost:4400")).toBe("http://localhost:4400")
+  // Chrome's own spelling of an approved address matches it: a trailing slash, a fragment.
+  expect(normalAddress("chrome://version")).toBe(normalAddress("chrome://version/"))
+  expect(normalAddress("file:///C:/x/out")).toBe(normalAddress("file:///c:/x/out/#top"))
   expect(browserAddressAsks("http://127.0.0.1:4400/")).toBe(true)
   expect(browserAddressAsks("https://example.com/")).toBe(false)
   expect(browserAddressAsks("about:blank")).toBe(false)
+})
+
+describe("the third review's ways round, and a false alarm", () => {
+  const profile = () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "cg-r4-"))
+    fs.mkdirSync(path.join(base, "User Data", "Default"), { recursive: true })
+    fs.writeFileSync(path.join(base, "User Data", "Default", "Login Data"), "x")
+    return { base, login: path.join(base, "User Data", "Default", "Login Data") }
+  }
+
+  // `cd /d "...\Default" 2>nul && copy L*.*` joined "2>nul" into the folder, which does not exist.
+  test("a redirect or a PowerShell parameter after cd is not part of the folder", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-r4-root-"))
+    const { base, login } = profile()
+    expect(secretsByPattern(`cd /d "${base}\\User Data\\Default" 2>nul && copy L*.* a.txt`, root)).toEqual([login])
+    expect(secretsByPattern(`cd /d "${base}\\User Data\\Default" >nul && copy L*.* a.txt`, root)).toEqual([login])
+    expect(secretsByPattern(`Set-Location "${base}\\User Data\\Default" -ErrorAction Stop; Copy-Item L*.* a.txt`, root)).toEqual([login])
+    expect(secretsByPattern(`Set-Location -Path "${base}\\User Data\\Default"; Copy-Item L*.* a.txt`, root)).toEqual([login])
+  })
+
+  // In cmd an apostrophe is a letter: `echo don't & cd ...` swallowed the rest of the command, and its cd.
+  test("an apostrophe in a cmd command does not hide the cd after it", () => {
+    if (process.platform !== "win32") return
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-r4-apos-"))
+    const { base, login } = profile()
+    expect(secretsByPattern(`echo don't & cd /d ${base}\\User Data\\Default & copy L*.* a.txt`, root)).toEqual([login])
+  })
+
+  // `git add *` in a folder of 250 files asked, in every mode, about secret files there were none of.
+  test("an everyday wildcard in a big folder does not ask when nothing in it is secret", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-r4-big-"))
+    for (let i = 0; i < 250; i++) fs.writeFileSync(path.join(root, `file${i}.txt`), "x")
+    expect(secretsByPattern("git add *", root)).toEqual([])
+    expect(secretsByPattern("type *.json", root)).toEqual([])
+    fs.writeFileSync(path.join(root, ".env"), "KEY=1")
+    expect(secretsByPattern("type *", root)).toEqual([".env"])
+  })
 })
