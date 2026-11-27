@@ -2157,6 +2157,9 @@ let modelViewerLoading
  */
 function loadModelViewer() {
   if (!modelViewerLoading) {
+    // Its decoders for compressed models come from this app, not www.gstatic.com (the page's policy blocks that).
+    // model-viewer reads these once, when its file runs.
+    self.ModelViewerElement = { ...(self.ModelViewerElement || {}), dracoDecoderLocation: "/vendor/draco/", ktx2TranscoderLocation: "/vendor/basis/" }
     modelViewerLoading = new Promise((resolve, reject) => {
       const script = document.createElement("script")
       script.type = "module"

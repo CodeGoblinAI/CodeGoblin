@@ -5,7 +5,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { check, delay, failed, fakeModel, tempDir, web } from "./harness.mjs"
-import { MEDIA_PRELOAD, fakeMedia, makeGlb } from "./fake-media.mjs"
+import { MEDIA_PRELOAD, fakeMedia, makeDracoGlb, makeGlb } from "./fake-media.mjs"
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64")
 const clips = tempDir("cg-media-clip-")
@@ -133,6 +133,34 @@ try {
   const settings = await page.locator("dialog[open]").first().innerText().catch(() => "")
   check("Settings: a Video section with the video models and their length setting", /Video/.test(settings) && /Grok Imagine Video 1\.5 Lite/.test(settings) && /Length/.test(settings), settings.slice(0, 600))
   await page.keyboard.press("Escape")
+
+  // ---- a Draco-compressed model ----
+  // Its decoder is served by the app (/vendor/draco/); model-viewer would fetch it from www.gstatic.com, which the
+  // page's policy refuses, and the model "could not be shown". The magenta cube can only be drawn once decoded.
+  files.glb = await makeDracoGlb()
+  await pick("tripo/text-to-model")
+  await type("a compressed bridge")
+  const decoded = await page.waitForFunction(() => { const all = document.querySelectorAll("#thread model-viewer"); return all.length === 2 && all[1].loaded === true }, null, { timeout: 30000 }).then(() => true).catch(() => false)
+  check("3D: a Draco-compressed model loads", decoded, await page.evaluate(() => document.querySelector("#thread .media:last-of-type")?.innerText))
+  await page.waitForTimeout(800)
+  const magenta = await page.evaluate(async () => {
+    const viewer = [...document.querySelectorAll("#thread model-viewer")].at(-1)
+    viewer.scrollIntoView()
+    const image = new Image()
+    image.src = viewer.toDataURL("image/png")
+    await image.decode()
+    const canvas = document.createElement("canvas")
+    canvas.width = image.width; canvas.height = image.height
+    const context = canvas.getContext("2d")
+    context.drawImage(image, 0, 0)
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height)
+    let hits = 0
+    for (let i = 0; i < data.length; i += 4) if (data[i] > data[i + 1] + 40 && data[i + 2] > data[i + 1] + 40) hits++
+    return hits / (data.length / 4)
+  })
+  check("3D: the decoded model is drawn (magenta cube pixels)", magenta > 0.02, "share of magenta pixels " + magenta.toFixed(3))
+  const decoders = await page.evaluate(() => performance.getEntriesByType("resource").map((entry) => entry.name).filter((name) => /draco|basis|gstatic/.test(name)))
+  check("3D: its decoder came from the app, nothing from gstatic", decoders.some((name) => name.includes("/vendor/draco/")) && !decoders.some((name) => name.includes("gstatic")), decoders.join(", "))
 
   // ---- a model that cannot be shown ----
   // model-viewer logs the broken file itself; that error is the point of this step, so the count stops here.

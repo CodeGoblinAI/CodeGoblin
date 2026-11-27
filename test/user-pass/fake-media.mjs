@@ -1,7 +1,9 @@
 // Media providers without the providers: what a pass needs to drive the real generators for nothing.
+import fs from "node:fs"
 import http from "node:http"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { createRequire } from "node:module"
 
 /** Give this to web()/tui() as `bunArgs`: the preload sends the media hosts to a fakeMedia() (fake-media-preload.ts). */
 export const MEDIA_PRELOAD = ["--preload", path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-media-preload.ts")]
@@ -51,8 +53,8 @@ export async function fakeMedia(files, { videoPolls = 1 } = {}) {
   return { url: base, seen, close: () => server.close() }
 }
 
-/** A cube in one colour, with normals, so a viewer has something lit to show. Made here, not kept as a binary. */
-export function makeGlb(color = [0.2, 0.75, 0.3, 1]) {
+/** A unit cube's corners, normals and triangles, each face wound so its outside faces its normal. */
+function cube() {
   const faces = [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]]
   const positions = [], normals = [], indices = []
   for (const n of faces) {
@@ -67,15 +69,35 @@ export function makeGlb(color = [0.2, 0.75, 0.3, 1]) {
     const flip = cross[0] * n[0] + cross[1] * n[1] + cross[2] * n[2] < 0
     indices.push(...(flip ? [start, start + 2, start + 1, start, start + 3, start + 2] : [start, start + 1, start + 2, start, start + 2, start + 3]))
   }
+  return { positions, normals, indices }
+}
+
+/** A glTF's JSON and its one binary chunk as a .glb file. */
+function packGlb(gltf, bin) {
+  bin = Buffer.concat([bin, Buffer.alloc((4 - (bin.length % 4)) % 4)])
+  gltf.buffers = [{ byteLength: bin.length }]
+  let text = Buffer.from(JSON.stringify(gltf))
+  text = Buffer.concat([text, Buffer.alloc((4 - (text.length % 4)) % 4, 0x20)])
+  const chunk = (data, type) => { const head = Buffer.alloc(8); head.writeUInt32LE(data.length, 0); head.writeUInt32LE(type, 4); return Buffer.concat([head, data]) }
+  const header = Buffer.alloc(12)
+  header.writeUInt32LE(0x46546c67, 0)
+  header.writeUInt32LE(2, 4)
+  header.writeUInt32LE(12 + 8 + text.length + 8 + bin.length, 8)
+  return Buffer.concat([header, chunk(text, 0x4e4f534a), chunk(bin, 0x004e4942)])
+}
+
+const material = (color) => ({ pbrMetallicRoughness: { baseColorFactor: color, metallicFactor: 0, roughnessFactor: 0.6 } })
+
+/** A cube in one colour, with normals, so a viewer has something lit to show. Made here, not kept as a binary. */
+export function makeGlb(color = [0.2, 0.75, 0.3, 1]) {
+  const { positions, normals, indices } = cube()
   const pos = Buffer.from(new Float32Array(positions).buffer)
   const nor = Buffer.from(new Float32Array(normals).buffer)
   const idx = Buffer.from(new Uint16Array(indices).buffer)
-  const bin = Buffer.concat([pos, nor, idx, Buffer.alloc((4 - (idx.length % 4)) % 4)])
-  const gltf = {
+  return packGlb({
     asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
     meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, material: 0 }] }],
-    materials: [{ pbrMetallicRoughness: { baseColorFactor: color, metallicFactor: 0, roughnessFactor: 0.6 } }],
-    buffers: [{ byteLength: bin.length }],
+    materials: [material(color)],
     bufferViews: [
       { buffer: 0, byteOffset: 0, byteLength: pos.length },
       { buffer: 0, byteOffset: pos.length, byteLength: nor.length },
@@ -86,13 +108,49 @@ export function makeGlb(color = [0.2, 0.75, 0.3, 1]) {
       { bufferView: 1, componentType: 5126, count: normals.length / 3, type: "VEC3" },
       { bufferView: 2, componentType: 5123, count: indices.length, type: "SCALAR" },
     ],
-  }
-  let text = Buffer.from(JSON.stringify(gltf))
-  text = Buffer.concat([text, Buffer.alloc((4 - (text.length % 4)) % 4, 0x20)])
-  const chunk = (data, type) => { const head = Buffer.alloc(8); head.writeUInt32LE(data.length, 0); head.writeUInt32LE(type, 4); return Buffer.concat([head, data]) }
-  const header = Buffer.alloc(12)
-  header.writeUInt32LE(0x46546c67, 0)
-  header.writeUInt32LE(2, 4)
-  header.writeUInt32LE(12 + 8 + text.length + 8 + bin.length, 8)
-  return Buffer.concat([header, chunk(text, 0x4e4f534a), chunk(bin, 0x004e4942)])
+  }, Buffer.concat([pos, nor, idx]))
+}
+
+/**
+ * The same cube with its mesh Draco-compressed (KHR_draco_mesh_compression, required), as Tripo and most
+ * exporters send big models. Encoded with three.js's own Draco encoder, so a viewer can only show it by
+ * decoding it - which needs the decoder files the app serves.
+ */
+export async function makeDracoGlb(color = [0.85, 0.2, 0.75, 1]) {
+  const require = createRequire(import.meta.url)
+  const encoderFile = require.resolve("three/examples/jsm/libs/draco/gltf/draco_encoder.js", { paths: [path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..")] })
+  // A classic script, but three's package says "module": run it as the CommonJS it ends with.
+  const holder = { exports: {} }
+  new Function("module", "exports", "require", fs.readFileSync(encoderFile, "utf8"))(holder, holder.exports, createRequire(encoderFile))
+  // Wrapped: an Emscripten module has its own then(), so resolving with it directly never settles.
+  const { draco } = await new Promise((resolve) => { holder.exports({ onModuleLoaded: (m) => resolve({ draco: m }) }) })
+  const { positions, normals, indices } = cube()
+  const mesh = new draco.Mesh(), builder = new draco.MeshBuilder(), encoder = new draco.Encoder()
+  builder.AddFacesToMesh(mesh, indices.length / 3, new Uint32Array(indices))
+  const posId = builder.AddFloatAttributeToMesh(mesh, draco.POSITION, positions.length / 3, 3, new Float32Array(positions))
+  const norId = builder.AddFloatAttributeToMesh(mesh, draco.NORMAL, normals.length / 3, 3, new Float32Array(normals))
+  encoder.SetAttributeQuantization(draco.POSITION, 14)
+  encoder.SetAttributeQuantization(draco.NORMAL, 10)
+  const out = new draco.DracoInt8Array()
+  const length = encoder.EncodeMeshToDracoBuffer(mesh, out)
+  if (!(length > 0)) throw new Error("Draco encoding failed")
+  const bytes = Buffer.alloc(length)
+  for (let i = 0; i < length; i++) bytes[i] = out.GetValue(i) & 0xff
+  for (const it of [out, encoder, builder, mesh]) draco.destroy(it)
+  const vertices = positions.length / 3
+  return packGlb({
+    asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    extensionsUsed: ["KHR_draco_mesh_compression"], extensionsRequired: ["KHR_draco_mesh_compression"],
+    meshes: [{ primitives: [{
+      attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, material: 0,
+      extensions: { KHR_draco_mesh_compression: { bufferView: 0, attributes: { POSITION: posId, NORMAL: norId } } },
+    }] }],
+    materials: [material(color)],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: bytes.length }],
+    accessors: [
+      { componentType: 5126, count: vertices, type: "VEC3", min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] },
+      { componentType: 5126, count: vertices, type: "VEC3" },
+      { componentType: 5123, count: indices.length, type: "SCALAR" },
+    ],
+  }, bytes)
 }

@@ -395,9 +395,10 @@ function sameOrigin(request: Request, url: URL): boolean {
  * script but the app's own file, and never show this inside another site's frame - a frame is how a page
  * gets someone to click "Allow" without knowing it. 'wasm-unsafe-eval' lets the 3D viewer compile its
  * WebAssembly mesh decoder (compressed models need it); it does not allow eval or any script but our files.
+ * worker-src blob: is for its Draco and KTX2 decoders, which run in a worker made from our own vendored files.
  */
 const PAGE_HEADERS = {
-  "content-security-policy": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:*; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:*; worker-src 'self' blob:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
   "referrer-policy": "no-referrer",
@@ -447,6 +448,10 @@ const VENDOR: Record<string, { file: string; type: string }> = {
   "/vendor/xterm.js": { file: ASSETS.xtermJs, type: "text/javascript; charset=utf-8" },
   "/vendor/xterm.css": { file: ASSETS.xtermCss, type: "text/css; charset=utf-8" },
   "/vendor/addon-fit.js": { file: ASSETS.addonFit, type: "text/javascript; charset=utf-8" },
+  "/vendor/draco/draco_wasm_wrapper.js": { file: ASSETS.dracoWrapper, type: "text/javascript; charset=utf-8" },
+  "/vendor/draco/draco_decoder.wasm": { file: ASSETS.dracoWasm, type: "application/wasm" },
+  "/vendor/basis/basis_transcoder.js": { file: ASSETS.basisJs, type: "text/javascript; charset=utf-8" },
+  "/vendor/basis/basis_transcoder.wasm": { file: ASSETS.basisWasm, type: "application/wasm" },
 }
 
 /**

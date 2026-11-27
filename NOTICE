@@ -21,3 +21,7 @@ app, each under its own license (the files keep their license headers):
 - <model-viewer> (https://github.com/google/model-viewer), Apache License 2.0,
   Copyright 2019 Google LLC. It bundles three.js (https://threejs.org), MIT
   License, Copyright 2010-2026 three.js authors, and Lit, BSD-3-Clause.
+- The Draco mesh decoder (https://github.com/google/draco, Apache License 2.0,
+  Copyright 2017 The Draco Authors) and the Basis Universal KTX2 transcoder
+  (https://github.com/BinomialLLC/basis_universal, Apache License 2.0,
+  Copyright 2019-2021 Binomial LLC), as shipped in three.js's examples.

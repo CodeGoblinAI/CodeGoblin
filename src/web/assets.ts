@@ -12,5 +12,14 @@ import xtermCss from "../../node_modules/@xterm/xterm/css/xterm.css" with { type
 import addonFit from "../../node_modules/@xterm/addon-fit/lib/addon-fit.js" with { type: "file" }
 // The 3D viewer: Google's <model-viewer>, three.js inside, one file. Loaded by the page only when it shows a model.
 import modelViewer from "../../node_modules/@google/model-viewer/dist/model-viewer.min.js" with { type: "file" }
+// Its decoders for compressed models (Draco meshes, KTX2 textures), from the pinned three.js it is built on. It
+// would fetch them from www.gstatic.com, which the page's policy does not allow, so a compressed model failed.
+import dracoWrapper from "../../node_modules/three/examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js" with { type: "file" }
+import dracoWasm from "../../node_modules/three/examples/jsm/libs/draco/gltf/draco_decoder.wasm" with { type: "file" }
+import basisJs from "../../node_modules/three/examples/jsm/libs/basis/basis_transcoder.js" with { type: "file" }
+import basisWasm from "../../node_modules/three/examples/jsm/libs/basis/basis_transcoder.wasm" with { type: "file" }
 
-export const ASSETS = { page, appJs, logo, xtermJs, xtermCss, addonFit, modelViewer } as unknown as Record<"page" | "appJs" | "logo" | "xtermJs" | "xtermCss" | "addonFit" | "modelViewer", string>
+export const ASSETS = { page, appJs, logo, xtermJs, xtermCss, addonFit, modelViewer, dracoWrapper, dracoWasm, basisJs, basisWasm } as unknown as Record<
+  "page" | "appJs" | "logo" | "xtermJs" | "xtermCss" | "addonFit" | "modelViewer" | "dracoWrapper" | "dracoWasm" | "basisJs" | "basisWasm",
+  string
+>

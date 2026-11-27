@@ -121,6 +121,21 @@ test("the page cannot be put inside another site's frame, and loads nothing from
   // Our own files, and WebAssembly for the 3D viewer's decoder - never eval, never inline script.
   expect(policy.split(";").find((part) => part.trim().startsWith("script-src"))?.trim()).toBe("script-src 'self' 'wasm-unsafe-eval'")
   expect(policy).not.toContain("'unsafe-eval'")
+  // The 3D viewer's Draco/KTX2 decoders run in a worker made from our own files (a blob of their text).
+  expect(policy.split(";").find((part) => part.trim().startsWith("worker-src"))?.trim()).toBe("worker-src 'self' blob:")
   expect(page.headers["x-content-type-options"]).toBe("nosniff")
   expect(page.headers["referrer-policy"]).toBe("no-referrer")
+})
+
+test("the 3D viewer's decoders are served by the app itself", async () => {
+  for (const [route, type] of [
+    ["/vendor/draco/draco_wasm_wrapper.js", "text/javascript"],
+    ["/vendor/draco/draco_decoder.wasm", "application/wasm"],
+    ["/vendor/basis/basis_transcoder.js", "text/javascript"],
+    ["/vendor/basis/basis_transcoder.wasm", "application/wasm"],
+  ]) {
+    const response = await raw("GET", route, {})
+    expect(response.status).toBe(200)
+    expect(response.headers["content-type"]).toContain(type)
+  }
 })
