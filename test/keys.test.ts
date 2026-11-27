@@ -20,11 +20,18 @@ describe("key parsing", () => {
   // Alt+A arrives as Escape and "a" together. Read as two keys it emptied the box and typed an "a".
   test("Alt with a letter is one Alt key, not Escape then the letter", () => {
     expect(parseKeys(ESC + "a")).toEqual([{ type: "alt", value: "a" }])
-    expect(parseKeys(ESC + "Z" + "x")).toEqual([{ type: "alt", value: "Z" }, { type: "char", value: "x" }])
+    expect(parseKeys("x" + ESC + "Z")).toEqual([{ type: "char", value: "x" }, { type: "alt", value: "Z" }])
     expect(parseKeys(ESC + " ")).toEqual([{ type: "alt", value: " " }])
     // Still themselves: Alt+Enter is a new line, ESC [ and ESC O start sequences.
     expect(parseKeys(ESC + "\r")).toEqual([{ type: "newline" }])
     expect(parseKeys(ESC + "OP")[0]?.type).not.toBe("alt")
+  })
+
+  // While the app was busy, Esc to stop and the next letters typed arrived as one chunk, were read as Alt+n,
+  // and the turn kept running.
+  test("Escape followed by typing in the same chunk is Escape, then the letters", () => {
+    expect(parseKeys(ESC + "no")).toEqual([{ type: "escape" }, { type: "char", value: "n" }, { type: "char", value: "o" }])
+    expect(parseKeys(ESC + "Zx")[0]).toEqual({ type: "escape" })
   })
 
   test("home, end, delete and page keys", () => {

@@ -129,9 +129,11 @@ export function parseKeys(input: string): Key[] {
         i += next === "\r" && input[i + 2] === "\n" ? 3 : 2
         continue
       }
-      // Alt+letter arrives as Escape and the letter in one piece; a real Escape press arrives alone. Read as
-      // Escape-then-letter it emptied the box and typed the letter.
-      if (next !== undefined && next !== "[" && next !== "O" && next.charCodeAt(0) >= 32 && next.charCodeAt(0) < 127) {
+      // Alt+letter arrives as Escape and the letter in one piece, and alone; a real Escape press arrives alone. Read
+      // as Escape-then-letter it emptied the box and typed the letter. Only when the pair is the end of what
+      // arrived: while the app is busy an Esc to stop and the next letters typed come in together ("ESC no"), and
+      // read as Alt+n the stop was lost.
+      if (next !== undefined && i + 2 === input.length && next !== "[" && next !== "O" && next.charCodeAt(0) >= 32 && next.charCodeAt(0) < 127) {
         keys.push({ type: "alt", value: next })
         i += 2
         continue

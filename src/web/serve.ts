@@ -427,8 +427,17 @@ const VENDOR: Record<string, { file: string; type: string }> = {
   "/vendor/addon-fit.js": { file: ASSETS.addonFit, type: "text/javascript; charset=utf-8" },
 }
 
+/**
+ * Requests answered only when long work ends, with nothing sent before: a video (up to 15 minutes), a typed !
+ * command, a long recording to transcribe. Bun closes a connection quiet for idleTimeout (255 s at most). Bun 1.4
+ * was seen to close a quiet GET but not a POST whose body it had read, which these are; they are exempted anyway,
+ * so a change in Bun cannot turn a finished video into "could not reach the server". pass-media-web checks it.
+ */
+const LONG_QUIET = new Set(["/api/media", "/api/shell", "/api/voice/transcribe"])
+
 async function handle(request: Request, server?: Bun.Server<TerminalSocket["data"]>): Promise<Response | undefined> {
   const url = new URL(request.url)
+  if (LONG_QUIET.has(url.pathname) && request.method === "POST") server?.timeout(request, 0)
 
   // The terminal: a WebSocket that must come from this page itself. Same
   // origin as every other API call, and an Origin header is required - a
@@ -1572,7 +1581,8 @@ for (const port of [4400, 4401, 4402, 4403, 0]) {
     server = Bun.serve<TerminalSocket["data"]>({
       port,
       hostname: "127.0.0.1",
-      idleTimeout: 255,
+      // Seconds a quiet connection is kept (Bun's most is 255). The passes set it short to show LONG_QUIET holds.
+      idleTimeout: Math.min(255, Math.max(1, Number(process.env.CODEGOBLIN_WEB_IDLE_SECONDS) || 255)),
       fetch: handle as (request: Request, server: Bun.Server<TerminalSocket["data"]>) => Promise<Response>,
       websocket: {
         open(socket) {

@@ -13,8 +13,9 @@ export const MEDIA_PRELOAD = ["--preload", path.join(path.dirname(fileURLToPath(
  * - xAI video: pending once, then done with `mp4`, billed $0.02.
  * - OpenAI images: `png` as b64_json.
  * `files` ({ glb, mp4, png }) is read on each request, so a pass can swap one. `seen` keeps each request.
+ * `videoPolls`: how many times a video is still pending before it is done (each poll is 5 s in the app).
  */
-export async function fakeMedia(files) {
+export async function fakeMedia(files, { videoPolls = 1 } = {}) {
   const seen = []
   const polls = {}
   let base = ""
@@ -36,7 +37,7 @@ export async function fakeMedia(files) {
       if (p.startsWith("/api.x.ai/v1/videos/")) {
         const id = p.split("/").pop()
         polls[id] = (polls[id] ?? 0) + 1
-        return polls[id] < 2
+        return polls[id] <= videoPolls
           ? json({ status: "pending", progress: 50 })
           : json({ status: "done", video: { url: "https://vidgen.x.ai/" + id + ".mp4", duration: 1 }, usage: { cost_in_usd_ticks: 200_000_000 } })
       }

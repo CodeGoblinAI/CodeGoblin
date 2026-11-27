@@ -12,13 +12,15 @@ const clips = tempDir("cg-media-clip-")
 // VP9 in MP4: Playwright's Chromium has no H.264. A real provider's H.264 plays in a real Chrome.
 execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=10", "-t", "1", "-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", path.join(clips, "clip.mp4")])
 const files = { glb: makeGlb(), mp4: fs.readFileSync(path.join(clips, "clip.mp4")), png: PNG }
-const media = await fakeMedia(files)
+// Pending twice: the video takes over 10 s, longer than the 1 s idle limit below plus Bun's few-second timer.
+const media = await fakeMedia(files, { videoPolls: 2 })
 const model = await fakeModel(() => ({ text: "noted" }))
 const project = tempDir("cg-media-project-")
 
 const h = await web({
   model, cwd: project, bunArgs: MEDIA_PRELOAD,
-  extraEnv: { CG_FAKE_MEDIA_URL: media.url, TRIPO_API_KEY: "fake-tripo", XAI_API_KEY: "fake-xai", OPENAI_API_KEY: "fake-openai" },
+  // A 1-second idle limit: the video takes longer than that, as a real one outlasts the 255 s limit.
+  extraEnv: { CG_FAKE_MEDIA_URL: media.url, TRIPO_API_KEY: "fake-tripo", XAI_API_KEY: "fake-xai", OPENAI_API_KEY: "fake-openai", CODEGOBLIN_WEB_IDLE_SECONDS: "1" },
 })
 const { page, box } = h
 const pick = async (id) => { await box.fill("/model " + id); await page.keyboard.press("Escape"); await page.keyboard.press("Enter"); await page.waitForTimeout(400) }

@@ -1,4 +1,5 @@
 import path from "node:path"
+import type { ChildProcess } from "node:child_process"
 import { shellCommand, spawn } from "../platform/process"
 import { killTree, shellEnvironment } from "./tools"
 import { endWithApp, endedAlready } from "../platform/reaper"
@@ -241,10 +242,9 @@ export async function startJob(command: string, root: string, options: { signal?
   const isWindows = process.platform === "win32"
   const shell = shellCommand(command)
   const child = spawn(shell.argv, { cwd: root, stdio: ["ignore", "pipe", "pipe"], env: shellEnvironment(), detached: !isWindows, ...shell.options })
-  endWithApp(child.pid)
-  child.once("close", () => endedAlready(child.pid))
   const job: Job = { id: "job" + ++counter, command, root, startedAt: Date.now(), output: "", total: 0, seen: 0, told: false, child, waiters: new Set() }
   jobs.set(job.id, job)
+  trackForApp(job, child)
 
   const take = (text: string) => {
     job.total += text.length
@@ -269,7 +269,7 @@ export async function startJob(command: string, root: string, options: { signal?
     job.exitedAt = Date.now()
     job.exitCode0 = code
     setTimeout(() => {
-      if (running(job) && child.pid) void leftBehind(child.pid, job.startedAt).then((left) => { if (running(job)) job.left = left })
+      if (running(job) && child.pid) void leftBehind(child.pid, job.startedAt).then((left) => { if (running(job)) holdLeft(job, left) })
     }, DRAIN_MS).unref?.()
   })
 
@@ -315,10 +315,9 @@ export async function runForeground(
   const shell = shellCommand(command)
   // Its own process group off Windows, so ending it ends everything it started.
   const child = spawn(shell.argv, { cwd: root, stdio: ["ignore", "pipe", "pipe"], env: shellEnvironment(), detached: !isWindows, ...shell.options })
-  endWithApp(child.pid)
-  child.once("close", () => endedAlready(child.pid))
   // Not in the list of jobs unless it outlives the wait.
   const job: Job = { id: "", command, root, startedAt: Date.now(), output: "", total: 0, seen: 0, told: false, child, waiters: new Set() }
+  trackForApp(job, child)
   let whole = ""
   let waiting = true
 
@@ -332,7 +331,7 @@ export async function runForeground(
       clearTimeout(timer)
       options.signal?.removeEventListener("abort", onStop)
       waited.delete(entry)
-      if (kill) killTree(child)
+      if (kill) endEverything(job)
       resolve(bounded(text))
     }
 
@@ -396,7 +395,7 @@ export async function runForeground(
     const leftRunning = async (code: number | null) => {
       const left = child.pid ? await leftBehind(child.pid, job.startedAt) : []
       if (settled || !running(job)) return
-      job.left = left
+      holdLeft(job, left)
       const ended = (whole.trim() || "(no output)") + (code === 0 ? "" : NEWLINE + `exit code ${code ?? "unknown"}`) + NEWLINE
       const what = describeLeft(left) + " that it started " + leftVerb(left)
       if (runningJobs() >= MAX_RUNNING) {
@@ -464,13 +463,41 @@ export async function readJob(args: { id?: unknown; wait_ms?: unknown; until?: u
 function endJob(job: Job) {
   if (!running(job)) return
   job.stopped = true
-  // Its own process gone, ending the tree from it finds nothing on Windows: what it left is found by the number
-  // they still give as their parent. Elsewhere the process group outlives its first process, and killTree ends it.
+  endEverything(job)
+}
+
+/**
+ * Ends a command and everything it started. Its own process gone, ending the tree from its number finds nothing
+ * on Windows - or, the number since given to another process, ends that one: what it left is found by the number
+ * they still give as their parent. Elsewhere the process group outlives its first process, and killTree ends it.
+ * Stopping a waited-for command (Esc) after its shell had exited used to leave a `start /b` server running.
+ */
+function endEverything(job: Job) {
   if (job.exitedAt !== undefined && process.platform === "win32" && job.child.pid) {
     endLeft(leftBehindNow(job.child.pid, job.startedAt))
     return
   }
   killTree(job.child)
+}
+
+/**
+ * Held by the reaper, which ends them if the app is closed hard: the command's own process until it exits - after
+ * that its number may be given to an unrelated process, which the reaper would then end - and from then on what
+ * it left running, until its output closes.
+ */
+function trackForApp(job: Job, child: ChildProcess) {
+  endWithApp(child.pid)
+  child.once("exit", () => endedAlready(child.pid))
+  child.once("close", () => {
+    endedAlready(child.pid)
+    for (const each of job.left ?? []) endedAlready(each.pid)
+  })
+}
+
+/** What a command left running, kept on the job and held by the reaper in its place. */
+function holdLeft(job: Job, left: Left[]) {
+  job.left = left
+  for (const each of left) endWithApp(each.pid)
 }
 
 /**

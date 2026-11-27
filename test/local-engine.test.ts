@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process"
 import { ENGINE_BUILD, ENGINE_BUILDS, buildsFor, installEngine, installedEngine, size, totalBytes } from "../src/core/local-engine"
 import { downloadModel, type CatalogEntry } from "../src/core/local-downloads"
 import { hasGpuBackend } from "../src/core/local-runtime"
+import { localCommand } from "../src/core/local-command"
 
 const temp = (prefix = "cg-engine-") => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 const stopped = { status: () => ({ state: "stopped" }) as any }
@@ -95,6 +96,52 @@ describe("installing", () => {
     const dir = path.join(temp(), "engine")
     expect(await installEngine({ dir, runtime: stopped, download: async () => { throw new Error("download cancelled") } })).toMatch(/^Stopped installing the .+ engine; \/local engine install \w+ resumes the download\.$/)
     expect(await installEngine({ dir, runtime: stopped, download: async () => { throw new Error("did not match its pinned SHA-256") } })).toMatch(/Could not install .+ SHA-256/)
+  })
+
+  // The download reports a cancel in its own words, which named /local pull - a command that lists models.
+  test("a cancel the download words its own way still says how to resume the engine", async () => {
+    const own = new Error("Stopped downloading llama.cpp Vulkan engine; the partial file is kept and /local pull resumes it.", { cause: new Error("download cancelled") })
+    expect(await installEngine({ dir: path.join(temp(), "engine"), runtime: stopped, download: async () => { throw own } })).toMatch(/^Stopped installing the .+ engine; \/local engine install \w+ resumes the download\.$/)
+    const signal = AbortSignal.abort()
+    expect(await installEngine({ dir: path.join(temp(), "engine"), runtime: stopped, signal, download: async () => { throw new Error("socket closed") } })).toMatch(/^Stopped installing/)
+  })
+
+  // Windows: an antivirus scan holds a just-unpacked .exe, the cleanup threw EBUSY, and a function that promises
+  // never to throw became an unhandled rejection in the web server.
+  test("a cleanup that fails does not throw, and does not undo an install that worked", async () => {
+    const busy = spyOn(fs, "rmSync").mockImplementation(() => { throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }) })
+    try {
+      expect(await installEngine({ dir: path.join(temp(), "engine"), runtime: stopped, download: async () => { throw new Error("did not match its pinned SHA-256") } })).toMatch(/Could not install .+ SHA-256/)
+    } finally {
+      busy.mockRestore()
+    }
+    const dir = path.join(temp(), "engine")
+    const realRm = fs.rmSync.bind(fs)
+    let swapped = false
+    const late = spyOn(fs, "rmSync").mockImplementation(((target: fs.PathLike, options?: fs.RmOptions) => {
+      // Everything removed after the new engine is in place is busy.
+      if (swapped) throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" })
+      return realRm(target, options)
+    }) as any)
+    const rename = fs.renameSync.bind(fs)
+    const swap = spyOn(fs, "renameSync").mockImplementation(((from: fs.PathLike, to: fs.PathLike) => { rename(from, to); if (String(to) === dir) swapped = true }) as any)
+    try {
+      expect(await installEngine({ dir, runtime: stopped, download: async () => archive({ [server]: "new" }) })).toMatch(/^Installed llama.cpp/)
+    } finally {
+      late.mockRestore()
+      swap.mockRestore()
+    }
+    expect(swapped).toBe(true)
+    expect(fs.readFileSync(path.join(dir, server), "utf8")).toBe("new")
+  })
+
+  test("/local engine install while one is running says so instead of starting another", async () => {
+    let release!: () => void
+    const first = installEngine({ dir: path.join(temp(), "engine"), runtime: stopped, download: () => new Promise((_, reject) => { release = () => reject(new Error("download cancelled")) }) })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(await localCommand("engine install", undefined, stopped)).toMatch(/^Already installing the .+ engine/)
+    release()
+    await first
   })
 })
 

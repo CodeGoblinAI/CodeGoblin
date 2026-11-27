@@ -271,6 +271,23 @@ describe("a command that ends and leaves something running", () => {
     expect(alive(pid)).toBe(false)
   }, 30_000)
 
+  // Esc in the moment after the shell ended and before what it left was looked for: on Windows the tree was ended
+  // from the shell's number, which was gone (or given to another process), and the server kept running.
+  test("stopping a waited-for command after its shell has ended still ends what it left", async () => {
+    const root = project()
+    const stop = new AbortController()
+    const answer = runTool("shell", { command: leaves("c.txt"), timeout_ms: 30_000 }, root, undefined, stop.signal)
+    const pid = await pidIn(root, "c.txt")
+    expect(alive(pid)).toBe(true)
+    await sleep(150)
+    stop.abort()
+    const result = await answer
+    await sleep(800)
+    // Answered as stopped (not yet handed over as a job): then nothing it started may still run.
+    if (result.startsWith("stopped by the user")) expect(alive(pid)).toBe(false)
+    else { await stopJob("job1", root); expect(result).toContain("kept as job1") }
+  }, 30_000)
+
   test("what was left is found by parent and start time; a reused number's own children are not", async () => {
     const { leftFrom, describeLeft } = await import("../src/platform/process-tree")
     const rows = [

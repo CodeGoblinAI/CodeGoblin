@@ -38,8 +38,11 @@ export async function localCommand(argument: string, current?: string, runtime: 
       const chosen = named ? builds.find((build) => build.flavor === named) : builds[0]
       if (!chosen) return builds.length ? `Choose one of: ${builds.map((build) => build.flavor).join(", ")}.` : "There is no llama.cpp build for this computer to install."
       if (runtime.status().state !== "stopped") return "A local model is running; /local stop it first, since a running engine cannot be replaced."
+      // One at a time: "Installing..." while another install ran was the wrong answer.
+      const underway = engineInstall()
+      if (underway && (underway.state === "downloading" || underway.state === "unpacking")) return `Already installing the ${underway.label} engine; /local shows how far it is.`
       // It runs on; /local shows how far it is, and says how it ended.
-      void installEngine({ flavor: chosen.flavor, runtime })
+      void installEngine({ flavor: chosen.flavor, runtime }).catch(() => {})
       return `Installing llama.cpp ${ENGINE_BUILD} (v1.0.0), ${chosen.label}, from GitHub, checked against its pinned SHA-256. /local shows progress; /local cancel stops it.`
     }
     // The surfaces open a picker and ask before downloading; this is the typed fallback.

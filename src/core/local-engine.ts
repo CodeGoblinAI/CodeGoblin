@@ -154,17 +154,39 @@ export async function installEngine(options: InstallOptions = {}): Promise<strin
     fs.rmSync(previous, { recursive: true, force: true })
     if (fs.existsSync(target)) fs.renameSync(target, previous)
     fs.renameSync(ready, target)
-    fs.rmSync(staging, { recursive: true, force: true })
+    // Installed. Tidying up after it cannot turn that into a failure.
+    tidy(staging)
     // The archives have done their job; a later install of the same build downloads again, which is rare.
-    for (const archive of archives) fs.rmSync(archive, { force: true })
+    for (const archive of archives) tidy(archive)
     return say("done", `Installed llama.cpp ${ENGINE_BUILD} (v1.0.0), ${build.label}: ${build.about}. Local models start with it on their next prompt.`)
   } catch (error) {
-    fs.rmSync(staging, { recursive: true, force: true })
+    tidy(staging)
     const message = error instanceof Error ? error.message : String(error)
-    return say("failed", /cancel|abort/i.test(message)
+    return say("failed", stoppedOnPurpose(error, options.signal)
       ? `Stopped installing the ${build.label} engine; /local engine install ${build.flavor} resumes the download.`
       : `Could not install the ${build.label} engine: ${message}`)
   }
+}
+
+/**
+ * Removed if it can be. On Windows an antivirus scan holds a newly unpacked .exe for a moment (EBUSY, EPERM), and
+ * a throw here, in a function that promises not to, became an unhandled rejection that could end the web server.
+ */
+function tidy(target: string) {
+  try { fs.rmSync(target, { recursive: true, force: true }) } catch { /* left for the next install, which clears it */ }
+}
+
+/**
+ * Whether the install was stopped by the person (/local cancel). The download says so in its own words ("Stopped
+ * downloading ...; /local pull resumes it"), which named the wrong command, so the cause is looked at as well.
+ */
+function stoppedOnPurpose(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true
+  for (let each: unknown = error, depth = 0; each && depth < 5; each = each instanceof Error ? each.cause : undefined, depth++) {
+    if (each instanceof Error && each.name === "AbortError") return true
+    if (/cancel|abort/i.test(each instanceof Error ? each.message : String(each))) return true
+  }
+  return false
 }
 
 /** The first file of that name anywhere under a folder. */
