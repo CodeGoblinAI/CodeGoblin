@@ -3421,6 +3421,16 @@ window.addEventListener("keydown", (event) => {
   }
   if (!busy || Date.now() - escapeClosedAt < 800) return
   event.preventDefault()
+  // The model's question waiting: Escape dismisses it (clearing a half-typed answer first), as the terminal app
+  // does, and the model carries on without an answer - the turn is not stopped.
+  const question = [...thread.querySelectorAll('.question[data-permission-state="pending"]')].pop()
+  if (question) {
+    escapeClosedAt = Date.now()
+    const own = question.querySelector(".qown input")
+    if (event.target === own && own.value) { own.value = ""; return }
+    question.querySelector(".qdismiss")?.click()
+    return
+  }
   // An approval waiting: Escape answers it Reject, as in the terminal app (and Claude Code), and the model
   // carries on knowing why; the whole answer is not thrown away.
   const waiting = [...thread.querySelectorAll(".permission")].reverse().find((box) => box.querySelector("button.preject:not([disabled]), button:not([disabled])"))

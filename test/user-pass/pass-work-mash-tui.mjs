@@ -42,8 +42,12 @@ try {
   await type("a note for later")
   check("letters typed while it waits are kept, and it says so", await waitFor(() => /kept for after this question: a note for later/.test(screen()), 3000), screen().split("\n").filter((l) => /kept/.test(l)).join(" | "))
   await delay(GRACE)
-  t.write(ESC)
-  check("Escape rejects it, and the third follows", await asking("three"))
+  // A double Esc, as the old tip taught: the first rejects, the second must not stop the whole answer.
+  t.write(ESC); await delay(60); t.write(ESC)
+  check("a double Escape rejects it, and the third follows", await asking("three"))
+  // The third came at once (same step); the double Esc's second press must not reject it unseen.
+  await delay(400)
+  check("and the second press did not reject the third, which still waits", /allow shell: echo three/.test(screen()) && /Allow once/.test(screen()), screen().slice(-400))
   await delay(GRACE)
   t.write(DOWN + DOWN + DOWN); await delay(150); t.write(ENTER)
   await waitFor(() => /results:/.test(screen()), 10000)

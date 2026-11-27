@@ -73,6 +73,12 @@ export type Message = {
   reasoning?: string
   /** UI/session metadata; never forwarded as an API field. */
   stopped?: boolean
+  /**
+   * The provider whose tool calls carry `extra_content`. It goes back only to that provider: a strict one
+   * (Mistral) refuses the whole request over a field it does not know. Older sessions have none; only Gemini
+   * sends it, so those count as Google's.
+   */
+  extraFrom?: string
   /** A command the person ran with `!`; shown as its output, not as something they said. Metadata only. */
   typed?: boolean
   /** When it was written, for /timestamps. Metadata only - never sent. */
@@ -173,7 +179,7 @@ function chatEndpoint(provider: Provider, modelId?: string): string {
  * Messages carry a display copy for the UI, and providers that validate their
  * input reject unknown keys outright - so the wire gets the wire fields.
  */
-const wire = (messages: Message[], memory?: string, images = false, instructions?: string, replayReasoning = false) => {
+const wire = (messages: Message[], memory?: string, images = false, instructions?: string, replayReasoning = false, providerId?: string) => {
   const sent: ReturnType<typeof shape>[] = []
   // Pictures a tool opened. A tool result is text on this wire, so they follow the step's results as one
   // message the model can look at.
@@ -201,7 +207,12 @@ const wire = (messages: Message[], memory?: string, images = false, instructions
     flush()
     // The reasoning goes back as its own field, only to providers that want it, and only beside tool calls.
     const extra = replayReasoning && raw.reasoning && raw.tool_calls?.length ? { reasoning_content: raw.reasoning } : {}
-    sent.push({ ...shape(raw, images), ...extra })
+    // A call's extra_content goes back only to the provider that attached it.
+    const own = (raw.extraFrom ?? "google") === providerId
+    const calls = raw.tool_calls?.some((call) => call.extra_content) && !own
+      ? raw.tool_calls.map(({ extra_content: _, ...call }) => call)
+      : raw.tool_calls
+    sent.push({ ...shape({ ...raw, tool_calls: calls }, images), ...extra })
   }
   flush()
   return finish(sent, memory, instructions)
@@ -570,6 +581,7 @@ async function* runTurns(input: {
           [input.instructions, input.permissions?.planning ? PLANNING : undefined].filter(Boolean).join(String.fromCharCode(10, 10)) ||
             undefined,
           input.provider.replayReasoning,
+          input.provider.id,
         ),
         tools: localChat ? undefined : offeredTools(input),
         stream: true,
@@ -767,6 +779,7 @@ async function* runTurns(input: {
         function: { name: call.name, arguments: call.args || "{}" },
         ...(call.extra ? { extra_content: call.extra } : {}),
       })),
+      ...(pending.some((call) => call.extra) ? { extraFrom: input.provider.id } : {}),
     })
     partial = ""
 
@@ -803,6 +816,11 @@ async function* runTurns(input: {
         Boolean(input.extraTools?.has(call.name)) || Boolean(input.subagents?.has(call.name))
       if (!exists) {
         decided.push({ call, args, allowed: true, invalid: `error: there is no tool called ${call.name.slice(0, 80)}. Nothing was run. Use one of the tools you were given.` })
+        continue
+      }
+      // Memory switched off is not asked about either: "Allow memory?" for a call that can only answer "turned off".
+      if (call.name === "memory" && input.memoryTool !== true) {
+        decided.push({ call, args, allowed: true, invalid: "error: the memory tool is turned off in Settings > Memory; tell the user what to remember instead" })
         continue
       }
       const verdict = input.permissions && usable(call.name) ? await input.permissions.decide(call.name, call.args, input.root) : undefined

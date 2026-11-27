@@ -44,7 +44,7 @@ const realFetch = globalThis.fetch
 afterEach(() => { globalThis.fetch = realFetch })
 const sse = (chunk: unknown) => new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`)
 
-async function turn(memoryTool: boolean | undefined, root: string) {
+async function turn(memoryTool: boolean | undefined, root: string, permissions?: unknown) {
   const sent: any[] = []
   globalThis.fetch = (async (_url: string, init: RequestInit) => {
     sent.push(JSON.parse(String(init.body)))
@@ -52,7 +52,7 @@ async function turn(memoryTool: boolean | undefined, root: string) {
       ? sse({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "memory", arguments: JSON.stringify({ action: "add", content: "deploys go through staging" }) } }] } }] })
       : sse({ choices: [{ delta: { content: "ok" } }] })
   }) as typeof fetch
-  for await (const _ of runAgent({ provider, modelId: "m", apiKey: "k", messages: [{ role: "user", content: "remember that deploys go through staging" }], root, maxTurns: 3, ...(memoryTool === undefined ? {} : { memoryTool }) })) {}
+  for await (const _ of runAgent({ provider, modelId: "m", apiKey: "k", messages: [{ role: "user", content: "remember that deploys go through staging" }], root, maxTurns: 3, ...(memoryTool === undefined ? {} : { memoryTool }), ...(permissions ? { permissions: permissions as any } : {}) })) {}
   return sent
 }
 
@@ -70,4 +70,13 @@ test("the model is offered the tool only while it is switched on, and a call whi
     expect(result.content).toMatch(/memory tool is turned off in Settings > Memory/)
     expect((await memory.list({ project: off })).map((entry) => entry.content)).not.toContain("deploys go through staging")
   }
+})
+
+// "Allow memory?" for a call that can only answer "turned off" asked the person about nothing.
+test("a memory call while switched off is not asked about", async () => {
+  let asked = 0
+  const permissions = { decide: async () => { asked++; return { allowed: true } } }
+  const sent = await turn(false, project(), permissions)
+  expect(asked).toBe(0)
+  expect(sent[1].messages.find((message: any) => message.role === "tool").content).toMatch(/turned off in Settings > Memory/)
 })

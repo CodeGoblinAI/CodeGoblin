@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import fs from "node:fs"
 import path from "node:path"
-import { runAgent, type AgentEvent } from "../src/core/agent"
+import { runAgent, type AgentEvent, type Message } from "../src/core/agent"
 import type { Provider } from "../src/core/providers"
 
 /**
@@ -1012,6 +1012,28 @@ test("what a provider attaches to a tool call goes back to it with the call", as
   expect(replayed.tool_calls[0].extra_content).toEqual({ google: { thought_signature: "sig-abc" } })
   // A call that came with nothing extra goes back with nothing extra.
   expect(sent[0].messages.every((message: any) => !message.tool_calls?.some((call: any) => "extra_content" in call))).toBe(true)
+})
+
+// A strict provider (Mistral: 422) refuses a request over a field it does not know, so after /model the
+// conversation could not go on.
+test("what one provider attached to a call is not sent to another", async () => {
+  const sent: any[] = []
+  globalThis.fetch = (async (_url: string, init: RequestInit) => { sent.push(JSON.parse(String(init.body))); return answers("ok") }) as typeof fetch
+  const history = (extraFrom?: string): Message[] => [
+    { role: "user", content: "go" },
+    { role: "assistant", content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "list_files", arguments: "{}" }, extra_content: { google: { thought_signature: "sig" } } }], ...(extraFrom ? { extraFrom } : {}) },
+    { role: "tool", content: "a.txt", tool_call_id: "c1" },
+    { role: "user", content: "next" },
+  ]
+  const callsSent = () => sent.at(-1).messages.find((message: any) => message.tool_calls).tool_calls[0]
+  for await (const _ of runAgent({ provider, modelId: "test-model", apiKey: "k", messages: history("google"), root: process.cwd(), maxTurns: 1 })) {}
+  expect("extra_content" in callsSent()).toBe(false)
+  expect(sent.at(-1).messages.some((message: any) => "extraFrom" in message)).toBe(false)
+  // An older session, saved before calls were marked, counts as Gemini's.
+  for await (const _ of runAgent({ provider, modelId: "test-model", apiKey: "k", messages: history(), root: process.cwd(), maxTurns: 1 })) {}
+  expect("extra_content" in callsSent()).toBe(false)
+  for await (const _ of runAgent({ provider: { ...provider, id: "google" }, modelId: "test-model", apiKey: "k", messages: history(), root: process.cwd(), maxTurns: 1 })) {}
+  expect(callsSent().extra_content).toEqual({ google: { thought_signature: "sig" } })
 })
 
 describe("what a provider does that it should not", () => {

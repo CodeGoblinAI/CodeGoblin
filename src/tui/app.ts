@@ -4813,7 +4813,11 @@ process.stdin.on("data", (chunk) => {
         const own = options.length
         if (pressed.type === "up") { askingChoice = Math.max(0, askingChoice - 1); render(); continue }
         if (pressed.type === "down") { askingChoice = Math.min(own, askingChoice + 1); render(); continue }
-        if (pressed.type === "escape") { settleQuestion(entry, undefined); continue }
+        // The settle mark: the second press of a double Esc must not go on to stop the whole answer.
+        if (pressed.type === "escape") {
+          if (Date.now() - escapeUsedAt < ESCAPE_SETTLE_MS) continue
+          escapeUsedAt = Date.now(); settleQuestion(entry, undefined); continue
+        }
         let picked = false
         if (pressed.type === "char" && /^[1-9]$/.test(pressed.value) && Number(pressed.value) <= own + 1) {
           const index = Number(pressed.value) - 1
@@ -4858,12 +4862,14 @@ process.stdin.on("data", (chunk) => {
       }
       // A question that has only just appeared is not answered by a key meant for what was there before - the
       // second Enter of a double Enter approved the next command, unseen. Escape (Reject) is always safe.
-      if (Date.now() - pendingSince < PENDING_GRACE_MS && pressed.type !== "escape") continue
+      // Nor the second press of a double Esc: the next approval of the same step appears at once, and rejecting it
+      // unseen is still answering for the person.
+      if (Date.now() - pendingSince < PENDING_GRACE_MS && (pressed.type !== "escape" || Date.now() - escapeUsedAt < ESCAPE_SETTLE_MS)) continue
       if (pressed.type === "up") { pendingChoice = Math.max(0, pendingChoice - 1); render(); continue }
       const choices = decisionsFor(pending.tool)
       if (pressed.type === "down") { pendingChoice = Math.min(choices.length - 1, pendingChoice + 1); render(); continue }
       if (pressed.type === "enter") { answerPending(choices[pendingChoice]!.id); continue }
-      if (pressed.type === "escape") { answerPending("reject"); continue }
+      if (pressed.type === "escape") { escapeUsedAt = Date.now(); answerPending("reject"); continue }
       continue
     }
 

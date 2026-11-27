@@ -16,6 +16,7 @@ const model = await fakeModel((sent) => {
   // Not echo: Never for this session on an echo above refuses every echo without asking, as it should.
   if (/one more/.test(asked)) return { tool: "shell", args: { command: "hostname>>log.txt" } }
   if (/write notes/.test(asked)) return { tool: "write_file", args: { path: "notes.md", content: "first draft\n" } }
+  if (/ask me/.test(asked)) return { tool: "question", args: { question: "Which colour should it be?", options: [{ label: "Red" }, { label: "Blue" }] } }
   if (/plan it/.test(asked)) return { tool: "write_file", args: { path: "planned.md", content: "should not exist\n" } }
   return { text: "answer to: " + asked.slice(0, 50) }
 })
@@ -60,6 +61,15 @@ try {
   await idle(); await delay(600)
   check("Escape while an approval waits rejects that call, and the command never runs", log().length === lines, JSON.stringify(log()))
   check("and the model is told it was refused, and answers", /refused/i.test(await h.thread()) && /results:/.test((await h.thread()).slice(-300)), (await h.thread()).slice(-300))
+
+  // ---- Escape on the model's question: dismisses it, and the answer carries on (it used to stop the turn) ----
+  await type("ask me something")
+  for (let i = 0; i < 60 && !(await page.locator('.question[data-permission-state="pending"]').count()); i++) await delay(100)
+  await page.locator("#thread").click({ position: { x: 5, y: 5 } })
+  await page.keyboard.press("Escape"); await delay(60); await page.keyboard.press("Escape")
+  await idle(); await delay(600)
+  const afterQuestion = await h.thread()
+  check("Escape (even twice) on the model's question dismisses it, and the model carries on", /dismissed/.test(afterQuestion) && /results:/.test(afterQuestion.slice(-200)) && !/stopped/i.test(afterQuestion.slice(-200)), afterQuestion.slice(-300))
 
   // ---- a file, then undo and redo in a burst ----
   await type("write notes please")
