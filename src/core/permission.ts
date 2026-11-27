@@ -4,7 +4,7 @@ import { statSync } from "node:fs"
 import path from "node:path"
 import { loadConfig, type RuleAction } from "./config"
 import { mostSpecific } from "./wildcard"
-import { isSecretPath, pathArgument, secretPathsIn, secretsByPattern, secretsInScripts, unescapeCmdCarets } from "./secret-files"
+import { isSecretPath, partsWithFolders, pathArgument, remotePath, secretPathsIn, secretsByPattern, secretsInScripts, unescapeCmdCarets } from "./secret-files"
 import { patchPaths } from "./patch"
 import { visibleCall } from "./terminal-safe"
 
@@ -131,6 +131,8 @@ export function setAppPort(port: number | undefined): void {
 }
 
 const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)$/i
+/** The ports the web server tries first (serve.ts): known to the terminal app too, which never set appPort. */
+const APP_PORTS = new Set([4400, 4401, 4402, 4403])
 
 /**
  * A browser sent to a file on this computer, or to one of the browser's own pages, is asked about in every mode,
@@ -172,7 +174,7 @@ function browserScopes(tool: string, detail: string, root?: string): Scope[] {
     const protocol = parsed.protocol.toLowerCase()
     if (protocol === "http:" || protocol === "https:") {
       const port = Number(parsed.port || (protocol === "https:" ? 443 : 80))
-      if (appPort !== undefined && port === appPort && LOOPBACK.test(parsed.hostname)) {
+      if ((port === appPort || APP_PORTS.has(port)) && LOOPBACK.test(parsed.hostname)) {
         return [...scripted, { key: "secret:app:" + port, words: "opening CodeGoblin's own page in the browser (from there a page can run commands)" }]
       }
       return scripted
@@ -180,7 +182,11 @@ function browserScopes(tool: string, detail: string, root?: string): Scope[] {
     if (protocol === "about:" && parsed.href === "about:blank") return scripted
     if (protocol === "data:") return scripted
     if (protocol === "file:") {
-      try { file = fileURLToPath(parsed) } catch { file = decodeURIComponent(parsed.pathname) }
+      try {
+        file = fileURLToPath(parsed)
+      } catch {
+        try { file = decodeURIComponent(parsed.pathname) } catch { return [...scripted, { key: "secret:" + parsed.href.toLowerCase(), words: "opening " + parsed.href + " in the browser" }] }
+      }
     } else {
       // chrome://, edge://, view-source:, chrome-extension://, devtools:// - the browser's own pages.
       return [...scripted, { key: "secret:" + parsed.href.toLowerCase(), words: "opening " + parsed.href + " in the browser" }]
@@ -508,8 +514,16 @@ function secretScopes(tool: string, detail: string, root?: string): Scope[] {
   const patterned = tool === "shell" && root
     ? secretsByPattern(commandOf(detail), root).filter((file) => !files.includes(file)).map((file) => ({ key: "secret:" + file.split(BACKSLASH).join("/").toLowerCase(), words: `reading ${file} (by a wildcard or short name)` }))
     : []
+  // A plain name after a cd: `cd %USERPROFILE%\.ssh && type deploy_key` names a key only with its folder.
+  const moved = tool === "shell" && root
+    ? partsWithFolders(commandOf(detail), root)
+      .filter((part) => part.dir !== root)
+      .flatMap((part) => part.words.slice(1).filter((word) => !/^-/.test(word) && !/^\/[a-z?]{1,3}$/i.test(word)).map((word) => path.resolve(part.dir, word)))
+      .filter((file) => isSecretPath(file) && !files.includes(file))
+      .map((file) => ({ key: "secret:" + file.split(BACKSLASH).join("/").toLowerCase(), words: "reading " + file }))
+    : []
   const seen = new Set<string>()
-  return [...named, ...scripted, ...patterned, ...browserScopes(tool, detail, root)].filter((scope) => !seen.has(scope.key) && Boolean(seen.add(scope.key)))
+  return [...named, ...scripted, ...patterned, ...moved, ...browserScopes(tool, detail, root)].filter((scope) => !seen.has(scope.key) && Boolean(seen.add(scope.key)))
 }
 
 function ownScopes(tool: string, detail: string): Scope[] {
@@ -652,7 +666,7 @@ function folderOf(token: string): string {
   // What is there decides, when something is: /etc/hosts is a file with no dot in its name, and was taken
   // for a folder. For what does not exist yet, a dot in the last part is the guess.
   try {
-    return statSync(normal).isDirectory() ? normal : path.dirname(normal)
+    if (!remotePath(normal)) return statSync(normal).isDirectory() ? normal : path.dirname(normal)
   } catch { /* not there: guess from the name */ }
   const last = normal.split(/[\\/]/).pop() ?? ""
   return last.includes(".") ? path.dirname(normal) : normal
