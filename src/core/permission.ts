@@ -874,6 +874,11 @@ export class Permissions {
   private root?: string
 
   /** `root`: the folder a command runs in, so a script it runs can be read for the secret files it names. */
+  /** The secret files a call reaches (secretScopes) that are not approved for this session, by key. */
+  unapprovedSecrets(tool: string, detail: string, root?: string): string[] {
+    return secretScopes(tool, detail, root ?? this.root).map((scope) => scope.key).filter((key) => !this.granted.has(key))
+  }
+
   async decide(tool: string, detail: string, root?: string): Promise<Verdict> {
     if (root) this.root = root
     const automatic = this.automaticVerdict(tool, detail, root ?? this.root)

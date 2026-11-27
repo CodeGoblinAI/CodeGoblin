@@ -787,6 +787,8 @@ async function* runTurns(input: {
     // prompt is a question put to a person; two of them arriving at once is
     // not something a person can answer. Only the work afterwards overlaps.
     const decided: {
+      /** For a shell call: the secret files it reached when decided, to tell new ones from them when it runs. */
+      secrets?: string[]
       call: ToolCall
       args: unknown
       allowed: boolean
@@ -824,7 +826,8 @@ async function* runTurns(input: {
         continue
       }
       const verdict = input.permissions && usable(call.name) ? await input.permissions.decide(call.name, call.args, input.root) : undefined
-      if (!verdict || verdict.allowed) decided.push({ call, args, allowed: true })
+      const secrets = call.name === "shell" && input.permissions ? input.permissions.unapprovedSecrets(call.name, call.args, input.root) : undefined
+      if (!verdict || verdict.allowed) decided.push({ call, args, allowed: true, secrets })
       else decided.push({ call, args, allowed: false, refusal: verdict })
     }
 
@@ -902,9 +905,24 @@ async function* runTurns(input: {
           results.set(entry.call.id, await run(entry))
         }),
     )
+    let changed = false
     for (const entry of runnable.filter((each) => !isConcurrent(each.call.name))) {
       if (input.signal?.aborted) return
+      // A script written earlier in this same step was read for the secret files it names before it existed
+      // (every call is decided before any runs): write dump.py, then `python dump.py` reached Login Data unasked.
+      // Read again now that it does; new ones are asked about, in every mode.
+      if (changed && entry.call.name === "shell" && input.permissions) {
+        const now = input.permissions.unapprovedSecrets(entry.call.name, entry.call.args, input.root)
+        if (now.some((key) => !(entry.secrets ?? []).includes(key))) {
+          const again = await input.permissions.decide(entry.call.name, entry.call.args, input.root)
+          if (!again.allowed) {
+            results.set(entry.call.id, again.reason)
+            continue
+          }
+        }
+      }
       results.set(entry.call.id, await run(entry))
+      changed = true
     }
 
     // Stored keys never reach the model, the saved conversation or the screen,

@@ -194,8 +194,12 @@ const OPEN_BROWSER = {
   },
 }
 
-/** The model's MCP tools, with open_browser among them while the panel is not open. */
-function withBrowserPanel(base: McpManager): McpManager {
+/**
+ * The model's MCP tools, with open_browser among them while the panel is not open - not in a conversation where
+ * the person switched the browser server off: calling it there reconnected the browser for every conversation.
+ */
+function withBrowserPanel(base: McpManager, off: string[] = []): McpManager {
+  if (off.includes(BROWSER_SERVER)) return base
   const open = () => browserMode(mcp) === "panel" && mcp.statuses().some((server) => server.name === BROWSER_SERVER && server.status === "connected")
   return Object.assign(Object.create(base) as McpManager, {
     schema: () => (open() ? base.schema() : [OPEN_BROWSER, ...base.schema()]),
@@ -1475,7 +1479,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
             // Offered only with /boost - or while subagents started under it are still out.
             subagents: !profile?.tools && (body.boost === true || subagents.running().length) ? subagents : undefined,
             tools: profile?.tools,
-            extraTools: withBrowserPanel(withoutServers(mcp, session.mcpOff ?? [])),
+            extraTools: withBrowserPanel(withoutServers(mcp, session.mcpOff ?? []), session.mcpOff ?? []),
             askUser,
             memory: await memory.recall({ project: root, session: session.id }),
             // Read fresh: the switch in Settings applies from the next answer.

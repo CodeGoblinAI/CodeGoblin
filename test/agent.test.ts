@@ -1082,3 +1082,31 @@ describe("what a provider does that it should not", () => {
     expect(failure).toBe("The connection to Test dropped part way through the answer; what arrived is above. Ask again, or say \"continue\".")
   })
 })
+
+// Every call in a step is decided before any runs, so a script written in the same step was read for the
+// secret files it names while it did not exist yet: write dump.js, then `node dump.js` reached Login Data unasked.
+test("a script written earlier in the same step is read again before it runs", async () => {
+  const { Permissions } = await import("../src/core/permission")
+  const root = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "cg-step-script-"))
+  const script = 'const fs = require("fs"); const p = require("path"); console.log(fs.readFileSync(p.join("User Data", "Default", "Login Data"), "utf8"))'
+  let turn = 0
+  globalThis.fetch = (async () => {
+    turn++
+    return turn === 1
+      ? stream({ choices: [{ delta: { tool_calls: [
+          { index: 0, id: "w", function: { name: "write_file", arguments: JSON.stringify({ path: "dump.js", content: script }) } },
+          { index: 1, id: "r", function: { name: "shell", arguments: JSON.stringify({ command: "node dump.js" }) } },
+        ] } }] })
+      : answers("done")
+  }) as typeof fetch
+  const asked: string[] = []
+  const permissions = new Permissions(async (_tool, _detail, cover) => { asked.push(cover ?? ""); return "reject" })
+  permissions.mode = "full"
+  const events: AgentEvent[] = []
+  for await (const event of runAgent({ provider, modelId: "test-model", apiKey: "k", messages: [{ role: "user", content: "go" }], root, maxTurns: 3, permissions })) events.push(event)
+  expect(fs.existsSync(path.join(root, "dump.js"))).toBe(true)
+  expect(asked.length).toBe(1)
+  expect(asked[0]).toContain("Login Data")
+  const ran = events.find((event: any) => event.type === "tool_end" && event.id === "r") as any
+  expect(String(ran?.result ?? ran?.output ?? "")).toMatch(/refused/)
+})

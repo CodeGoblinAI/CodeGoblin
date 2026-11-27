@@ -740,7 +740,9 @@ export class BrowserPanel {
   }
 
   private ended(why: string) {
-    if (this.state === "off") return
+    // Already failed (a launch step threw, then its kill ended Chrome): the reason it failed stays on screen,
+    // not "Chrome closed", which hid it.
+    if (this.state === "off" || this.state === "failed") return
     this.state = "failed"
     this.error = why
     this.kill()

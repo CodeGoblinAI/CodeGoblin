@@ -40,3 +40,11 @@ test("quotes in ordinary text still read as quotes", () => {
   const html = markdown(`He said "hi" and it's fine`)
   expect(html.replace(/&quot;/g, '"').replace(/&#39;/g, "'")).toContain(`He said "hi" and it's fine`)
 })
+
+// An address written against a code fence took the fence's placeholder into href, and the block's HTML with it.
+test("an address right before a code block stops where the block starts", () => {
+  const html = markdown("see https://x.dev```js\ncode\n```")
+  expect(html).toContain('href="https://x.dev"')
+  expect(html).not.toMatch(/href="[^"]*(?:<|&lt;)pre/)
+  expect(html).toContain('<pre class="code"><code>code</code></pre>')
+})

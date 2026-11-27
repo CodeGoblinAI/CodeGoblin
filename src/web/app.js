@@ -655,7 +655,7 @@ function inlineMarkdown(escaped) {
       const links = []
       const keep = (html) => "\u0001" + (links.push(html) - 1) + "\u0001"
       return part
-        .replace(/\[([^\]\n]+)\]\((https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s()])+)\)/g, (_, label, url) => keep(linkHtml(url, label)))
+        .replace(/\[([^\]\n]+)\]\((https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s()\u0000\u0001])+)\)/g, (_, label, url) => keep(linkHtml(url, label)))
         .replace(URL_IN_TEXT, (url) => {
           // A sentence's full stop or closing bracket is not part of the address; a bracket the address opened is
           // (Wikipedia's Foo_(bar)).
@@ -678,7 +678,7 @@ function inlineMarkdown(escaped) {
 }
 
 /** An address in escaped text: up to a space or the escaped quote and angle brackets around it. */
-const URL_IN_TEXT = /https?:\/\/(?:(?!&quot;|&lt;|&gt;|&#39;)[^\s<\u0001])+/g
+const URL_IN_TEXT = /https?:\/\/(?:(?!&quot;|&lt;|&gt;|&#39;)[^\s<\u0000\u0001])+/g
 
 /**
  * A link in an answer. An address on this computer - the dev server the model just started - opens in the browser
@@ -2980,8 +2980,6 @@ async function submit() {
   jobWaking = false
   const text = input.value.trim().replace(/^\/[^\s]+/, (name) => paletteData.aliases?.[name] || name)
   if (!text && !attachments.length) return
-  rememberSent(text)
-  noteCommands(text)
   if (sessionNavigation.pending() && !/^\/(?:clear|new|resume|sessions|continue)(?:\s|$)/.test(text)) {
     note("Conversation is still loading; your draft and attachments are kept. Wait, or choose New session before sending.")
     return
@@ -2990,6 +2988,9 @@ async function submit() {
     note(modelCatalogState === "loading" ? "Models are still loading; your draft is kept. Try Enter again when the model name appears." : "Could not load models; your draft is kept. Reload the page to retry.")
     return
   }
+  // Only once it is really going: a draft kept in the box because it could not be sent is not history yet.
+  rememberSent(text)
+  noteCommands(text)
   if (busy) {
     input.value = ""
     paletteItems = []
