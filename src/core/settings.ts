@@ -44,6 +44,8 @@ export type Settings = {
   pasteSummary: boolean
   /** The model may save, look up and forget memories itself, with its memory tool. */
   modelMemory: boolean
+  /** After the model writes or edits a file, the errors a type checker or language server finds in it are told to it. */
+  diagnostics: boolean
   /** The working spinner and other motion; off draws a still marker. */
   animations: boolean
   /** Long lines in the diff viewer wrap rather than being cut at the edge. */
@@ -95,6 +97,7 @@ export const defaults = (): Settings => ({
   appearance: "dark",
   pasteSummary: true,
   modelMemory: true,
+  diagnostics: true,
   animations: true,
   diffWrap: false,
   favourites: [],
@@ -120,6 +123,7 @@ export function normalise(raw: unknown): Settings {
     appearance: APPEARANCES.includes(value.appearance as Appearance) ? (value.appearance as Appearance) : base.appearance,
     pasteSummary: typeof value.pasteSummary === "boolean" ? value.pasteSummary : base.pasteSummary,
     modelMemory: typeof value.modelMemory === "boolean" ? value.modelMemory : base.modelMemory,
+    diagnostics: typeof value.diagnostics === "boolean" ? value.diagnostics : base.diagnostics,
     animations: typeof value.animations === "boolean" ? value.animations : base.animations,
     diffWrap: typeof value.diffWrap === "boolean" ? value.diffWrap : base.diffWrap,
     favourites: modelList(value.favourites),

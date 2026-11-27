@@ -29,6 +29,8 @@ import type { History } from "./undo"
  * them next to its own and routes a call back; consent is the same for both.
  */
 import { QUESTION_TOOL, answerText, parseQuestion, type AskUser } from "./question"
+import { diagnosticsAfterEdit } from "./diagnostics"
+import { patchPaths } from "./patch"
 
 export type ExtraTools = {
   schema(): { type: "function"; function: { name: string; description: string; parameters: Record<string, unknown> } }[]
@@ -456,6 +458,11 @@ async function* runTurns(input: {
   /** The model may save and forget memories with its memory tool (Settings > Memory). Off when unset. */
   memoryTool?: boolean
   /**
+   * After a file is written, edited or patched, the errors a type checker or language server finds in it are added
+   * to the tool's result (diagnostics.ts). Settings > Error checks; off unless set.
+   */
+  diagnostics?: boolean
+  /**
    * How hard the model should think, for models that take it.
    *
    * The caller decides whether this model understands the field - a provider
@@ -874,7 +881,20 @@ async function* runTurns(input: {
                 },
                 input.signal,
                 input.onToolOutput ? (text) => input.onToolOutput!(entry.call.id, text) : undefined,
-              )
+              ).then((result) => (input.diagnostics ? withErrors(entry.call.name, entry.args, result) : result))
+
+    // A file just written, edited or patched: the errors in it now, told in the same result, so a type error is
+    // fixed in this turn rather than found at the next test run (the fork's edit tools did the same).
+    const withErrors = async (name: string, args: unknown, result: string) => {
+      if (!["write_file", "edit_file", "apply_patch"].includes(name) || /^(error|refused|not run|stopped)/i.test(result)) return result
+      const given = args as { path?: unknown; patch?: unknown } | null
+      const files = name === "apply_patch"
+        ? (typeof given?.patch === "string" ? patchPaths(given.patch).paths : [])
+        : typeof given?.path === "string" ? [given.path] : []
+      if (!files.length) return result
+      const found = await diagnosticsAfterEdit(input.root, files, { signal: input.signal })
+      return found ? result + "\n\n" + found : result
+    }
 
     // read_file on a picture: the model is shown it if it can see, and told plainly if it cannot. Read as
     // text it was unreadable bytes, and a model that got those went looking through the file's metadata.

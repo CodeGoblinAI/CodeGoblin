@@ -1630,6 +1630,7 @@ function openSettingsDialog(startSection = "General") {
   toggle("General", "Show thinking", "Show the model's reasoning above its answer, when it shares any.", !!webSettings.thinking, (thinking) => saveSettings({ thinking }))
   toggle("General", "Paste summary", "Fold a long paste into [Pasted ~N lines] in the box. The model still gets every line.", webSettings.pasteSummary !== false, (pasteSummary) => saveSettings({ pasteSummary }))
   toggle("General", "Wrap long diff lines", "In Review diff, wrap long lines instead of scrolling sideways.", !!webSettings.diffWrap, (diffWrap) => saveSettings({ diffWrap }))
+  toggle("General", "Error checks", "After the model writes or edits a file, it is told the type and syntax errors in it, so it fixes them in the same turn. Uses the project's own TypeScript, or a language server you have installed (pyright, gopls, rust-analyzer, clangd); nothing is downloaded.", webSettings.diagnostics !== false, (diagnostics) => saveSettings({ diagnostics }))
 
   choice("Appearance", "Appearance", "Dark, light, or whatever your system is set to.", [["dark", "Dark"], ["light", "Light"], ["system", "Follow the system"]], webSettings.appearance || "dark", (appearance) => saveSettings({ appearance }))
   choice("Appearance", "Theme", "The colours used in the dark appearance.", paletteData.themes.map((t) => [t.value.slice(7), t.hint]), webSettings.theme, (theme) => saveSettings({ theme }))

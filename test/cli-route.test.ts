@@ -31,6 +31,7 @@ describe("what `codegoblin ...` starts", () => {
     expect(route([WORKER_FLAGS.voice])).toEqual({ kind: "worker", name: "voice" })
     expect(route([WORKER_FLAGS.cursor])).toEqual({ kind: "worker", name: "cursor" })
     expect(route([WORKER_FLAGS.reaper])).toEqual({ kind: "worker", name: "reaper" })
+    expect(route([WORKER_FLAGS.diagnostics])).toEqual({ kind: "worker", name: "diagnostics" })
   })
 
   test("help names the command it was started as, and every way in", () => {

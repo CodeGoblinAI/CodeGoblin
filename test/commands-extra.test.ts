@@ -96,6 +96,7 @@ describe("settings", () => {
       appearance: "dark",
       pasteSummary: true,
       modelMemory: true,
+      diagnostics: true,
       animations: true,
       diffWrap: false,
       favourites: [],
