@@ -135,6 +135,25 @@ describe("installing", () => {
     expect(fs.readFileSync(path.join(dir, server), "utf8")).toBe("new")
   })
 
+  // The working engine was moved aside, the new one's rename was refused (an antivirus holding it), and the
+  // cleanup removed the new one: no engine at all after an upgrade from a working one.
+  test("a new engine that cannot be put in place leaves the old one working", async () => {
+    const dir = path.join(temp(), "engine")
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, server), "old")
+    const rename = fs.renameSync.bind(fs)
+    const held = spyOn(fs, "renameSync").mockImplementation(((from: fs.PathLike, to: fs.PathLike) => {
+      if (String(to) === dir && String(from).includes("engine.installing")) throw Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" })
+      rename(from, to)
+    }) as any)
+    try {
+      expect(await installEngine({ dir, runtime: stopped, download: async () => archive({ [server]: "new" }) })).toMatch(/^Could not install .+ EPERM/)
+    } finally {
+      held.mockRestore()
+    }
+    expect(fs.readFileSync(path.join(dir, server), "utf8")).toBe("old")
+  }, 15_000)
+
   test("/local engine install while one is running says so instead of starting another", async () => {
     let release!: () => void
     const first = installEngine({ dir: path.join(temp(), "engine"), runtime: stopped, download: () => new Promise((_, reject) => { release = () => reject(new Error("download cancelled")) }) })

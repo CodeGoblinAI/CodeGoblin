@@ -288,6 +288,23 @@ describe("a command that ends and leaves something running", () => {
     else { await stopJob("job1", root); expect(result).toContain("kept as job1") }
   }, 30_000)
 
+  // A command that outlived its wait (now a job) and only then left something running: that was never looked
+  // for, so /jobs said "something" and a hard close could not end it.
+  test("a waited-for command carried on as a job still has what it leaves found, named and ended", async () => {
+    const root = project()
+    const later = process.platform === "win32" ? 'ping -n 3 127.0.0.1 >nul & start /b cmd /c "bun pid.js > d.txt"' : "sleep 2; (bun pid.js > d.txt) &"
+    const result = await runTool("shell", { command: later, timeout_ms: 500 }, root)
+    expect(result).toContain("carries on in the background as job1")
+    const pid = await pidIn(root, "d.txt")
+    expect(alive(pid)).toBe(true)
+    let said = ""
+    for (let waited = 0; waited < 10_000 && !said.includes(String(pid)); waited += 250) { await sleep(250); said = (await readJob({ id: "job1" }, root)).split(NL)[0]! }
+    expect(said).toContain(`pid ${pid}`)
+    expect(await stopJob("job1", root)).toStartWith("job1 stopped:")
+    await sleep(600)
+    expect(alive(pid)).toBe(false)
+  }, 40_000)
+
   test("what was left is found by parent and start time; a reused number's own children are not", async () => {
     const { leftFrom, describeLeft } = await import("../src/platform/process-tree")
     const rows = [

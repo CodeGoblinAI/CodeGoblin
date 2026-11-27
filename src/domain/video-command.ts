@@ -259,10 +259,17 @@ async function viaXai(input: {
     if (state.status === "failed" || state.status === "expired") {
       return { ok: false, message: `xAI could not make the video: ${state.error?.message ?? state.error?.code ?? state.status}` }
     }
+    // Any other finished state is an answer too: it was waited on for the whole fifteen minutes before.
+    if (!stillWorking(state.status)) {
+      return { ok: false, message: `xAI finished without a video (${state.status})${state.error?.message ? ": " + state.error.message : ""}.` }
+    }
     await pause(input.pollMs, input.signal)
   }
   return { ok: false, message: `xAI's video was not ready after ${WAIT_MS / 60_000} minutes; request ${id}.` }
 }
+
+/** A job still being worked on. Anything else - completed, blocked, whatever a provider adds - is an answer. */
+const stillWorking = (status: string | undefined) => !status || /pending|queued|progress|processing|running|started|created|waiting/i.test(status)
 
 type Part = { type?: string; data?: string; uri?: string; mime_type?: string }
 
@@ -305,12 +312,14 @@ async function viaGoogle(input: {
     }),
   })
   if (!created.ok) return { ok: false, message: `Google refused the video (${created.status}): ${await said(created)}` }
-  let interaction = (await created.json()) as { id?: string; status?: string }
+  let interaction = (await created.json()) as { id?: string; status?: string; error?: { message?: string } }
   const deadline = Date.now() + WAIT_MS
   // Documented as one call that answers when the video is done; polled anyway if it answers early.
   while (!videoPart(interaction)) {
     if (interaction.status === "failed" || interaction.status === "cancelled") return { ok: false, message: `Google could not make the video (${interaction.status}).` }
     if (!interaction.id || Date.now() > deadline) return { ok: false, message: "Google answered without a video." }
+    // Finished with no video (a safety block, an empty answer): said now, not after fifteen minutes of asking.
+    if (!stillWorking(interaction.status)) return { ok: false, message: `Google finished without a video (${interaction.status})${interaction.error?.message ? ": " + interaction.error.message : ""}.` }
     await pause(input.pollMs, input.signal)
     const polled = await fetch(`${GOOGLE}/interactions/${encodeURIComponent(interaction.id)}`, { headers, signal })
     if (!polled.ok) return { ok: false, message: `Google could not say how the video is going (${polled.status}): ${await said(polled)}` }

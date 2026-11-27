@@ -9,6 +9,7 @@ import { decodeText, encodeText, lineEndingOf, replaceOnce, withLineEnding } fro
 import { isSecretPath, unescapeCmdCarets } from "./secret-files"
 import { hasQuotedNewline } from "../platform/process"
 import { MEMORY_TOOL } from "./memory-tool"
+import { systemTool } from "../platform/system-tool"
 
 /**
  * Tools the model can call.
@@ -730,7 +731,7 @@ export function killTree(child: { pid?: number; kill: () => boolean }) {
   try {
     if (!child.pid) child.kill()
     else if (process.platform === "win32") {
-      nodeSpawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)], { stdio: "ignore", windowsHide: true })
+      nodeSpawnSync(systemTool("taskkill.exe"), ["/T", "/F", "/PID", String(child.pid)], { stdio: "ignore", windowsHide: true })
     } else process.kill(-child.pid, "SIGKILL")
   } catch {
     try { child.kill() } catch {}

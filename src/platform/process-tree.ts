@@ -1,4 +1,5 @@
 import { execFile, spawnSync } from "node:child_process"
+import { systemTool } from "./system-tool"
 
 /**
  * What a command left running after its own process ended.
@@ -86,7 +87,7 @@ export function leftBehind(root: number, startedAt: number): Promise<Left[]> {
 export function leftBehindNow(root: number, startedAt: number): Left[] {
   const windows = process.platform === "win32"
   const listed = windows
-    ? spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_QUERY], { windowsHide: true, encoding: "utf8", timeout: 15_000, maxBuffer: 16 * 1024 * 1024, env: queryEnv() })
+    ? spawnSync(systemTool("powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_QUERY], { windowsHide: true, encoding: "utf8", timeout: 15_000, maxBuffer: 16 * 1024 * 1024, env: queryEnv() })
     : spawnSync("ps", UNIX_QUERY, { encoding: "utf8", timeout: 15_000, maxBuffer: 16 * 1024 * 1024 })
   const text = String(listed.stdout ?? "")
   return leftFrom(windows ? parseWindows(text) : parseUnix(text), root, startedAt)
@@ -96,7 +97,7 @@ export function leftBehindNow(root: number, startedAt: number): Left[] {
 export function endLeft(left: Left[]): void {
   if (!left.length) return
   if (process.platform === "win32") {
-    spawnSync("taskkill", ["/T", "/F", ...left.flatMap((each) => ["/PID", String(each.pid)])], { stdio: "ignore", windowsHide: true })
+    spawnSync(systemTool("taskkill.exe"), ["/T", "/F", ...left.flatMap((each) => ["/PID", String(each.pid)])], { stdio: "ignore", windowsHide: true })
     return
   }
   for (const each of left) { try { process.kill(each.pid, "SIGKILL") } catch {} }

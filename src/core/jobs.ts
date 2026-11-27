@@ -419,7 +419,13 @@ export async function runForeground(
       if (!running(job)) return
       job.exitedAt = Date.now()
       job.exitCode0 = code
-      setTimeout(() => { if (!settled && running(job)) void leftRunning(code) }, DRAIN_MS).unref?.()
+      setTimeout(() => {
+        if (!running(job) || !child.pid) return
+        if (!settled) void leftRunning(code)
+        // Already handed over as a job (it outlived its wait): what it left is still found and held, so job_stop
+        // and a hard close can end it.
+        else void leftBehind(child.pid, job.startedAt).then((left) => { if (running(job)) holdLeft(job, left) })
+      }, DRAIN_MS).unref?.()
     })
   })
 }
@@ -474,7 +480,9 @@ function endJob(job: Job) {
  */
 function endEverything(job: Job) {
   if (job.exitedAt !== undefined && process.platform === "win32" && job.child.pid) {
-    endLeft(leftBehindNow(job.child.pid, job.startedAt))
+    // What was already found stands in when the query finds nothing (it failed, or timed out).
+    const left = leftBehindNow(job.child.pid, job.startedAt)
+    endLeft(left.length ? left : job.left ?? [])
     return
   }
   killTree(job.child)
@@ -487,7 +495,8 @@ function endEverything(job: Job) {
  */
 function trackForApp(job: Job, child: ChildProcess) {
   endWithApp(child.pid)
-  child.once("exit", () => endedAlready(child.pid))
+  // Off Windows its number is its process group's, which outlives it and is not given out while the group lives.
+  if (process.platform === "win32") child.once("exit", () => endedAlready(child.pid))
   child.once("close", () => {
     endedAlready(child.pid)
     for (const each of job.left ?? []) endedAlready(each.pid)

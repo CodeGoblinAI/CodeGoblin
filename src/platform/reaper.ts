@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process"
 import { spawn } from "./process"
 import { workerCommand } from "./self"
+import { systemTool } from "./system-tool"
 
 /**
  * Nothing CG-Next starts outlives it - however it ends.
@@ -80,7 +81,7 @@ export function endedAlready(pid: number | undefined): void {
 /** Ends a process and everything it started. */
 export function endTree(pid: number): void {
   try {
-    if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(pid)], { stdio: "ignore", windowsHide: true })
+    if (process.platform === "win32") spawnSync(systemTool("taskkill.exe"), ["/T", "/F", "/PID", String(pid)], { stdio: "ignore", windowsHide: true })
     else {
       // Commands are started in their own process group, so the group is everything they started.
       try { process.kill(-pid, "SIGKILL") } catch { process.kill(pid, "SIGKILL") }
@@ -108,7 +109,7 @@ function endTrees(pids: number[]): void {
 
 /** Every process's number and its parent's, on Windows. Empty if it cannot be read. */
 function processTable(): { pid: number; parent: number }[] {
-  const listed = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { [string]$_.ProcessId + ' ' + [string]$_.ParentProcessId }"], { windowsHide: true, encoding: "utf8", timeout: 15_000 })
+  const listed = spawnSync(systemTool("powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { [string]$_.ProcessId + ' ' + [string]$_.ParentProcessId }"], { windowsHide: true, encoding: "utf8", timeout: 15_000 })
   return String(listed.stdout ?? "").split(/\r?\n/).map((line) => line.trim().split(" ").map(Number)).filter(([pid, parent]) => Number.isSafeInteger(pid) && Number.isSafeInteger(parent)).map(([pid, parent]) => ({ pid: pid!, parent: parent! }))
 }
 

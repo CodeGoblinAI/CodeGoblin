@@ -169,6 +169,24 @@ describe("Google Omni", () => {
     expect(fs.readFileSync(path.join(root, result.output!))).toEqual(MP4)
   })
 
+  // A finished interaction with no video (Omni's safety filter) was asked about every 10 s for 15 minutes.
+  test("finished without a video is said at once, by both providers", async () => {
+    let polls = 0
+    answer = (call) => {
+      if (call.method === "POST") return json({ id: "v1_z", status: "in_progress" })
+      polls++
+      return json({ id: "v1_z", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "I can't make that." }] }] })
+    }
+    const google = await generateVideo({ line: "a boat", cwd: temp(), provider: "google", model: "gemini-omni-1.2-flash", pollMs: 1 })
+    expect(google.message).toMatch(/^Google finished without a video \(completed\)/)
+    expect(polls).toBe(1)
+    polls = 0
+    answer = (call) => { if (call.url.endsWith("/generations")) return json({ request_id: "r" }); polls++; return json({ status: "blocked" }) }
+    const xai = await generateVideo({ line: "a boat", cwd: temp(), provider: "xai", model: "grok-imagine-video", pollMs: 1 })
+    expect(xai.message).toMatch(/^xAI finished without a video \(blocked\)/)
+    expect(polls).toBe(1)
+  })
+
   test("a video on any other host is fetched without the key", async () => {
     answer = (call) => call.method === "POST"
       ? json({ status: "completed", steps: [{ type: "model_output", content: [{ type: "video", uri: "https://storage.example.com/v.mp4" }] }] })

@@ -151,9 +151,17 @@ export async function installEngine(options: InstallOptions = {}): Promise<strin
     const note: InstalledEngine = { build: ENGINE_BUILD, flavor: build.flavor, label: build.label, installedAt: Date.now() }
     fs.writeFileSync(path.join(ready, "engine.json"), JSON.stringify(note, null, 2))
 
-    fs.rmSync(previous, { recursive: true, force: true })
-    if (fs.existsSync(target)) fs.renameSync(target, previous)
-    fs.renameSync(ready, target)
+    // The engine that works is set aside, not removed, until the new one is in place: a rename refused while an
+    // antivirus scans the new files (EPERM/EBUSY) left no engine at all. It is retried, then put back.
+    tidy(previous)
+    const hadOne = fs.existsSync(target)
+    if (hadOne) await renameRetrying(target, previous)
+    try {
+      await renameRetrying(ready, target)
+    } catch (error) {
+      if (hadOne && !fs.existsSync(target)) { try { fs.renameSync(previous, target) } catch { /* the error below says what happened */ } }
+      throw error
+    }
     // Installed. Tidying up after it cannot turn that into a failure.
     tidy(staging)
     // The archives have done their job; a later install of the same build downloads again, which is rare.
@@ -165,6 +173,20 @@ export async function installEngine(options: InstallOptions = {}): Promise<strin
     return say("failed", stoppedOnPurpose(error, options.signal)
       ? `Stopped installing the ${build.label} engine; /local engine install ${build.flavor} resumes the download.`
       : `Could not install the ${build.label} engine: ${message}`)
+  }
+}
+
+/** A rename, tried again for a few seconds while Windows reports the file busy (an antivirus scan holding it). */
+async function renameRetrying(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(from, to)
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (attempt >= 10 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw error
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    }
   }
 }
 
