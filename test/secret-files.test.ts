@@ -427,3 +427,14 @@ test("a cd inside a shell's quoted command is followed too", () => {
   // Separators inside quotes are the string's, not the command's.
   expect(secretsByPattern(`echo "a && b; c" & dir *.txt`, root)).toEqual([])
 })
+
+test("an address as the browser reports it matches the one the model named", async () => {
+  const { browserAddressAsks, normalAddress } = await import("../src/core/permission")
+  const T = String.fromCharCode(9)
+  expect(normalAddress("file:///C:/Proj/x.html")).toBe(normalAddress("f" + T + "ile:///c:/proj/x.html"))
+  if (process.platform === "win32") expect(normalAddress("C:\\Proj\\x.html")).toBe(normalAddress("file:///c:/proj/x.html"))
+  expect(normalAddress("localhost:4400")).toBe("http://localhost:4400/")
+  expect(browserAddressAsks("http://127.0.0.1:4400/")).toBe(true)
+  expect(browserAddressAsks("https://example.com/")).toBe(false)
+  expect(browserAddressAsks("about:blank")).toBe(false)
+})

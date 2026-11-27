@@ -53,7 +53,7 @@ import { apiKey } from "../core/auth"
 import * as auth from "../core/auth"
 import * as sessions from "../core/sessions"
 import { normaliseActivity, recordActivity } from "../core/session-activity"
-import { DECISIONS, MODES, Permissions, askedFor, refusalLabel, setAppPort, type Decision, type PermissionMode } from "../core/permission"
+import { DECISIONS, MODES, Permissions, askedFor, browserAddressAsks, refusalLabel, setAppPort, type Decision, type PermissionMode } from "../core/permission"
 import { runTypedCommand, typedCommand } from "../core/user-shell"
 import { BrowserConsent } from "./consent"
 import { McpManager, withoutServers } from "../core/mcp"
@@ -155,6 +155,9 @@ const mcp = McpManager.fromConfig()
  * the model's browser tools.
  */
 const panel = new BrowserPanel(undefined, undefined, process.env.CODEGOBLIN_DOWNLOADS || undefined)
+// A page that goes by itself where going would have been asked about - a file outside the project, a secret, a
+// browser page, this app's own page - is blanked (BrowserPanel.guard).
+panel.guard = (url) => browserAddressAsks(url, root)
 panel.onState = (state) => {
   if ((state === "off" || state === "failed") && browserMode(mcp) === "panel") void mcp.remove(BROWSER_SERVER).catch(() => {})
 }
@@ -206,7 +209,22 @@ function withBrowserPanel(base: McpManager, off: string[] = []): McpManager {
     // Still answered once open, to open a page in it: a model that calls it again should not be told it does not exist.
     has: (name: string) => name === "open_browser" || base.has(name),
     call: async (name: string, args: unknown) => {
-      if (name !== "open_browser") return base.call(name, args)
+      if (name !== "open_browser") {
+        if (name.startsWith("mcp__browser__") && browserMode(mcp) === "panel") {
+          // A navigation the model was allowed to make may stay where it lands (it was asked about if it had to be).
+          const target = (args as { url?: unknown } | null)?.url
+          if (typeof target === "string" && /^mcp__browser__(navigate_page|new_page)$/.test(name)) panel.allow(target)
+          // A page that went somewhere it may not (a redirect, a click) is not read, whatever the tool.
+          const stray = (await panel.addresses()).find((address) => !panel.mayShow(address))
+          if (stray) return `error: a page in the browser went to ${stray} by itself (a redirect, a link or a script). Opening that needs the user's approval: ask for it with navigate_page, which asks them. Nothing was read from it.`
+          if (panel.blocked && Date.now() - panel.blocked.at < 60_000 && !/^mcp__browser__(navigate_page|new_page|list_pages|close_page|select_page)$/.test(name)) {
+            const was = panel.blocked.url
+            panel.blocked = undefined
+            return `error: a page in the browser went to ${was} by itself (a redirect, a link or a script) and was stopped there: going there needs the user's approval - ask for it with navigate_page. Look again once you have navigated somewhere else.`
+          }
+        }
+        return base.call(name, args)
+      }
       const url = typeof (args as { url?: unknown })?.url === "string" ? String((args as { url: string }).url) : undefined
       try {
         const said = await openPanel(url)

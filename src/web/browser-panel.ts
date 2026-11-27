@@ -5,6 +5,7 @@ import { spawn } from "../platform/process"
 import { endWithApp, endedAlready } from "../platform/reaper"
 import { Global } from "../platform/paths"
 import { killTree } from "../core/tools"
+import { normalAddress } from "../core/permission"
 
 /**
  * The browser beside the conversation, in the web app.
@@ -197,6 +198,36 @@ export class BrowserPanel {
   private calls = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>()
   private counter = 0
   private tabs = new Map<string, Tab>()
+
+  /**
+   * Where a page must not go by itself (web/serve.ts: browserAddressAsks). Only the address the model names is asked
+   * about; a page it opens can redirect, be clicked through or set location to a file outside the project or to
+   * CodeGoblin's own page, and the snapshot tools then read it. A tab that lands on one is blanked, unless that
+   * address was approved or typed by the person (allow).
+   */
+  guard?: (url: string) => boolean
+  private allowed = new Set<string>()
+  /** The last page a tab was stopped from showing, for the model's next look to be told. */
+  blocked?: { url: string; at: number }
+  /** An address the person typed, or a navigation the model was allowed to make: not blanked. */
+  allow(url: string) {
+    if (url) this.allowed.add(normalAddress(url))
+  }
+  /** Whether a page at this address may stay. */
+  mayShow(url: string): boolean {
+    return !url || !this.guard || this.allowed.has(normalAddress(url)) || !this.guard(url)
+  }
+  private landed(tab: Tab, url: string) {
+    if (this.mayShow(url) || !tab.session) return
+    this.blocked = { url, at: Date.now() }
+    void this.send("Page.navigate", { url: "about:blank" }, tab.session).catch(() => {})
+  }
+  /** Every open page's address, asked of the browser now. */
+  async addresses(): Promise<string[]> {
+    if (this.state !== "on") return []
+    const { targetInfos } = await this.send("Target.getTargets").catch(() => ({ targetInfos: [] }))
+    return (targetInfos as { type: string; url: string }[]).filter((info) => info.type === "page").map((info) => info.url)
+  }
   private shown?: string
   private viewers = new Set<Viewer>()
   /** The panel's size in CSS pixels, and how many screen pixels each one is where it is shown. */
@@ -347,7 +378,7 @@ export class BrowserPanel {
         break
       case "Target.targetInfoChanged": {
         const tab = this.tabs.get(params.targetInfo.targetId)
-        if (tab) { tab.title = params.targetInfo.title; tab.url = params.targetInfo.url; this.broadcastState() }
+        if (tab) { tab.title = params.targetInfo.title; tab.url = params.targetInfo.url; this.broadcastState(); this.landed(tab, tab.url) }
         break
       }
       case "Target.targetDestroyed":
@@ -388,6 +419,7 @@ export class BrowserPanel {
         // A page the panel is not showing went somewhere: it is what the model is working on, so the panel follows it.
         if (params.frame.parentId) break
         const tab = [...this.tabs.values()].find((each) => each.session === message.sessionId)
+        if (tab) this.landed(tab, params.frame.url)
         if (tab && tab.id !== this.shown && params.frame.url !== "about:blank") void this.show(tab.id).catch(() => {})
         break
       }
@@ -613,6 +645,8 @@ export class BrowserPanel {
     await Promise.all(this.adopting.values()).catch(() => {})
     const tab = this.tabs.get(this.shown ?? "")
     if (!tab?.session) throw new Error("the browser has no page open")
+    // Typed by the person, or opened by the model's open_browser, which was asked about: it may stay.
+    this.allow(addressFor(address))
     await this.send("Page.navigate", { url: addressFor(address) }, tab.session)
   }
 

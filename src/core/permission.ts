@@ -1,5 +1,5 @@
 import { homedir } from "node:os"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { statSync } from "node:fs"
 import path from "node:path"
 import { loadConfig, type RuleAction } from "./config"
@@ -196,6 +196,27 @@ function browserScopes(tool: string, detail: string, root?: string): Scope[] {
   const inside = !relative.startsWith("..") && !path.isAbsolute(relative)
   if (inside && !isSecretPath(file)) return scripted
   return [...scripted, { key: "secret:" + file.split(BACKSLASH).join("/").toLowerCase(), words: "opening " + file + " in the browser" }]
+}
+
+/**
+ * Whether a page at this address is one going to would have been asked about (browserScopes): a file outside the
+ * project, a secret file, a browser page, CodeGoblin's own page. The browser panel blanks a tab that lands on one
+ * by itself - a redirect, a click, a script - since only the address the model named was checked.
+ */
+export function browserAddressAsks(url: string, root?: string): boolean {
+  return browserScopes("mcp__browser__navigate_page", JSON.stringify({ url }), root).length > 0
+}
+
+/** An address as the browser will report it, for telling one apart from another: cleaned, parsed, lower case. */
+export function normalAddress(url: string): string {
+  const clean = url.replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "")
+  try {
+    if (/^[a-z]:[\\/]/i.test(clean) || clean.startsWith(BACKSLASH + BACKSLASH)) return pathToFileURL(clean).href.toLowerCase()
+    const scheme = /^[a-z][a-z0-9+.-]*:/i.test(clean) && !/^[^/:]+:\d+(\/|$)/.test(clean)
+    return new URL(scheme ? clean : "http://" + clean).href.toLowerCase()
+  } catch {
+    return clean.toLowerCase()
+  }
 }
 
 const NEWLINE = String.fromCharCode(10)
