@@ -227,3 +227,16 @@ test("stopping a video ends the wait at once and says what stopping does", async
   expect(result.ok).toBe(false)
   expect(result.message).toMatch(/^stopped waiting for it - the provider may still finish/)
 })
+
+// Esc during /image said "stopped" and the picture was added a few seconds later anyway.
+test("stopping any generation ends the wait, and a result that comes later is not used", async () => {
+  const { runMedia } = await import("../src/core/media")
+  process.env.OPENAI_API_KEY = process.env.OPENAI_API_KEY ?? "test-openai-key"
+  answer = () => new Promise<Response>(() => {}) as unknown as Response
+  const stop = new AbortController()
+  setTimeout(() => stop.abort(), 100)
+  const began = Date.now()
+  const result = await runMedia("image", "/image a boat", temp(), { provider: "openai", model: "gpt-image-1-mini" }, {}, stop.signal)
+  expect(Date.now() - began).toBeLessThan(3000)
+  expect(result.message).toMatch(/^stopped waiting for it/)
+})

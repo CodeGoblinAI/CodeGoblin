@@ -172,19 +172,30 @@ export async function runMedia(
   cwd: string,
   chosen: Chosen = {},
   tuning: Tuning = {},
-  /** Stops waiting (Esc, a closed page). A video waits up to 15 minutes; it used to be waited for regardless. */
+  /**
+   * Stops waiting (the terminal app's Esc): the answer says so at once and a result that comes later is dropped.
+   * A video waits up to 15 minutes, and Esc used to say "stopped" while the wait went on. The web app passes none:
+   * a reload there keeps the generation, which is saved to the conversation when it is done.
+   */
   signal?: AbortSignal,
 ): Promise<MediaResult> {
   const dryRun = / --dry-run\b/.test(" " + line)
   try {
-    const result =
+    const work =
       kind === "image"
-        ? await runImage(line, cwd, chosen, tuning)
+        ? runImage(line, cwd, chosen, tuning)
         : kind === "video"
-          ? await runVideo(line, cwd, chosen, tuning, signal)
+          ? runVideo(line, cwd, chosen, tuning, signal)
           : kind === "audio"
-          ? await runAudio(line, cwd, chosen, tuning)
-          : await runModel3d(line, cwd, chosen, tuning)
+          ? runAudio(line, cwd, chosen, tuning)
+          : runModel3d(line, cwd, chosen, tuning)
+    // The other generators take no signal; the wait for them ends all the same, and their result is not used.
+    const stopped = signal && new Promise<never>((_, reject) => {
+      if (signal.aborted) reject(signal.reason)
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+    })
+    if (stopped) { stopped.catch(() => {}); work.catch(() => {}) }
+    const result = stopped ? await Promise.race([work, stopped]) : await work
     return { ...result, output: relativise(result.output, cwd), dryRun }
   } catch (error) {
     // Stopping says what stopping does: the provider has the job and may still finish (and bill) it.

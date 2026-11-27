@@ -1107,6 +1107,6 @@ test("a script written earlier in the same step is read again before it runs", a
   expect(fs.existsSync(path.join(root, "dump.js"))).toBe(true)
   expect(asked.length).toBe(1)
   expect(asked[0]).toContain("Login Data")
-  const ran = events.find((event: any) => event.type === "tool_end" && event.id === "r") as any
-  expect(String(ran?.result ?? ran?.output ?? "")).toMatch(/refused/)
+  // Reported as a refusal, not as a command that ran and printed "refused".
+  expect(events.some((event: any) => event.type === "tool_denied" && event.id === "r")).toBe(true)
 })

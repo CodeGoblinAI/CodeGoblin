@@ -916,7 +916,9 @@ async function* runTurns(input: {
         if (now.some((key) => !(entry.secrets ?? []).includes(key))) {
           const again = await input.permissions.decide(entry.call.name, entry.call.args, input.root)
           if (!again.allowed) {
-            results.set(entry.call.id, again.reason)
+            // Reported as a refusal (tool_denied), like one decided before the step ran - not as its output.
+            entry.allowed = false
+            entry.refusal = again
             continue
           }
         }

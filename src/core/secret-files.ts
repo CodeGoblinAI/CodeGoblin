@@ -122,7 +122,16 @@ export function expandWord(word: string, env: NodeJS.ProcessEnv = process.env, h
   }
   let out = word.replace(/%([A-Za-z_][\w()]*)%/g, (whole, name: string) => lookup(name) ?? whole)
   out = out.replace(/\$\{env:([A-Za-z_]\w*)\}|\$env:([A-Za-z_]\w*)/gi, (whole, a?: string, b?: string) => lookup((a ?? b)!) ?? whole)
-  out = out.replace(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g, (whole, a?: string, b?: string) => lookup((a ?? b)!) ?? whole)
+  // A bare $name is the environment only in sh, and with its exact case. On Windows it is PowerShell's own
+  // variable ($tmp = "...Chrome\User Data"), which read as %TMP% made a secret folder look like Temp. Only
+  // $HOME, which both shells give, is known; any other is left as written, which this check cannot know.
+  const windows = process.platform === "win32"
+  out = out.replace(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g, (whole, a?: string, b?: string) => {
+    const name = (a ?? b)!
+    if (name.toLowerCase() === "home") return home
+    if (windows) return whole
+    return env[name] ?? whole
+  })
   if (out === "~" || /^~[\\/]/.test(out)) out = home + out.slice(1)
   return out
 }
@@ -155,6 +164,9 @@ const RUNNERS = new Set([
   "python", "python3", "py", "pythonw", "node", "bun", "bunx", "deno", "tsx", "ts-node", "npx", "uv", "poetry", "pipenv",
   "ruby", "perl", "php", "lua", "luajit", "bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd",
   "call", "start", "source", ".", "start-process", "invoke-expression", "iex",
+  // Wrappers that run what follows them: `nohup ./dump.sh`, `cscript dump.js`.
+  "nohup", "sudo", "doas", "time", "env", "exec", "timeout", "xargs", "watch", "nice", "cscript", "wscript",
+  "start-job", "invoke-command", "&",
 ])
 const programOf = (word: string) => path.basename(word.split(BACKSLASH).join("/")).toLowerCase().replace(/\.(exe|cmd|bat)$/, "")
 
@@ -277,6 +289,8 @@ function expandWildcards(full: string): { files: string[]; unknown: boolean } {
       for (const name of names) if (pattern.test(name)) next.push(path.join(base, name))
       if (budget < 0) break
     }
+    // Too broad to look through all of it: what was not looked at may be a secret file, so it is not let through.
+    if (budget < 0 || next.length > 200) unknown = true
     current = next.slice(0, 200)
     if (!current.length || budget < 0) break
   }

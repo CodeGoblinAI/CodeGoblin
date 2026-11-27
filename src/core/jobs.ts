@@ -495,18 +495,22 @@ function endEverything(job: Job) {
  */
 function trackForApp(job: Job, child: ChildProcess) {
   endWithApp(child.pid)
-  // Off Windows its number is its process group's, which outlives it and is not given out while the group lives.
-  if (process.platform === "win32") child.once("exit", () => endedAlready(child.pid))
   child.once("close", () => {
     endedAlready(child.pid)
     for (const each of job.left ?? []) endedAlready(each.pid)
   })
 }
 
-/** What a command left running, kept on the job and held by the reaper in its place. */
+/**
+ * What a command left running, kept on the job and held by the reaper in its place. On Windows its own number is let
+ * go only now that they are held - its number may be given to another process - and kept when nothing was found:
+ * the reaper's sweep by parent number still finds them from it. Off Windows the number is the process group's,
+ * which is not given out while the group lives, so it stays until the output closes.
+ */
 function holdLeft(job: Job, left: Left[]) {
   job.left = left
   for (const each of left) endWithApp(each.pid)
+  if (left.length && process.platform === "win32") endedAlready(job.child.pid)
 }
 
 /**

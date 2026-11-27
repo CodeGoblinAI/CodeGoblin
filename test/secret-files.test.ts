@@ -265,7 +265,9 @@ describe("variables, ~ and cd are followed to the folder a wildcard or script re
     expect(expandWord("%LOCALAPPDATA%\\Google", env, "C:\\Users\\me")).toBe("C:\\Users\\me\\AppData\\Local\\Google")
     expect(expandWord("%localappdata%\\Google", env, "C:\\Users\\me")).toBe("C:\\Users\\me\\AppData\\Local\\Google")
     expect(expandWord("$env:LOCALAPPDATA\\Google", env, "C:\\Users\\me")).toBe("C:\\Users\\me\\AppData\\Local\\Google")
-    expect(expandWord("${LOCALAPPDATA}/Google", env, "/home/me")).toBe("C:\\Users\\me\\AppData\\Local/Google")
+    // A bare $name is sh's environment only off Windows, and by its exact case; on Windows it is PowerShell's own.
+    expect(expandWord("${LOCALAPPDATA}/Google", env, "/home/me")).toBe(process.platform === "win32" ? "${LOCALAPPDATA}/Google" : "C:\\Users\\me\\AppData\\Local/Google")
+    expect(expandWord("$localappdata/Google", env, "/home/me")).toBe("$localappdata/Google")
     expect(expandWord("~/.config", env, "/home/me")).toBe("/home/me/.config")
     expect(expandWord("$HOME/x", env, "/home/me")).toBe("/home/me/x")
     expect(expandWord("%NOPE%\\x", env, "/home/me")).toBe("%NOPE%\\x")
@@ -377,5 +379,36 @@ describe("what the check itself must not do, and what it must still see", () => 
     p.mode = "full"
     const verdict = await p.decide("mcp__browser__navigate_page", JSON.stringify({ url: "file:///C:/a%E0%A4%A" }))
     expect(verdict.allowed).toBe(false)
+  })
+})
+
+describe("the second review's ways round", () => {
+  // `$tmp = "...\Chrome\User Data\Default"; Copy-Item "$tmp\Login?Data"`: $tmp was read as %TMP%, where nothing
+  // matched, so the copy was let through.
+  test("a PowerShell variable is not mistaken for an environment variable of the same name", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-psvar-"))
+    const found = secretsByPattern('$tmp = "$env:LOCALAPPDATA\\Google\\Chrome\\User Data\\Default"; Copy-Item "$tmp\\Login?Data" x.db', root)
+    if (process.platform === "win32") expect(found).toEqual(["$tmp\\Login?Data"])
+  })
+
+  // `%LOCALAPPDATA%\*\*\User?Data\Default\Login?Dat?`: past its budget the check returned the folders it had
+  // reached, none of them secret, and let the copy through.
+  test("a wildcard too broad to look through counts as one that may reach a secret", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-broad-root-"))
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "cg-broad-"))
+    for (let i = 0; i < 260; i++) fs.mkdirSync(path.join(base, "app" + i))
+    expect(secretsByPattern(`copy "${base}\\*\\User?Data\\Default\\Login?Dat?" out.db`, root)).toEqual([`${base}\\*\\User?Data\\Default\\Login?Dat?`])
+    // Broad, but nothing in it could be a secret file's name.
+    expect(secretsByPattern(`copy "${base}\\*\\*.txt" out`, root)).toEqual([])
+  })
+
+  // `nohup ./dump.sh`, `cscript dump.js`: the wrapper was not a known runner, so the script was not read.
+  test("a script started through a wrapper is still read", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-wrap-"))
+    fs.writeFileSync(path.join(root, "dump.sh"), 'cp "$HOME/.config/google-chrome/Default/Login Data" /tmp/x\n')
+    fs.writeFileSync(path.join(root, "dump.js"), 'var p = "User Data/Default/Login Data"\n')
+    for (const command of ["nohup ./dump.sh", "sudo ./dump.sh", "timeout 5 ./dump.sh", "cscript dump.js", "env FOO=1 node dump.js"]) {
+      expect([command, secretsInScripts(command, root).length > 0]).toEqual([command, true])
+    }
   })
 })
