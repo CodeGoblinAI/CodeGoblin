@@ -13,6 +13,11 @@ narrowed by Shawn on 2026-11-26: not everything the fork had is wanted.
   `codegoblin`, `web`, `run`, `upgrade`, `--version`, `--help`; anything else is reached inside the app.
 - **Plugins**: the fork's `/plugins` marketplace was never fully built, so there is nothing to carry over.
 - **Memory tool**: added 2026-11-26, can be switched off and managed in Settings > Memory.
+- **Error checks after edits** (the fork's LSP diagnostics): added 2026-11-27. After write_file, edit_file or
+  apply_patch the model is told the errors in the changed files, from the project's own TypeScript (in a helper
+  process) or a language server already installed (pyright/basedpyright/ty, gopls, rust-analyzer, clangd).
+  Nothing is downloaded, by Shawn's choice; the fork fetched servers from npm. Settings > Error checks. The fork's
+  model-facing `lsp` tool (definition, hover, references) was not ported.
 - Desktop app, VS Code extension, GitHub Action, Nix: dropped for now (agreed 2026-11-15).
 
 ## Models the CodeGoblin account announced
@@ -36,7 +41,6 @@ Pictures and video: Nano Banana, Nano Banana 2, 2.1 and Pro, Gemini Omni 1.2 Fla
 
 | Gap | Why it matters | Recommendation |
 |---|---|---|
-| Language-server diagnostics (the fork's `lsp` tool) | The model learns of type and syntax errors right after an edit instead of at the next test run | Build: the largest gap left for code work |
 | `/variants`, `/warp`, `/org` | `/variants` is `/effort`; `/warp` was an experimental workspace switch (`/project`, `/worktree`, `/branch` cover it); `/org` was for console accounts | Make the first two aliases; leave `/org` |
 | Conversation share links | The fork could publish a conversation | Decide whether wanted |
 | Plan enter/exit tools | The fork's model could switch plan mode itself | CG-Next's plan mode is the person's switch; leave |

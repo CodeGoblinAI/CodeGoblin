@@ -96,6 +96,13 @@ you can turn, a video that plays, a picture; each back after a reload and told t
 Video; a broken model; a narrow window; the page's security policy) and `pass-media-tui.mjs` use it.
 `pass-local-servers-web.mjs` has a fake server stand in for Ollama.
 
+## Error checks after edits
+
+`pass-diagnostics-web.mjs` gives a throwaway project a stand-in `node_modules/typescript` that loads this repo's
+copy, has the fake model write a file with a type error, and checks the write's result names it in a
+`<diagnostics>` block; Settings shows the switch, and with it off the result comes back plain. Run it with `CG_BIN`
+set to a built program too: the checker is the program starting itself with `__diagnostics-worker`.
+
 ## Background jobs
 
 `pass-jobs-tui.mjs` and `pass-jobs-web.mjs` have a scripted model start a real server process in the
