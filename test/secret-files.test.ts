@@ -412,3 +412,18 @@ describe("the second review's ways round", () => {
     }
   })
 })
+
+// cmd /c "cd /d ...\Default && copy L*.* a.txt": the quoted command was one word to the folder tracking, so its
+// cd was missed and L*.* was matched in the project.
+test("a cd inside a shell's quoted command is followed too", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-inner-root-"))
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "cg-inner-"))
+  fs.mkdirSync(path.join(base, "User Data", "Default"), { recursive: true })
+  fs.writeFileSync(path.join(base, "User Data", "Default", "Login Data"), "x")
+  const login = path.join(base, "User Data", "Default", "Login Data")
+  expect(secretsByPattern(`cmd /c "cd /d ${base}\\User Data\\Default && copy L*.* a.txt"`, root)).toEqual([login])
+  expect(secretsByPattern(`powershell -NoProfile -Command "Set-Location '${base}\\User Data\\Default'; Copy-Item L*.* a.txt"`, root)).toEqual([login])
+  expect(secretsByPattern(`bash -c 'cd "${base}/User Data/Default" && cp L* /tmp/x'`, root)).toEqual([login])
+  // Separators inside quotes are the string's, not the command's.
+  expect(secretsByPattern(`echo "a && b; c" & dir *.txt`, root)).toEqual([])
+})

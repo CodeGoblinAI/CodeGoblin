@@ -143,19 +143,51 @@ const CHANGES_FOLDER = new Set(["cd", "chdir", "pushd", "set-location", "sl", "p
  * the chain moves it. `cd "%LOCALAPPDATA%\Google\Chrome\User Data\Default" && copy L*.* a.txt` read Login Data
  * as a file of the project, which it is not.
  */
-export function partsWithFolders(command: string, root: string): { words: string[]; dir: string }[] {
+export function partsWithFolders(command: string, root: string, depth = 0): { words: string[]; dir: string }[] {
   let dir = root
   const parts: { words: string[]; dir: string }[] = []
-  for (const segment of command.split(/&&|\|\||[;&|\r\n]/)) {
-    const words = [...segment.matchAll(/"([^"]+)"|'([^']+)'|(\S+)/g)].map((match) => expandWord(match[1] ?? match[2] ?? match[3]!))
+  for (const segment of outsideQuotes(command)) {
+    const raw = [...segment.matchAll(/"([^"]+)"|'([^']+)'|(\S+)/g)].map((match) => match[1] ?? match[2] ?? match[3]!)
+    const words = raw.map((word) => expandWord(word))
     if (!words.length) continue
     if (CHANGES_FOLDER.has(words[0]!.toLowerCase())) {
-      const target = words.slice(1).find((word) => !/^(\/d|-path|-literalpath)$/i.test(word))
+      // cmd's cd takes the rest of the line as the folder, spaces and all: cd /d C:\x\User Data\Default.
+      const target = words.slice(1).filter((word) => !/^(\/d|-path|-literalpath)$/i.test(word)).join(" ")
       if (target) dir = path.resolve(dir, target)
       continue
     }
     parts.push({ words, dir })
+    // A shell given its command as one string - cmd /c "cd ... && copy L*.*", powershell -Command "...", bash -c
+    // '...' - runs its own chain, cd included, in the folder it starts in. Read as one word, its cd was missed.
+    const flag = raw.findIndex((word, index) => index > 0 && /^([/-]c|[/-]k|-command|-c(o(m(m(a(nd?)?)?)?)?)?)$/i.test(word))
+    if (depth < 3 && flag > 0 && INNER_SHELLS.has(programOf(raw[0]!))) {
+      parts.push(...partsWithFolders(raw.slice(flag + 1).join(" "), dir, depth + 1))
+    }
   }
+  return parts
+}
+
+const INNER_SHELLS = new Set(["cmd", "powershell", "pwsh", "bash", "sh", "zsh", "dash"])
+
+/** A command's parts, split at && || ; & | and line breaks - not inside quotes, where they belong to a string. */
+function outsideQuotes(command: string): string[] {
+  const parts: string[] = []
+  let current = ""
+  let quote = ""
+  for (let i = 0; i < command.length; i++) {
+    const char = command[i]!
+    if (quote) {
+      if (char === quote) quote = ""
+      current += char
+      continue
+    }
+    if (char === '"' || char === "'") { quote = char; current += char; continue }
+    const pair = command.slice(i, i + 2)
+    if (pair === "&&" || pair === "||") { parts.push(current); current = ""; i++; continue }
+    if (";&|\r\n".includes(char)) { parts.push(current); current = ""; continue }
+    current += char
+  }
+  parts.push(current)
   return parts
 }
 
