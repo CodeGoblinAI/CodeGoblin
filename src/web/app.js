@@ -629,8 +629,10 @@ let controller = null
 let stopRequested = false
 const toolArgsByCall = new Map()
 
+// Quotes too: a link's address goes inside href="..." and title="...", and a model's answer (or a page it read)
+// could otherwise close the attribute and add its own - a full-screen invisible link, say.
 const escapeHtml = (s) =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")
 
 const TABLE_ROW = /^\s*\|.*\|\s*$/
 const TABLE_RULE = /^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/
@@ -653,12 +655,17 @@ function inlineMarkdown(escaped) {
       const links = []
       const keep = (html) => "\u0001" + (links.push(html) - 1) + "\u0001"
       return part
-        .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s()]+)\)/g, (_, label, url) => keep(linkHtml(url, label)))
+        .replace(/\[([^\]\n]+)\]\((https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s()])+)\)/g, (_, label, url) => keep(linkHtml(url, label)))
         .replace(URL_IN_TEXT, (url) => {
-          // A sentence's full stop or closing bracket is not part of the address.
-          const tail = /(?:[.,;:!?]|\)(?![^(]*\())+$/.exec(url)?.[0] ?? ""
-          const address = url.slice(0, url.length - tail.length)
-          return keep(linkHtml(address, address)) + tail
+          // A sentence's full stop or closing bracket is not part of the address; a bracket the address opened is
+          // (Wikipedia's Foo_(bar)).
+          let address = url
+          for (;;) {
+            if (/[.,;:!?]$/.test(address)) { address = address.slice(0, -1); continue }
+            if (address.endsWith(")") && address.split(")").length > address.split("(").length) { address = address.slice(0, -1); continue }
+            break
+          }
+          return keep(linkHtml(address, address)) + url.slice(address.length)
         })
         .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
         // Italics need a non-space just inside each marker and no word

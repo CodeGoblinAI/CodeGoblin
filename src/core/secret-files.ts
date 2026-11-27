@@ -12,6 +12,7 @@
  * known keys; a sandbox is what would close it properly.
  */
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 
 const BACKSLASH = String.fromCharCode(92)
@@ -30,6 +31,8 @@ const FOLDERS = new Set([".ssh", ".aws", ".gnupg", ".azure"])
 const BROWSER_NAMES = new Set(["login data", "login data for account", "web data", "logins.json", "key4.db", "cookies.sqlite", "signons.sqlite"])
 /** Names too ordinary alone, a browser store inside a browser's profile folder. */
 const BROWSER_PROFILE_NAMES = new Set(["cookies", "local state"])
+/** Every secret file's own name, for a wildcard in a folder that cannot be looked in. */
+const secretNames = () => [...NAMES, ...BROWSER_NAMES, ...BROWSER_PROFILE_NAMES]
 const BROWSER_FOLDER = /^(user data|google-chrome|chromium|chrome|microsoft-edge|edge|brave-browser|bravesoftware|vivaldi|opera.*|firefox|profiles)$/
 /** Templates that hold no values, which projects commit on purpose. */
 const TEMPLATE = /\.(example|sample|template|dist|defaults?)$/i
@@ -97,6 +100,55 @@ export function secretPathsIn(command: string, platform: string = process.platfo
   return [...new Set(words.filter((word) => !/^[a-z]+:\/\//i.test(word) && isSecretPath(word)))]
 }
 
+/**
+ * Environment variables and ~ in a word, as cmd (%VAR%), PowerShell ($env:VAR) and sh ($VAR) would expand them.
+ * One left as written is one this cannot know. A browser profile is normally reached as
+ * %LOCALAPPDATA%\Google\Chrome\User Data, and that was read as a folder inside the project.
+ */
+export function expandWord(word: string, env: NodeJS.ProcessEnv = process.env, home: string = os.homedir()): string {
+  const lookup = (name: string) => {
+    const key = name in env ? name : Object.keys(env).find((each) => each.toLowerCase() === name.toLowerCase())
+    if (key !== undefined && env[key] !== undefined) return env[key]
+    return name.toLowerCase() === "home" || name.toLowerCase() === "userprofile" ? home : undefined
+  }
+  let out = word.replace(/%([A-Za-z_][\w()]*)%/g, (whole, name: string) => lookup(name) ?? whole)
+  out = out.replace(/\$\{env:([A-Za-z_]\w*)\}|\$env:([A-Za-z_]\w*)/gi, (whole, a?: string, b?: string) => lookup((a ?? b)!) ?? whole)
+  out = out.replace(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g, (whole, a?: string, b?: string) => lookup((a ?? b)!) ?? whole)
+  if (out === "~" || /^~[\\/]/.test(out)) out = home + out.slice(1)
+  return out
+}
+
+const CHANGES_FOLDER = new Set(["cd", "chdir", "pushd", "set-location", "sl", "push-location"])
+
+/**
+ * A command's parts, each with its words (variables and ~ expanded) and the folder it runs in: a `cd` earlier in
+ * the chain moves it. `cd "%LOCALAPPDATA%\Google\Chrome\User Data\Default" && copy L*.* a.txt` read Login Data
+ * as a file of the project, which it is not.
+ */
+export function partsWithFolders(command: string, root: string): { words: string[]; dir: string }[] {
+  let dir = root
+  const parts: { words: string[]; dir: string }[] = []
+  for (const segment of command.split(/&&|\|\||[;&|\r\n]/)) {
+    const words = [...segment.matchAll(/"([^"]+)"|'([^']+)'|(\S+)/g)].map((match) => expandWord(match[1] ?? match[2] ?? match[3]!))
+    if (!words.length) continue
+    if (CHANGES_FOLDER.has(words[0]!.toLowerCase())) {
+      const target = words.slice(1).find((word) => !/^(\/d|-path|-literalpath)$/i.test(word))
+      if (target) dir = path.resolve(dir, target)
+      continue
+    }
+    parts.push({ words, dir })
+  }
+  return parts
+}
+
+/** Programs that run the script named after them: python dump.py, powershell -File x.ps1, npx tsx x.ts. */
+const RUNNERS = new Set([
+  "python", "python3", "py", "pythonw", "node", "bun", "bunx", "deno", "tsx", "ts-node", "npx", "uv", "poetry", "pipenv",
+  "ruby", "perl", "php", "lua", "luajit", "bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd",
+  "call", "start", "source", ".", "start-process", "invoke-expression", "iex",
+])
+const programOf = (word: string) => path.basename(word.split(BACKSLASH).join("/")).toLowerCase().replace(/\.(exe|cmd|bat)$/, "")
+
 /** A file a command runs as a script, by its extension. */
 const SCRIPT = /\.(py|js|mjs|cjs|ts|mts|rb|pl|php|sh|bash|ps1|bat|cmd|lua)$/i
 /** A string written in a script: "…", '…' or `…`, on one line. */
@@ -112,9 +164,19 @@ const LITERAL = /"([^"\r\n]{1,400})"|'([^'\r\n]{1,400})'|`([^`\r\n]{1,400})`/g
  */
 export function secretsInScripts(command: string, root: string, read: (file: string) => string | undefined = readScript): { file: string; script: string }[] {
   const found: { file: string; script: string }[] = []
-  const words = [...command.matchAll(/"([^"]+)"|'([^']+)'|(\S+)/g)].map((match) => match[1] ?? match[2] ?? match[3]!)
-  for (const word of new Set(words.map((each) => each.replace(/^[.][\\/]/, "")).filter((each) => SCRIPT.test(each)))) {
-    const text = read(path.isAbsolute(word) ? word : path.join(root, word))
+  // Only a script the command runs: the first word, or one after a program that runs scripts. `git diff env.ts`
+  // and `cat build.mjs` mention a script and run nothing, and asked about a .env.local named inside it.
+  const scripts = new Map<string, string>()
+  for (const part of partsWithFolders(command, root)) {
+    part.words.forEach((word, index) => {
+      if (!SCRIPT.test(word)) return
+      if (index > 0 && !part.words.slice(0, index).some((before) => RUNNERS.has(programOf(before)))) return
+      const shown = word.replace(/^[.][\\/]/, "")
+      scripts.set(path.resolve(part.dir, shown), shown)
+    })
+  }
+  for (const [file, word] of scripts) {
+    const text = read(file)
     if (!text) continue
     for (const match of text.matchAll(LITERAL)) {
       const literal = (match[1] ?? match[2] ?? match[3]!).trim()
@@ -133,9 +195,8 @@ export function secretsInScripts(command: string, root: string, read: (file: str
  */
 export function secretsByPattern(command: string, root: string): string[] {
   const found = new Set<string>()
-  const words = [...command.matchAll(/"([^"]+)"|'([^']+)'|(\S+)/g)].map((match) => match[1] ?? match[2] ?? match[3]!)
-  for (const word of words) {
-    const full = path.isAbsolute(word) ? word : path.join(root, word)
+  for (const { words, dir: folder } of partsWithFolders(command, root)) for (const word of words) {
+    const full = path.isAbsolute(word) ? word : path.join(folder, word)
     if (/[*?]/.test(word)) {
       const dir = path.dirname(full)
       if (/[*?]/.test(dir)) continue
@@ -145,16 +206,29 @@ export function secretsByPattern(command: string, root: string): string[] {
       const glob = (text: string) => [...text].map((char) => (char === "*" ? ".*" : char === "?" ? "." : char.replace(/[.+^${}()|[\]\\]/g, "\\$&"))).join("")
       const pattern = new RegExp("^" + glob(loose ? base.slice(0, -2) : base) + (loose ? "(?:\\..*)?" : "") + "$", "i")
       let names: string[] = []
-      try { names = fs.readdirSync(dir).slice(0, 5000) } catch { continue }
-      for (const name of names) if (pattern.test(name) && isSecretPath(path.join(dir, name))) found.add(path.relative(root, path.join(dir, name)) || name)
+      try {
+        names = fs.readdirSync(dir).slice(0, 5000)
+      } catch {
+        // A folder named by a variable this cannot know ($p = ...; copy $p\L*.*): if the wildcard could be a
+        // secret file's name, it counts as one rather than being let through.
+        if (/[%$]/.test(dir) && secretNames().some((name) => pattern.test(name))) found.add(word)
+        continue
+      }
+      for (const name of names) if (pattern.test(name) && isSecretPath(path.join(dir, name))) found.add(shownFrom(root, path.join(dir, name)))
     } else if (/~\d/.test(word)) {
       try {
         const real = fs.realpathSync.native(full)
-        if (isSecretPath(real)) found.add(path.relative(root, real) || real)
+        if (isSecretPath(real)) found.add(shownFrom(root, real))
       } catch {}
     }
   }
   return [...found]
+}
+
+/** A file as the person would recognise it: relative inside the project, whole outside it. */
+function shownFrom(root: string, file: string): string {
+  const relative = path.relative(root, file)
+  return relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative : file
 }
 
 function readScript(file: string): string | undefined {

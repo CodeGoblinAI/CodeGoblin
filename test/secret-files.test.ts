@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { isSecretPath, secretPathsIn, secretsByPattern, secretsInScripts } from "../src/core/secret-files"
+import { expandWord, isSecretPath, secretPathsIn, secretsByPattern, secretsInScripts } from "../src/core/secret-files"
 import { Permissions, coverOf } from "../src/core/permission"
 import { runTool } from "../src/core/tools"
 
@@ -160,5 +160,111 @@ describe("grep never prints a secret file", () => {
     expect(result).toContain("app.ts:1:")
     expect(result).not.toContain("sk-live-should-never-show")
     expect(result).toContain("not searched, it holds secrets: .env")
+  })
+})
+
+// In full access the model opened file:///C:/Users/me/.aws/credentials in the browser panel and read it with a
+// snapshot: nothing asked, because only shell, read_file and the write tools were looked at for secrets.
+describe("the browser sent to a file or to its own pages asks, in every mode", () => {
+  test("file addresses outside the project, secret files and browser pages ask in full access; the web and the project do not", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-browser-secret-"))
+    const asked: string[] = []
+    const p = new Permissions(async (tool, _detail, cover) => { asked.push(`${tool}|${cover}`); return "reject" })
+    p.mode = "full"
+    const go = (tool: string, url: string) => p.decide(tool, JSON.stringify({ url }), root)
+    const outside = process.platform === "win32" ? "file:///C:/Users/me/.aws/credentials" : "file:///home/me/.aws/credentials"
+    expect((await go("open_browser", outside)).allowed).toBe(false)
+    expect((await go("mcp__browser__navigate_page", outside)).allowed).toBe(false)
+    expect((await go("mcp__browser__new_page", "C:\\Users\\me\\.ssh\\id_rsa")).allowed).toBe(false)
+    expect((await go("mcp__browser__navigate_page", "chrome://settings/passwords")).allowed).toBe(false)
+    expect((await go("mcp__browser__navigate_page", "view-source:file:///etc/passwd")).allowed).toBe(false)
+    expect(asked.length).toBe(5)
+    expect(asked[0]).toContain("in the browser")
+    // A secret inside the project still asks; an ordinary page of the project, the web and a dev server do not.
+    expect((await go("mcp__browser__navigate_page", "file://" + (process.platform === "win32" ? "/" : "") + path.join(root, ".env").split(path.sep).join("/"))).allowed).toBe(false)
+    expect(asked.length).toBe(6)
+    for (const url of ["https://example.com", "http://localhost:5173", "localhost:3000", "about:blank", "how to cook rice", "file://" + (process.platform === "win32" ? "/" : "") + path.join(root, "index.html").split(path.sep).join("/")]) {
+      expect((await go("mcp__browser__navigate_page", url)).allowed).toBe(true)
+    }
+    expect(asked.length).toBe(6)
+  })
+
+  test("the network log is not read without asking in approve-for-me: it carries cookies and sign-in tokens", async () => {
+    let asked = 0
+    const p = new Permissions(async () => { asked++; return "reject" })
+    p.mode = "approve"
+    expect((await p.decide("mcp__browser__get_network_request", JSON.stringify({ reqid: 1 }))).allowed).toBe(false)
+    expect((await p.decide("mcp__browser__list_network_requests", "{}")).allowed).toBe(false)
+    expect(asked).toBe(2)
+    // Reading the page itself still runs.
+    expect((await p.decide("mcp__browser__take_snapshot", "{}")).allowed).toBe(true)
+  })
+})
+
+// A browser profile is reached as %LOCALAPPDATA%\Google\Chrome\User Data, or after a cd; both were read as folders
+// of the project, where nothing matched, so `copy "%LOCALAPPDATA%\...\L*.*" a.txt` read Login Data unasked.
+describe("variables, ~ and cd are followed to the folder a wildcard or script really names", () => {
+  const profile = () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "cg-var-secret-"))
+    fs.mkdirSync(path.join(base, "User Data", "Default"), { recursive: true })
+    fs.writeFileSync(path.join(base, "User Data", "Default", "Login Data"), "x")
+    fs.writeFileSync(path.join(base, "User Data", "Default", "Preferences"), "x")
+    return base
+  }
+
+  test("expandWord expands cmd, PowerShell and sh variables and ~, and leaves unknown ones", () => {
+    const env = { LOCALAPPDATA: "C:\\Users\\me\\AppData\\Local", Path: "x" }
+    expect(expandWord("%LOCALAPPDATA%\\Google", env, "C:\\Users\\me")).toBe("C:\\Users\\me\\AppData\\Local\\Google")
+    expect(expandWord("%localappdata%\\Google", env, "C:\\Users\\me")).toBe("C:\\Users\\me\\AppData\\Local\\Google")
+    expect(expandWord("$env:LOCALAPPDATA\\Google", env, "C:\\Users\\me")).toBe("C:\\Users\\me\\AppData\\Local\\Google")
+    expect(expandWord("${LOCALAPPDATA}/Google", env, "/home/me")).toBe("C:\\Users\\me\\AppData\\Local/Google")
+    expect(expandWord("~/.config", env, "/home/me")).toBe("/home/me/.config")
+    expect(expandWord("$HOME/x", env, "/home/me")).toBe("/home/me/x")
+    expect(expandWord("%NOPE%\\x", env, "/home/me")).toBe("%NOPE%\\x")
+  })
+
+  test("a wildcard in a folder named by a variable, or after a cd, is matched where it points", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-var-root-"))
+    const base = profile()
+    const login = path.join(base, "User Data", "Default", "Login Data")
+    process.env.CG_TEST_PROFILE = base
+    try {
+      expect(secretsByPattern('copy "%CG_TEST_PROFILE%\\User Data\\Default\\L*.*" a.txt', root)).toEqual([login])
+      expect(secretsByPattern('Copy-Item "$env:CG_TEST_PROFILE/User Data/Default/L*" a.txt', root)).toEqual([login])
+      expect(secretsByPattern(`cd /d "${base}\\User Data\\Default" && copy L*.* a.txt`, root)).toEqual([login])
+      expect(secretsByPattern(`Set-Location "${base}"; Copy-Item "User Data/Default/Log?n Data" a.txt`, root)).toEqual([login])
+      expect(secretsByPattern(`cd "${base}\\User Data\\Default" && copy P*.* a.txt`, root)).toEqual([])
+      // A folder only known when the command runs: a wildcard that could be a secret file's name counts as one.
+      expect(secretsByPattern("$p = Get-Profile; Copy-Item $p\\L*.* a.txt", root)).toEqual(["$p\\L*.*"])
+      expect(secretsByPattern("Copy-Item $p\\*.txt out", root)).toEqual([])
+    } finally {
+      delete process.env.CG_TEST_PROFILE
+    }
+  })
+
+  test("full access asks before that copy runs", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-var-full-"))
+    process.env.CG_TEST_PROFILE = profile()
+    try {
+      const asked: string[] = []
+      const p = new Permissions(async (_tool, _detail, cover) => { asked.push(cover ?? ""); return "reject" })
+      p.mode = "full"
+      expect((await p.decide("shell", JSON.stringify({ command: 'copy "%CG_TEST_PROFILE%\\User Data\\Default\\L*.*" a.txt' }), root)).allowed).toBe(false)
+      expect(asked[0]).toContain("Login Data")
+    } finally {
+      delete process.env.CG_TEST_PROFILE
+    }
+  })
+
+  test("only a script the command runs is read: git diff, cat and eslint name one and run nothing", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-script-runs-"))
+    fs.mkdirSync(path.join(root, "src"))
+    fs.writeFileSync(path.join(root, "src", "env.ts"), 'dotenv.config({ path: ".env.local" })\n')
+    for (const command of ["git diff src/env.ts", "git add src/env.ts", "cat src/env.ts", "eslint src/env.ts", "type src\\env.ts"]) {
+      expect([command, secretsInScripts(command, root)]).toEqual([command, []])
+    }
+    for (const command of ["node src/env.ts", "bun src/env.ts", "python -u src/env.ts", "npx tsx src/env.ts", "src/env.ts", "cd src && node env.ts", "echo hi && bun src\\env.ts"]) {
+      expect([command, secretsInScripts(command, root).map((each) => each.file)]).toEqual([command, [".env.local"]])
+    }
   })
 })

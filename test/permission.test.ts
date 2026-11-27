@@ -150,11 +150,12 @@ describe("how much to ask", () => {
     const asked: string[] = []
     const permissions = new Permissions(async (tool) => { asked.push(tool); return "reject" })
     permissions.mode = "approve"
-    for (const tool of ["take_snapshot", "list_pages", "wait_for", "list_console_messages", "get_network_request"]) {
+    for (const tool of ["take_snapshot", "list_pages", "wait_for", "list_console_messages"]) {
       expect([tool, await permissions.check("mcp__browser__" + tool, "{}")]).toEqual([tool, true])
     }
     expect(asked).toEqual([])
-    for (const tool of ["navigate_page", "new_page", "click", "fill", "fill_form", "type_text", "press_key", "evaluate_script", "upload_file"]) {
+    // The network log asks: its requests carry cookies and Authorization headers.
+    for (const tool of ["get_network_request", "list_network_requests", "navigate_page", "new_page", "click", "fill", "fill_form", "type_text", "press_key", "evaluate_script", "upload_file"]) {
       expect([tool, await permissions.check("mcp__browser__" + tool, "{}")]).toEqual([tool, false])
     }
     expect(await permissions.check("open_browser", JSON.stringify({ url: "https://example.com" }))).toBe(false)

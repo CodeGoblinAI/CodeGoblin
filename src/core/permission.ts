@@ -1,4 +1,5 @@
 import { homedir } from "node:os"
+import { fileURLToPath } from "node:url"
 import { statSync } from "node:fs"
 import path from "node:path"
 import { loadConfig, type RuleAction } from "./config"
@@ -107,13 +108,52 @@ const HARMLESS = new Set(["read_file", "list_files", "grep", "glob", "todo_write
 
 /**
  * The browser's tools that only look at what is already open: reading the page, listing and choosing tabs,
- * waiting for text, reading its console and network log. In "approve for me" they run, as read-only commands do,
- * and planning lets them look; going somewhere, clicking, typing and running a script in the page still ask. A
- * real five-step browser task asked five times in a row before this, two of them only to read the page.
+ * waiting for text, reading its console. In "approve for me" they run, as read-only commands do, and planning lets
+ * them look; going somewhere, clicking, typing and running a script in the page still ask. A real five-step browser
+ * task asked five times in a row before this, two of them only to read the page. Not the network log: its requests
+ * carry cookies and Authorization headers, and in /browser mine those are the person's own sign-ins.
  */
 export const BROWSER_LOOKS = new Set(
-  ["take_snapshot", "list_pages", "select_page", "wait_for", "list_console_messages", "get_console_message", "list_network_requests", "get_network_request"].map((tool) => "mcp__browser__" + tool),
+  ["take_snapshot", "list_pages", "select_page", "wait_for", "list_console_messages", "get_console_message"].map((tool) => "mcp__browser__" + tool),
 )
+
+/** The browser tools that go to an address the model names. */
+const BROWSER_GOES = new Set(["open_browser", "mcp__browser__navigate_page", "mcp__browser__new_page"])
+
+/**
+ * A browser sent to a file on this computer, or to one of the browser's own pages, is asked about in every mode,
+ * like a secret file: a file:// address opens any file and the snapshot tools then hand it to the model, which in
+ * full access reached ~/.aws/credentials without a word. A page in the project that is not a secret is not asked.
+ */
+function browserScopes(tool: string, detail: string, root?: string): Scope[] {
+  if (!BROWSER_GOES.has(tool)) return []
+  let url = ""
+  try {
+    const parsed = JSON.parse(detail) as { url?: unknown } | null
+    url = typeof parsed?.url === "string" ? parsed.url.trim() : ""
+  } catch {
+    return []
+  }
+  if (!url || /^(https?:|about:blank$|data:)/i.test(url)) return []
+  let file: string | undefined
+  if (/^file:/i.test(url)) {
+    try { file = fileURLToPath(url) } catch { file = decodeURIComponent(url.replace(/^file:\/*/i, "")) }
+  } else if (/^[a-z]:[\\/]/i.test(url) || url.startsWith(BACKSLASH + BACKSLASH)) {
+    // A Windows path given as the address: the browser opens it as a file.
+    file = url
+  } else if (!/^[a-z][a-z0-9+.-]*:/i.test(url) || /^localhost:\d/i.test(url)) {
+    // A bare host or words: the panel makes it an https address or a search.
+    return []
+  }
+  if (file !== undefined) {
+    const relative = root ? path.relative(root, path.resolve(root, file)) : ".."
+    const inside = !relative.startsWith("..") && !path.isAbsolute(relative)
+    if (inside && !isSecretPath(file)) return []
+    return [{ key: "secret:" + file.split(BACKSLASH).join("/").toLowerCase(), words: "opening " + file + " in the browser" }]
+  }
+  // chrome://, edge://, view-source:, chrome-extension://, devtools:// - the browser's own pages.
+  return [{ key: "secret:" + url.toLowerCase(), words: "opening " + url + " in the browser" }]
+}
 
 const NEWLINE = String.fromCharCode(10)
 const RETURN = String.fromCharCode(13)
@@ -432,7 +472,7 @@ function secretScopes(tool: string, detail: string, root?: string): Scope[] {
     ? secretsByPattern(commandOf(detail), root).filter((file) => !files.includes(file)).map((file) => ({ key: "secret:" + file.split(BACKSLASH).join("/").toLowerCase(), words: `reading ${file} (by a wildcard or short name)` }))
     : []
   const seen = new Set<string>()
-  return [...named, ...scripted, ...patterned].filter((scope) => !seen.has(scope.key) && Boolean(seen.add(scope.key)))
+  return [...named, ...scripted, ...patterned, ...browserScopes(tool, detail, root)].filter((scope) => !seen.has(scope.key) && Boolean(seen.add(scope.key)))
 }
 
 function ownScopes(tool: string, detail: string): Scope[] {
