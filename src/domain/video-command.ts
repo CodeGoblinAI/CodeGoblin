@@ -135,8 +135,9 @@ function slug(prompt: string) {
 
 const pause = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(resolve, ms)
-    signal?.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason ?? new Error("stopped")) }, { once: true })
+    const stop = () => { clearTimeout(timer); reject(signal?.reason ?? new Error("stopped")) }
+    const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve() }, ms)
+    signal?.addEventListener("abort", stop, { once: true })
   })
 
 export async function generateVideo(request: VideoRequest): Promise<VideoResult> {

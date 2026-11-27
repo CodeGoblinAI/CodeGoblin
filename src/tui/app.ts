@@ -1505,7 +1505,12 @@ function draw() {
  * into. Without this /image fell back to a default provider and choosing
  * Tripo changed nothing at all.
  */
+/** Ends the wait for a generation in progress (Esc); a video otherwise held the app for up to 15 minutes. */
+let mediaStop: AbortController | undefined
+
 async function generate(kind: MediaKind, line: string) {
+  const stop = new AbortController()
+  mediaStop = stop
   streaming = true
   status = "generating..."
   startSpinner()
@@ -1517,7 +1522,9 @@ async function generate(kind: MediaKind, line: string) {
     process.cwd(),
     { provider: selection.provider.id, model: selection.model.id },
     media,
+    stop.signal,
   )
+  if (mediaStop === stop) mediaStop = undefined
   streaming = false
   stopSpinner()
   transcript.push({ kind: "tool", text: describeMedia(generated) })
@@ -4535,7 +4542,7 @@ process.stdin.on("data", (chunk) => {
       if (action === "copy" && span) {
         void copyText(input.slice(span.from, span.to)).then(() => { status = "selection copied"; render() }).catch((error) => { status = error.message; render() })
       }
-      if (action === "stop") { turn?.abort(); subagents.stopAll(); status = "stopped" }
+      if (action === "stop") { turn?.abort(); mediaStop?.abort(); subagents.stopAll(); status = "stopped" }
       if (action === "clear") { applyComposer({ text: "", cursor: 0 }, true); status = "draft cleared; Ctrl+C again quits" }
       if (action === "quit") return shutdown()
       render(); continue
@@ -4927,6 +4934,7 @@ process.stdin.on("data", (chunk) => {
         else if (streaming) {
           escapeUsedAt = Date.now()
           turn?.abort()
+          mediaStop?.abort()
           subagents.stopAll()
           status = "stopped"
           dirty = true

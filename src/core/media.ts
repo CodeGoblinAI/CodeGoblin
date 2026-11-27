@@ -108,9 +108,9 @@ async function runImage(line: string, cwd: string, chosen: Chosen, tuning: Tunin
   }
 }
 
-async function runVideo(line: string, cwd: string, chosen: Chosen, tuning: Tuning): Promise<MediaResult> {
+async function runVideo(line: string, cwd: string, chosen: Chosen, tuning: Tuning, signal?: AbortSignal): Promise<MediaResult> {
   const { generateVideo } = await import("../domain/video-command")
-  const result = await generateVideo({ line, cwd, provider: chosen.provider, model: chosen.model, ...videoOverrides(tuning, on(chosen)) })
+  const result = await generateVideo({ line, cwd, provider: chosen.provider, model: chosen.model, ...videoOverrides(tuning, on(chosen)), signal })
   return { ok: result.ok, message: result.message, output: result.output, model: result.model, provider: result.provider, cost: result.cost }
 }
 
@@ -172,6 +172,8 @@ export async function runMedia(
   cwd: string,
   chosen: Chosen = {},
   tuning: Tuning = {},
+  /** Stops waiting (Esc, a closed page). A video waits up to 15 minutes; it used to be waited for regardless. */
+  signal?: AbortSignal,
 ): Promise<MediaResult> {
   const dryRun = / --dry-run\b/.test(" " + line)
   try {
@@ -179,12 +181,14 @@ export async function runMedia(
       kind === "image"
         ? await runImage(line, cwd, chosen, tuning)
         : kind === "video"
-          ? await runVideo(line, cwd, chosen, tuning)
+          ? await runVideo(line, cwd, chosen, tuning, signal)
           : kind === "audio"
           ? await runAudio(line, cwd, chosen, tuning)
           : await runModel3d(line, cwd, chosen, tuning)
     return { ...result, output: relativise(result.output, cwd), dryRun }
   } catch (error) {
+    // Stopping says what stopping does: the provider has the job and may still finish (and bill) it.
+    if (signal?.aborted) return { ok: false, message: "stopped waiting for it - the provider may still finish the job it started, and bill for it", dryRun }
     return { ok: false, message: error instanceof Error ? error.message : "generation failed", dryRun }
   }
 }

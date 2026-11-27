@@ -213,3 +213,17 @@ describe("in the conversation", () => {
     expect(mediaMessage("video", "/video a boat --dry-run", { ...result, dryRun: true })).toBeUndefined()
   })
 })
+
+// /video started by mistake: Esc said "stopped" while the wait went on for up to 15 minutes and the result
+// arrived later anyway.
+test("stopping a video ends the wait at once and says what stopping does", async () => {
+  const { runMedia } = await import("../src/core/media")
+  answer = (call) => call.url.endsWith("/generations") ? json({ request_id: "r" }) : json({ status: "pending" })
+  const stop = new AbortController()
+  const began = Date.now()
+  setTimeout(() => stop.abort(), 200)
+  const result = await runMedia("video", "/video a boat", temp(), { provider: "xai", model: "grok-imagine-video" }, {}, stop.signal)
+  expect(Date.now() - began).toBeLessThan(5000)
+  expect(result.ok).toBe(false)
+  expect(result.message).toMatch(/^stopped waiting for it - the provider may still finish/)
+})
