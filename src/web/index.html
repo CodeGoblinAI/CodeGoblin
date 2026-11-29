@@ -156,7 +156,7 @@
      underneath, inside the same box. */
   /* A raised card with a hairline edge and a soft shadow - Claude's composer, not a form field: focus
      firms the edge up (a breath of goblin green) instead of drawing a bright ring round it all the time. */
-  .box { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; background: var(--raised); border: 1px solid var(--edge); border-radius: 20px; padding: 12px 10px 10px 16px; box-shadow: var(--shadow-soft); transition: border-color .15s, box-shadow .15s; }
+  .box { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; background: var(--raised); border: 1px solid var(--edge); border-radius: 20px; padding: 12px 10px 10px 16px; box-shadow: var(--shadow-soft); transition: border-color .15s, box-shadow .15s; }
   .box:hover { border-color: var(--edge-strong); }
   .box:focus-within { border-color: color-mix(in srgb, var(--goblin) 30%, var(--edge-strong)); }
   .box textarea { flex: none; width: 100%; min-width: 0; min-height: 32px; max-height: 156px; resize: none; overflow-y: auto; margin: 0; padding: 4px 6px 4px 0; background: none; border: 0; outline: 0; color: var(--text); font: inherit; font-size: 14.5px; line-height: 1.5; }
@@ -574,7 +574,7 @@
   dialog .set-row select, dialog .set-row button { flex-shrink: 0; max-width: 46%; padding: 6px 9px; }
   /* An on/off setting is a switch. */
   input.switch { appearance: none; -webkit-appearance: none; flex-shrink: 0; width: 34px; height: 20px; margin: 0; border-radius: 999px; background: var(--line-strong); position: relative; cursor: pointer; transition: background .15s; }
-  input.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--text); transition: transform .15s; }
+  input.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--text); transition: transform .2s var(--ease-out), background-color .2s; }
   input.switch:checked { background: var(--goblin); }
   input.switch:checked::after { transform: translateX(14px); background: #06210a; }
   input.switch:disabled { opacity: .5; }
@@ -664,6 +664,40 @@
 
   /* Leaving the home page the column widens as the composer glides down (app.js moves it). */
   .composer { transition: --col .34s var(--ease-out); }
+
+  /* ---- Motion, the smaller things ----------------------------------------------------------------------- */
+  /* Hover and focus ease on what is not a button, too. */
+  .tool, .thinking .tlabel, .media-caption, .question .qcheck, select, .bp-tab b { transition: background-color .12s, border-color .12s, color .12s, opacity .12s; }
+  .answer-link { transition: text-decoration-color .15s, color .15s; }
+  input:not(.switch), textarea { transition: border-color .15s, box-shadow .15s; }
+  .question .qcheck:hover { background: var(--hover); border-color: var(--edge-strong); }
+  select:hover { border-color: var(--line-strong); }
+  /* A tool's tick or cross pops in as it finishes (app.js), so a finished step is seen to finish. */
+  .tool .spin { display: inline-block; }
+
+  /* A permission or a question catches the eye once as it arrives: a soft gold ring that spreads and fades. */
+  .permission[data-permission-state="pending"] { animation: ask 1.4s ease-out; }
+  @keyframes ask { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--gold) 45%, transparent); } to { box-shadow: 0 0 0 10px transparent; } }
+  /* Answered: what was decided fades in where the buttons were. */
+  .presolved { transition: opacity .25s; }
+  @starting-style { .presolved { opacity: 0; } }
+
+  /* A conversation's rename and delete fade in under the pointer; a conversation loading breathes. */
+  .row.session .actions { transition: opacity .15s; }
+  @starting-style { .row.session .actions { opacity: 0; } }
+  #session-loading { animation: breathe .9s ease-in-out infinite alternate; }
+  /* A section of a dialog (a file in Review diff) fades open. */
+  details[open] > :not(summary) { animation: fade-in .2s ease-out; }
+  /* Scrolled up and new output arrives: the jump button nudges once to say so. */
+  #jump-bottom.fresh { animation: nudge .5s var(--ease-pop); }
+  @keyframes nudge { 40% { translate: -50% -3px; } }
+
+  /* A file dragged over the app: the composer lights up and says it will take it (app.js sets .dropping). */
+  body.dropping .box { border-color: var(--goblin); box-shadow: 0 0 0 4px color-mix(in srgb, var(--goblin) 18%, transparent), var(--shadow-soft); }
+  body.dropping .box::after { content: "Drop to attach"; position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; background: color-mix(in srgb, var(--raised) 86%, var(--goblin)); color: var(--goblin); font-weight: 600; font-size: 13px; pointer-events: none; animation: fade-in .15s ease-out; }
+
+  /* Dark to light (or another theme): the page crossfades rather than flashing over (app.js). */
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .3s; }
 
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

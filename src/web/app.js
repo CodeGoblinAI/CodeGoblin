@@ -547,15 +547,21 @@ input.addEventListener("paste", (event) => {
 // A file dropped anywhere on the app is attached - on the message box most of all, where only the conversation
 // took one before. Left to the browser, a file dropped on the box or the sidebar opened in place of the app.
 // The browser panel and the terminal are left alone: neither takes a file.
+// While a file is held over the app the composer says it will take it. dragover repeats every few frames, so
+// the highlight simply lapses a moment after they stop - the file was dropped, taken away, or Escape.
+let dropLapse = 0
+const endDropping = () => { clearTimeout(dropLapse); document.body.classList.remove("dropping") }
 for (const name of ["dragover", "drop"]) {
   window.addEventListener(name, (event) => {
     if (![...(event.dataTransfer?.types ?? [])].includes("Files")) return
     event.preventDefault()
     if (event.target instanceof Element && event.target.closest("#browser-panel, #terminal-panel")) {
       if (event.dataTransfer) event.dataTransfer.dropEffect = "none"
+      endDropping()
       return
     }
-    if (name === "drop") addFiles([...(event.dataTransfer?.files ?? [])])
+    if (name === "dragover") { document.body.classList.add("dropping"); clearTimeout(dropLapse); dropLapse = setTimeout(endDropping, 180) }
+    if (name === "drop") { endDropping(); addFiles([...(event.dataTransfer?.files ?? [])]) }
   })
 }
 
@@ -847,6 +853,14 @@ function emptyState() {
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)")
 function motionOn() { return !document.body.classList.contains("no-animations") && !reduceMotion.matches }
 const EASE_OUT = "cubic-bezier(.22, .9, .3, 1)"
+const EASE_POP = "cubic-bezier(.34, 1.4, .6, 1)"
+/** A short fade (and a few pixels' rise) for something that has just changed in place. */
+function fadeIn(el, rise = 0, duration = 200) {
+  if (!el || !motionOn()) return
+  el.animate([{ opacity: 0, translate: "0 " + rise + "px" }, { opacity: 1, translate: "0 0" }], { duration, easing: EASE_OUT })
+}
+// A new hint under the composer fades in, rather than replacing the last one in a blink.
+new MutationObserver(() => { if (hint.textContent) fadeIn(hint, 0, 180) }).observe(hint, { childList: true, characterData: true, subtree: true })
 
 // The empty page lays out differently: the composer sits under the question
 // rather than at the bottom. Watching the thread keeps that true however it
@@ -1003,6 +1017,12 @@ function typedRow(display, done, existing) {
 function toolName(name) {
   const mcp = /^mcp__(.+?)__(.+)$/.exec(String(name || ""))
   return mcp ? mcp[1] + ": " + mcp[2] : String(name || "")
+}
+
+/** A finished tool's tick (or cross) pops into the place its spinner was. */
+function popMark(chip) {
+  if (!motionOn()) return
+  chip.querySelector(".spin")?.animate([{ scale: 0.3, opacity: 0 }, { scale: 1, opacity: 1 }], { duration: 300, easing: EASE_POP })
 }
 
 function toolChip(name, args, id) {
@@ -1370,11 +1390,17 @@ function groupOf(ms) {
   return "Older"
 }
 
+// Conversations already listed, so one that has just begun can slide into the list (null until the first draw).
+let listedSessions = null
 async function refreshSessions() {
   const data = await fetch("/api/sessions").then((r) => r.json()).catch(() => ({ sessions: [] }))
   sessionList.innerHTML = ""
-  // The open conversation's name heads the page.
-  document.getElementById("session-title").textContent = data.sessions.find((s) => s.id === sessionId)?.title ?? ""
+  // The open conversation's name heads the page; a new name fades in.
+  const titleEl = document.getElementById("session-title")
+  const title = data.sessions.find((s) => s.id === sessionId)?.title ?? ""
+  if (titleEl.textContent !== title) { titleEl.textContent = title; if (title) fadeIn(titleEl, 3, 220) }
+  const fresh = new Set(listedSessions ? data.sessions.map((s) => s.id).filter((id) => !listedSessions.has(id)) : [])
+  listedSessions = new Set(data.sessions.map((s) => s.id))
 
   let lastGroup = null
   for (const s of data.sessions) {
@@ -1439,6 +1465,7 @@ async function refreshSessions() {
     row.append(label, when, actions)
     row.onclick = () => openSession(s.id)
     sessionList.appendChild(row)
+    if (fresh.has(s.id) && motionOn()) row.animate([{ opacity: 0, translate: "-10px 0" }, { opacity: 1, translate: "0 0" }], { duration: 280, easing: EASE_OUT })
   }
 
   if (!data.sessions.length) {
@@ -1539,12 +1566,27 @@ function lookFor(theme) {
   const isLight = theme === "paper"
   return wantsLight ? (isLight ? theme : "paper") : isLight ? "goblin" : theme
 }
+// The look on screen, so a change of it (dark to light, another theme) crossfades and a repeat does nothing.
+let lookShown = ""
 function applyLook() {
   const name = lookFor(webSettings.theme)
-  const chosen = (paletteData.themes || []).find((t) => t.value === "/theme " + name)
-  if (chosen) applyPalette(chosen.palette, true)
-  document.body.classList.toggle("no-animations", webSettings.animations === false)
-  document.body.classList.toggle("diff-wrap", webSettings.diffWrap === true)
+  const paint = () => {
+    const chosen = (paletteData.themes || []).find((t) => t.value === "/theme " + name)
+    if (chosen) applyPalette(chosen.palette, true)
+    document.body.classList.toggle("no-animations", webSettings.animations === false)
+    document.body.classList.toggle("diff-wrap", webSettings.diffWrap === true)
+  }
+  const changed = Boolean(lookShown) && lookShown !== name
+  lookShown = name
+  if (changed && motionOn() && document.startViewTransition && document.visibilityState === "visible") {
+    try {
+      const shift = document.startViewTransition(paint)
+      // A second change while one fades skips the first; that is not an error.
+      for (const done of [shift.ready, shift.finished, shift.updateCallbackDone]) done.catch(() => {})
+      return
+    } catch {}
+  }
+  paint()
 }
 prefersLight.addEventListener("change", () => { if (webSettings.appearance === "system") applyLook() })
 
@@ -3359,6 +3401,7 @@ async function submit() {
             chip.classList.remove("running")
             chip.classList.add("failed")
             chip.querySelector(".spin").textContent = "✗"
+            popMark(chip)
             // Whose decision it was. Without it, a command a rule stopped looked
             // like one you had turned down.
             const why = document.createElement("span")
@@ -3387,6 +3430,7 @@ async function submit() {
             chip.classList.remove("running")
             chip.classList.add(event.result.startsWith("error:") ? "failed" : "done")
             chip.querySelector(".spin").textContent = event.result.startsWith("error:") ? "\u2717" : "\u2713"
+            popMark(chip)
           }
           if (chip && chip.dataset.call === event.id) toolFinished(chip, event.result)
         }
@@ -5032,8 +5076,16 @@ function endVoiceUi() {
   micTime.hidden = true
 }
 
+// Opening the microphone takes a moment (asking this app's server, then the browser, which may first ask you).
+// A second click, or Space still held, in that moment opened it a second time, and the first stream was never
+// closed: the browser kept showing it recording after a discard.
+let voiceStarting = false
 async function startVoice(hold = false) {
-  if (voiceRec || voiceBusy) return
+  if (voiceRec || voiceBusy || voiceStarting) return
+  voiceStarting = true
+  try { await openVoice(hold) } finally { voiceStarting = false }
+}
+async function openVoice(hold) {
   const state = await fetch("/api/voice").then((r) => r.json()).catch(() => null)
   if (!state) { voiceHint("voice input is not available right now"); return }
   if (!state.ready) { openVoiceSetup(state); return }

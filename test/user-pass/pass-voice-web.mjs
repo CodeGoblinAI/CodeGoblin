@@ -36,6 +36,27 @@ try {
   await w.box.focus(); await w.page.keyboard.press("Escape"); await w.page.waitForTimeout(500)
   check("escape discards the recording", /recording discarded/.test(await hint(w)) && (await w.box.inputValue()) === "" && (await w.page.locator("#mic").getAttribute("aria-pressed")) === "false", await hint(w))
 
+  // Mashed: a double click on the microphone starts one recording, and once it is discarded no microphone is
+  // left open (every stream the page opened has stopped - a leaked one keeps the browser's recording light on).
+  await w.page.evaluate(() => {
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+    window.__micStreams = []
+    navigator.mediaDevices.getUserMedia = async (constraints) => { const stream = await real(constraints); window.__micStreams.push(stream); return stream }
+  })
+  // Both clicks land before the first has opened the microphone (as a quick double click, or one while the
+  // browser asks for permission, does).
+  await w.box.fill(""); await w.page.evaluate(() => { const mic = document.getElementById("mic"); mic.click(); mic.click() }); await w.page.waitForTimeout(1200)
+  const opened = await w.page.evaluate(() => window.__micStreams.length)
+  await w.box.focus(); await w.page.keyboard.press("Escape"); await w.page.waitForTimeout(500)
+  for (let n = 0; n < 6; n++) await w.page.locator("#mic").click({ delay: 0 })
+  await w.page.waitForTimeout(1500)
+  if (await w.page.locator("#mic").getAttribute("aria-pressed") === "true") { await w.box.focus(); await w.page.keyboard.press("Escape"); await w.page.waitForTimeout(500) }
+  const left = await w.page.evaluate(() => window.__micStreams.filter((s) => s.getTracks().some((t) => t.readyState === "live")).length)
+  check("a double click on the microphone opens it once", opened === 1, opened + " recordings started")
+  check("and after clicking it six times fast and discarding, no microphone is left open", left === 0, left + " still open")
+  await w.page.waitForFunction(() => !document.getElementById("mic").classList.contains("busy"), null, { timeout: 30000 }).catch(() => {})
+  await w.box.fill("")
+
   // Hold Space in an empty prompt; let go to finish.
   await w.box.fill(""); await w.box.focus()
   await w.page.keyboard.down("Space")
