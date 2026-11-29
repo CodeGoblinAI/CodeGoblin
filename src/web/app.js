@@ -843,13 +843,42 @@ const scrollDown = () => { thread.scrollTop = thread.scrollHeight }
 function emptyState() {
   thread.innerHTML = '<div class="empty-hint"><h1>What should we work on?</h1></div>'
 }
+/** Motion is on unless the Animations setting or the system's reduce-motion choice says otherwise. */
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)")
+function motionOn() { return !document.body.classList.contains("no-animations") && !reduceMotion.matches }
+const EASE_OUT = "cubic-bezier(.22, .9, .3, 1)"
+
 // The empty page lays out differently: the composer sits under the question
 // rather than at the bottom. Watching the thread keeps that true however it
 // was emptied or filled - there are a dozen places that do either.
 // A note or two from a command - a model switch, say - does not end it: the
 // composer jumping to the bottom of the page for that read as a page change.
-new MutationObserver(() => document.body.classList.toggle("home", thread.children.length <= 3 && [...thread.children].every((child) => child.matches(".empty-hint, .tool.note"))))
-  .observe(thread, { childList: true })
+// Changing over, the composer glides from where it was to where it now sits (measured before and after, then
+// played back as a slide) instead of jumping across the page.
+new MutationObserver(() => {
+  const home = thread.children.length <= 3 && [...thread.children].every((child) => child.matches(".empty-hint, .tool.note"))
+  if (home === document.body.classList.contains("home")) return
+  const composer = document.querySelector(".composer")
+  const before = motionOn() ? composer.getBoundingClientRect().top : null
+  document.body.classList.toggle("home", home)
+  if (before === null) return
+  const dy = before - composer.getBoundingClientRect().top
+  if (Math.abs(dy) > 4) composer.animate([{ translate: "0 " + dy + "px" }, { translate: "0 0" }], { duration: 420, easing: EASE_OUT })
+}).observe(thread, { childList: true })
+
+// What arrives in the conversation - your message, an answer starting, a tool, a question - fades and rises a
+// few pixels into place. A whole conversation drawn at once (opening one) fades in as one piece instead, so a
+// long one does not set hundreds of rows moving.
+new MutationObserver((records) => {
+  if (!motionOn()) return
+  const added = records.flatMap((record) => [...record.addedNodes]).filter((node) => node.nodeType === 1 && node.parentNode === thread)
+  if (!added.length) return
+  if (added.length > 4) { thread.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" }); return }
+  for (const node of added) {
+    const rise = node.classList.contains("user") ? 10 : 6
+    node.animate([{ opacity: 0, translate: "0 " + rise + "px" }, { opacity: 1, translate: "0 0" }], { duration: 240, easing: EASE_OUT })
+  }
+}).observe(thread, { childList: true })
 
 /** "14:05", or "Oct 30 14:05" for another day. Mirrors sessions.clockTime. */
 function clockTime(ms) {
@@ -1303,6 +1332,7 @@ function expirePermissions() {
 function setBusy(state) {
   if (state && !busy) busySince = Date.now()
   busy = state
+  document.body.classList.toggle("working", state)
   if (!state) expirePermissions()
   // A finished plan stays for the answer that finished it, then goes.
   // (This runs once while the page loads, before the plan exists; reading it then throws, hence the try.)
@@ -1542,10 +1572,15 @@ function applyPalette(palette, looked = false) {
 
 let webSettings = { theme: "goblin", thinking: true }
 
+let dialogClosedAt = 0
 function makeDialog(title) {
   closeMobilePanels(false)
-  document.querySelector("dialog")?.close()
+  const replacing = Boolean(document.querySelector("dialog[open]")) || Date.now() - dialogClosedAt < 600
+  // Every open one: the first <dialog> in the page can be one already closing (its close event, which removes
+  // it, comes a moment later), and closing only that left the open one stacked under the new one.
+  for (const open of document.querySelectorAll("dialog[open]")) open.close()
   const modal = document.createElement("dialog")
+  if (replacing) modal.classList.add("swap")
   modal.setAttribute("aria-label", title)
   const head = document.createElement("div"); head.className = "dialog-head"
   const heading = document.createElement("h2"); heading.textContent = title
@@ -1561,7 +1596,7 @@ function makeDialog(title) {
     const r = modal.getBoundingClientRect()
     if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) modal.close()
   })
-  modal.addEventListener("close", () => { modal.remove(); input.focus() }, { once: true })
+  modal.addEventListener("close", () => { dialogClosedAt = Date.now(); modal.remove(); input.focus() }, { once: true })
   document.body.appendChild(modal); modal.showModal()
   return modal
 }
@@ -1649,7 +1684,7 @@ function openSettingsDialog(startSection = "General") {
 
   choice("Appearance", "Appearance", "Dark, light, or whatever your system is set to.", [["dark", "Dark"], ["light", "Light"], ["system", "Follow the system"]], webSettings.appearance || "dark", (appearance) => saveSettings({ appearance }))
   choice("Appearance", "Theme", "The colours used in the dark appearance.", paletteData.themes.map((t) => [t.value.slice(7), t.hint]), webSettings.theme, (theme) => saveSettings({ theme }))
-  toggle("Appearance", "Animations", "Spinners and smooth scrolling. Turn off for a still page.", webSettings.animations !== false, (animations) => saveSettings({ animations }))
+  toggle("Appearance", "Animations", "Sliding panels, menus and dialogs that fade in, spinners and smooth scrolling. Turn off for a still page.", webSettings.animations !== false, (animations) => saveSettings({ animations }))
 
   const modelName = modelOptions.find((option) => option.value === currentModel)?.label || "this model"
   choice("Model", "Reasoning effort", "How hard " + modelName + " thinks before answering. Kept per model.", effortChoices().choices, currentEffort(), (effort) => saveSettings({ effort }))
@@ -1728,7 +1763,12 @@ function openSettingsDialog(startSection = "General") {
   const tabs = sections.map((name) => {
     const tab = el("button", "set-tab", name)
     tab.type = "button"
-    tab.onclick = () => { current = name; search.value = ""; paint() }
+    // Another section's rows fade in, so the change reads as a change of page rather than a flicker.
+    tab.onclick = () => {
+      const moved = current !== name
+      current = name; search.value = ""; paint()
+      if (moved && motionOn()) rows.animate([{ opacity: 0, translate: "0 4px" }, { opacity: 1, translate: "0 0" }], { duration: 180, easing: EASE_OUT })
+    }
     nav.appendChild(tab)
     return tab
   })
@@ -2052,9 +2092,12 @@ function closeMobilePanels(restoreFocus = true) {
   if (restoreFocus) document.getElementById(openPanel + "-toggle").focus()
 }
 function restorePanelLayout() {
+  // Laid out in place, not slid there: the slide is for a panel you open or close.
+  document.body.classList.remove("motion-ready")
   // Activity stays out of the way until it is asked for; the conversation list is there until it is hidden.
   for (const panel of ["sessions", "activity"]) paintPanel(panel, narrowLayout.matches || (panel === "activity" ? localStorage.getItem("cg-hide-activity") !== "false" : localStorage.getItem("cg-hide-sessions") === "true"))
   syncPanelLayout()
+  requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.add("motion-ready")))
 }
 for (const panel of ["sessions", "activity"]) {
   const button = document.getElementById(panel + "-toggle")
@@ -4951,8 +4994,38 @@ function insertSpoken(text) {
   input.focus()
 }
 
+/**
+ * How loud the microphone is hearing you, 0 to 1, as --level on the button: its halo swells as you speak, so
+ * you can see it is listening before any words come back. Rises at once, falls away gently.
+ */
+function startVoiceMeter(stream) {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext
+    const ctx = new Ctx()
+    const analyser = ctx.createAnalyser()
+    analyser.fftSize = 512
+    ctx.createMediaStreamSource(stream).connect(analyser)
+    const samples = new Uint8Array(analyser.fftSize)
+    const meter = { ctx, frame: 0, level: 0 }
+    const tick = () => {
+      analyser.getByteTimeDomainData(samples)
+      let sum = 0
+      for (const sample of samples) { const x = (sample - 128) / 128; sum += x * x }
+      meter.level = Math.max(Math.min(1, Math.sqrt(sum / samples.length) * 5), meter.level * 0.86)
+      micBtn.style.setProperty("--level", meter.level.toFixed(3))
+      meter.frame = requestAnimationFrame(tick)
+    }
+    meter.frame = requestAnimationFrame(tick)
+    return meter
+  } catch { return null }
+}
+function stopVoiceMeter(meter) {
+  if (meter) { cancelAnimationFrame(meter.frame); void meter.ctx.close().catch(() => {}) }
+  micBtn.style.removeProperty("--level")
+}
+
 function endVoiceUi() {
-  if (voiceRec) { clearInterval(voiceRec.ticker); voiceRec.stream.getTracks().forEach((track) => track.stop()) }
+  if (voiceRec) { clearInterval(voiceRec.ticker); stopVoiceMeter(voiceRec.meter); voiceRec.stream.getTracks().forEach((track) => track.stop()) }
   voiceRec = null
   micBtn.classList.remove("listening")
   micBtn.setAttribute("aria-pressed", "false")
@@ -4974,6 +5047,7 @@ async function startVoice(hold = false) {
   const startedAt = Date.now()
   voiceRec = { stream, recorder, chunks, startedAt, hold, ticker: setInterval(() => { micTime.textContent = Math.floor((Date.now() - startedAt) / 1000) + "s" }, 250) }
   recorder.start()
+  voiceRec.meter = motionOn() ? startVoiceMeter(stream) : null
   micBtn.classList.add("listening")
   micBtn.setAttribute("aria-pressed", "true")
   micTime.textContent = "0s"; micTime.hidden = false

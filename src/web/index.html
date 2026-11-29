@@ -4,6 +4,8 @@
 <title>CodeGoblin</title>
 <link rel="icon" type="image/png" href="/logo.png" />
 <style>
+  /* Registered so the reading column can glide between the home width and the conversation width. */
+  @property --col { syntax: "<length>"; inherits: true; initial-value: 800px; }
   :root {
     /* CodeGoblin charcoal theme, taken from the app theme definition so both
        surfaces look like the same product. Neutral greys; green is reserved
@@ -32,22 +34,30 @@
     --raised: color-mix(in srgb, var(--step2) 45%, var(--step3));
     --shadow-pop: 0 14px 36px rgba(0, 0, 0, .42), 0 2px 8px rgba(0, 0, 0, .22);
     --shadow-soft: 0 4px 18px rgba(0, 0, 0, .2);
+    /* Motion: short, eased out, and only position and opacity, so nothing reflows while it moves. Things
+       arrive a little slower than they leave; a press answers at once. */
+    --ease-out: cubic-bezier(.22, .9, .3, 1);
+    --ease-pop: cubic-bezier(.34, 1.4, .6, 1);
+    --aside-w: 240px; --activity-w: 290px;
   }
   body.light { --raised: color-mix(in srgb, var(--step1) 25%, #fff); --shadow-pop: 0 12px 32px rgba(0, 0, 0, .12), 0 2px 6px rgba(0, 0, 0, .06); --shadow-soft: 0 2px 14px rgba(0, 0, 0, .06); }
   * { box-sizing: border-box; }
   /* The panes scroll inside themselves; the page itself never does. Without
      this the session list grew the document past the viewport and pushed the
      composer off the bottom of the screen once enough sessions had piled up. */
-  body { margin: 0; height: 100vh; overflow: hidden; display: flex; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; }
+  /* The window never scrolls; the body clips at its edge (clip, not hidden: nothing can scroll it, not even
+     find-in-page), so a side panel parked just past the edge adds no width to the page. */
+  html { overflow: hidden; }
+  body { margin: 0; height: 100vh; overflow: clip; display: flex; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; }
 
   body.light { --side: color-mix(in srgb, var(--step1) 95%, #000); }
-  aside { width: 240px; flex-shrink: 0; border-right: 1px solid var(--line); display: flex; flex-direction: column; background: var(--side); }
+  aside { width: var(--aside-w); flex-shrink: 0; border-right: 1px solid var(--line); display: flex; flex-direction: column; background: var(--side); }
   .brand { display: flex; align-items: center; gap: 9px; padding: 11px 10px 9px 12px; font-weight: 600; color: var(--text); letter-spacing: .1px; }
   .brand img { width: 26px; height: 26px; border-radius: 6px; display: block; }
   .brand span { flex: 1; min-width: 0; }
   .group { padding: 14px 16px 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); opacity: .8; }
   /* A selected row is a filled pill, not a coloured edge. */
-  .row { margin: 1px 8px; padding: 7px 10px; border-radius: 8px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row { margin: 1px 8px; padding: 7px 10px; border-radius: 8px; font-size: 13px; color: var(--muted); cursor: pointer; transition: background-color .12s, color .12s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row:hover { background: var(--hover); color: var(--text); }
   .row.active { color: var(--text); background: var(--hover-strong); }
   #session-list { flex: 1; min-height: 0; overflow-y: auto; }
@@ -130,13 +140,15 @@
   /* Attachments sit above the box. Inside it, a thumbnail row would grow the
      box downward and move the caret out from under the cursor mid-sentence. */
   .attached { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 9px; }
+  /* Its display:flex outranked the hidden attribute, so with nothing attached an empty row still sat above the box. */
+  #attached[hidden] { display: none; }
   .shot { position: relative; width: 54px; height: 54px; border-radius: 10px; overflow: hidden; border: 1px solid var(--edge); background: var(--panel); }
   .shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .shot button { position: absolute; top: 2px; right: 2px; width: 17px; height: 17px; line-height: 15px; padding: 0; border: 0; border-radius: 50%; background: rgba(0,0,0,.72); color: #fff; font-size: 12px; cursor: pointer; }
   .shot.bad { display: flex; align-items: center; justify-content: center; font-size: 10px; color: var(--red); text-align: center; padding: 4px; }
   /* Every control in the composer's row is 32px high and round, its icon drawn (SVG) rather than a text
      character: a character sits on the font's baseline, so ↑ and ■ came out off-centre in their circle. */
-  .attach { width: 32px; height: 32px; flex-shrink: 0; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; transition: background .12s, color .12s; }
+  .attach { width: 32px; height: 32px; flex-shrink: 0; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
   .attach:hover { color: var(--text); background: var(--hover); }
   .attach[disabled] { opacity: .35; cursor: not-allowed; }
   .attach[disabled]:hover { color: var(--muted); background: none; }
@@ -154,22 +166,28 @@
   .box-row .picker { min-width: 0; }
   .box-row #mode { flex-shrink: 0; }
   .box-row #provider { flex: 0 1 auto; min-width: 0; }
-  .box-row .picker-btn { height: 32px; background: none; border-color: transparent; border-radius: 999px; color: var(--muted); padding: 0 10px 0 12px; max-width: 100%; min-width: 0; font-size: 12.5px; transition: background .12s, color .12s; }
+  .box-row .picker-btn { height: 32px; background: none; border-color: transparent; border-radius: 999px; color: var(--muted); padding: 0 10px 0 12px; max-width: 100%; min-width: 0; font-size: 12.5px; }
   .box-row .picker-btn:hover, .box-row .picker-btn[aria-expanded="true"] { background: var(--hover); border-color: transparent; color: var(--text); }
   .box-row .picker-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .send { width: 32px; height: 32px; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: var(--goblin); color: #06210a; cursor: pointer; flex-shrink: 0; margin-left: 2px; transition: background .15s, color .15s, transform .1s; }
+  .send { width: 32px; height: 32px; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: var(--goblin); color: #06210a; cursor: pointer; flex-shrink: 0; margin-left: 2px; transition: background-color .2s, color .2s, filter .12s, scale .12s var(--ease-out); }
   .send:hover:not(:disabled) { filter: brightness(1.08); }
-  .send:active:not(:disabled) { transform: scale(.94); }
   /* Nothing to send: a quiet grey disc, not the green faded out. */
   .send:disabled { background: var(--hover-strong); color: var(--muted); cursor: default; }
-  .send svg { display: block; }
-  .send .i-stop { display: none; width: 10px; height: 10px; border-radius: 2.5px; background: currentColor; }
-  .send.stopping .i-send { display: none; }
-  .send.stopping .i-stop { display: block; }
-  .mic { height: 32px; min-width: 32px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; flex-shrink: 0; font: inherit; font-size: 12px; transition: background .12s, color .12s; }
+  /* The arrow and the stop square share one cell: changing over, one shrinks away as the other grows in. */
+  .send > * { grid-area: 1 / 1; display: block; transition: opacity .14s, scale .24s var(--ease-pop); }
+  .send .i-stop { width: 10px; height: 10px; border-radius: 2.5px; background: currentColor; opacity: 0; scale: .3; }
+  .send.stopping .i-send { opacity: 0; scale: .3; }
+  .send.stopping .i-stop { opacity: 1; scale: 1; }
+  .mic { height: 32px; min-width: 32px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; flex-shrink: 0; font: inherit; font-size: 12px; }
   .mic:hover { color: var(--text); background: var(--hover); }
-  .mic.listening { color: #fff; background: #c0392b; }
+  /* Listening: red, with a halo that swells with your voice (app.js sets --level from the microphone), so you
+     can see it hears you. Turning it into text: the icon breathes until the words land. */
+  .mic.listening { color: #fff; background: #c0392b; box-shadow: 0 0 0 calc(2px + var(--level, 0) * 8px) rgba(192, 57, 43, .32); animation: mic-on .3s var(--ease-pop); }
   .mic.busy { color: var(--gold); cursor: progress; }
+  .mic.busy svg { animation: breathe .8s ease-in-out infinite alternate; }
+  .mic-time { font-variant-numeric: tabular-nums; transition: opacity .2s; }
+  @keyframes mic-on { from { scale: .8; } }
+  @keyframes breathe { from { opacity: .3; } }
   .voice-setup { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); padding: 20px 22px; width: min(460px, calc(100vw - 32px)); }
   .voice-setup::backdrop { background: rgba(0, 0, 0, .5); }
   .voice-setup h2 { margin: 0 0 8px; font-size: 16px; }
@@ -199,7 +217,7 @@
   .composer-hint { font-size: 11px; color: var(--muted); opacity: .75; }
   select { background: var(--panel); color: var(--muted); border: 1px solid var(--line); border-radius: 5px; padding: 3px 7px; font: inherit; font-size: 12px; }
 
-  section.activity { width: 290px; flex-shrink: 0; border-left: 1px solid var(--line); padding: 15px 16px; overflow-y: auto; }
+  section.activity { width: var(--activity-w); flex-shrink: 0; border-left: 1px solid var(--line); padding: 15px 16px; overflow-y: auto; }
   .pill { display: inline-block; font-size: 11px; color: var(--gold); border: 1px solid #3a3320; border-radius: 999px; padding: 2px 10px; }
 
   .thinking { border-left: 2px solid var(--line); padding-left: 13px; color: var(--muted); font-size: 12.5px; }
@@ -224,7 +242,8 @@
   .picker-btn { display: flex; align-items: center; gap: 7px; background: var(--panel); color: var(--text);
     border: 1px solid var(--line); border-radius: 5px; padding: 3px 8px; font: inherit; font-size: 12px; cursor: pointer; }
   .picker-btn:hover { border-color: var(--line-strong); }
-  .picker-btn .picker-caret { display: block; flex-shrink: 0; color: var(--muted); opacity: .8; }
+  .picker-btn .picker-caret { display: block; flex-shrink: 0; color: var(--muted); opacity: .8; transition: rotate .2s var(--ease-out); }
+  .picker-btn[aria-expanded="true"] .picker-caret { rotate: 180deg; }
   .picker-menu { position: absolute; bottom: calc(100% + 8px); left: 0; min-width: 240px; max-height: 320px;
     overflow-y: auto; background: var(--raised); border: 1px solid var(--edge-strong); border-radius: 14px;
     box-shadow: var(--shadow-pop); z-index: 30; padding: 5px; }
@@ -287,7 +306,7 @@
   .row.session .actions { display: none; gap: 2px; flex-shrink: 0; }
   .row.session:hover .actions, .row.session:focus-within .actions { display: flex; }
   .row.session:hover .when, .row.session:focus-within .when { display: none; }
-  .icon { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 2px 4px; border-radius: 6px; font-size: 13px; line-height: 1; transition: background .12s, color .12s; }
+  .icon { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 2px 4px; border-radius: 6px; font-size: 13px; line-height: 1; }
   .icon:hover { background: var(--hover); color: var(--text); }
   .icon.danger:hover { color: var(--red); }
   .row.muted { cursor: default; opacity: .5; }
@@ -328,7 +347,7 @@
   .prow.active .phint { color: var(--text); opacity: 1; }
   .tool.note { border-color: var(--line); }
   /* Scrolled up: a way back down, above the composer, as Claude Code has it. */
-  #jump-bottom { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 15; border: 1px solid var(--edge-strong); background: var(--raised); color: var(--text); border-radius: 999px; padding: 6px 15px; font: inherit; font-size: 12.5px; cursor: pointer; box-shadow: var(--shadow-pop); white-space: nowrap; }
+  #jump-bottom { position: absolute; bottom: calc(100% + 8px); left: 50%; translate: -50% 0; z-index: 15; border: 1px solid var(--edge-strong); background: var(--raised); color: var(--text); border-radius: 999px; padding: 6px 15px; font: inherit; font-size: 12.5px; cursor: pointer; box-shadow: var(--shadow-pop); white-space: nowrap; }
   #jump-bottom:hover { border-color: var(--goblin); }
   #jump-bottom.fresh { border-color: var(--goblin); color: var(--goblin); }
   pre.typed-output { margin: 4px 0 0; padding: 8px 11px; max-height: 320px; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 1.45; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 7px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -464,7 +483,16 @@
     body.home .picker-menu { bottom: auto; top: calc(100% + 6px); }
     body.home .palette { bottom: auto; top: 100%; max-height: 42vh; }
   }
-  body.hide-sessions > aside, body.hide-activity > .activity { display: none; }
+  /* A hidden side panel slides out past the edge and the conversation widens into its place, rather than
+     vanishing; once out it is invisible to clicks, keys and screen readers, as display:none was. No slide while
+     the page loads or the layout changes over (app.js adds motion-ready after). */
+  body.hide-sessions > aside { margin-left: calc(-1px - var(--aside-w)); visibility: hidden; pointer-events: none; }
+  body.hide-activity > .activity { margin-right: calc(-1px - var(--activity-w)); visibility: hidden; pointer-events: none; }
+  /* Coming in it is visible from the first frame; going out it stays visible until it has slid away. */
+  body.motion-ready > aside { transition: margin-left .26s var(--ease-out), translate .26s var(--ease-out), visibility 0s; }
+  body.motion-ready > .activity { transition: margin-right .26s var(--ease-out), translate .26s var(--ease-out), visibility 0s; }
+  body.motion-ready.hide-sessions > aside { transition: margin-left .26s var(--ease-out), translate .26s var(--ease-out), visibility 0s .26s; }
+  body.motion-ready.hide-activity > .activity { transition: margin-right .26s var(--ease-out), translate .26s var(--ease-out), visibility 0s .26s; }
   section.browser { position: relative; width: var(--browser-width, 46vw); min-width: 320px; max-width: 75vw; flex-shrink: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); }
   section.browser[hidden] { display: none; }
   .bp-resize { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; }
@@ -563,10 +591,13 @@
   dialog .diff-add { color: var(--goblin); }
   dialog .diff-remove { color: var(--red); }
   dialog .diff-hunk { color: var(--muted); margin: 8px 0; }
-  @media(max-width: 900px) { body > .activity { width: 210px; } aside { width: 180px; } }
+  @media(max-width: 900px) { :root { --aside-w: 180px; --activity-w: 210px; } }
   @media(max-width: 650px) {
-    body > .activity, aside { position: fixed; top: var(--layout-header-height, 45px); bottom: 0; z-index: 30; background: var(--panel); max-width: 85vw; }
+    body > .activity, aside { position: fixed; top: var(--layout-header-height, 45px); bottom: 0; z-index: 30; background: var(--panel); max-width: 85vw; box-shadow: var(--shadow-pop); }
     body > .activity { right: 0; } aside { left: 0; }
+    /* Over a phone the panels are drawers: they slide in from their edge, over the conversation. */
+    body.hide-sessions > aside { margin-left: 0; translate: -100% 0; box-shadow: none; }
+    body.hide-activity > .activity { margin-right: 0; translate: 100% 0; box-shadow: none; }
     .meta { flex-wrap: wrap; gap: 8px; }
     .picker, .picker-btn { max-width: 100%; }
     .picker-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
@@ -575,6 +606,67 @@
     .box textarea { min-width: 0; }
     .thread { padding: 18px 12px; }
     body.home .thread { margin-top: 9vh; }
+  }
+
+  /* ---- Motion ------------------------------------------------------------------------------------------
+     Every button eases its colours and gives a little under the pointer. Menus, popovers, panels and dialogs
+     arrive with a short fade and rise; they leave at once, so nothing half-gone is ever in the way of a click.
+     The Animations setting (body.no-animations) and the system's reduce-motion choice turn all of it off. */
+  button { transition: background-color .12s, color .12s, border-color .12s, opacity .12s, scale .12s var(--ease-out); }
+  button:active:not(:disabled) { scale: .97; }
+  :is(.icon, .attach, .mic, .send, .picker-star, .shot button):active:not(:disabled) { scale: .9; }
+  /* Long rows answer with their colour alone: shrinking a full-width row reads as a jolt. */
+  :is(button.row, .row .label, .dialog-action, .set-tab, .pp-item, .bp-tab, #panel-backdrop):active:not(:disabled) { scale: 1; }
+  .pill { transition: color .2s, border-color .2s; }
+
+  /* Menus and the command list unfold from their button: up from the composer, down from the home page. */
+  .picker-menu, .palette, #project-panel { transition: opacity .14s ease-out, translate .18s var(--ease-out), scale .18s var(--ease-out); transform-origin: bottom left; }
+  #provider .picker-menu { transform-origin: bottom right; }
+  body.home .picker-menu, body.home .palette, #project-panel { transform-origin: top left; }
+  @starting-style {
+    .picker-menu, .palette { opacity: 0; translate: 0 6px; scale: .98; }
+    body.home .picker-menu, body.home .palette, #project-panel { opacity: 0; translate: 0 -6px; scale: .98; }
+  }
+
+  /* Small things that come and go: they fade and rise into place. */
+  #jump-bottom, .jobs-chip, .plan-tag, #attached, .mic-time, #panel-backdrop, .thinking .tbody, section.browser, #terminal-panel, .bp-note, .bp-hint {
+    transition: opacity .18s ease-out, translate .22s var(--ease-out), scale .2s var(--ease-out);
+  }
+  @starting-style {
+    #jump-bottom { opacity: 0; translate: -50% 8px; }
+    .jobs-chip, .plan-tag, #attached { opacity: 0; scale: .9; }
+    .mic-time, #panel-backdrop, .thinking .tbody, .bp-hint { opacity: 0; }
+    section.browser { opacity: 0; translate: 24px 0; }
+    #terminal-panel { opacity: 0; translate: 0 16px; }
+    .bp-note { opacity: 0; translate: -50% 8px; }
+  }
+  .bp-note { transform: none; translate: -50% 0; }
+
+  /* Dialogs rise out of a dimming page. One that replaces another (app.js marks it) just appears. */
+  dialog[open] { animation: pop-in .2s var(--ease-out); }
+  dialog[open]::backdrop { animation: fade-in .2s ease-out; }
+  dialog.swap[open], dialog.swap[open]::backdrop { animation: none; }
+  @keyframes pop-in { from { opacity: 0; translate: 0 10px; scale: .97; } }
+  @keyframes fade-in { from { opacity: 0; } }
+
+  /* Working: three dots at the foot of the conversation, so a slow model's silence never reads as stuck. The
+     space is kept when idle, so the page does not jump when an answer ends; a running tool or a question
+     waiting for you has its own sign, so the dots step aside for those. */
+  body:not(.home) .thread::after { content: ""; flex: none; width: 5px; height: 5px; margin: 0 0 4px 3px; border-radius: 50%; color: var(--goblin); background: currentColor; box-shadow: 9px 0 currentColor, 18px 0 currentColor; visibility: hidden; }
+  body.working:not(.home) .thread::after { visibility: visible; animation: working 1.1s ease-in-out infinite; }
+  body.working .thread:has(> .tool.running, > [data-permission-state="pending"])::after { visibility: hidden; animation: none; }
+  @keyframes working {
+    0%, 100% { background: var(--goblin); box-shadow: 9px 0 var(--dot-dim), 18px 0 var(--dot-dim); }
+    33% { background: var(--dot-dim); box-shadow: 9px 0 var(--goblin), 18px 0 var(--dot-dim); }
+    66% { background: var(--dot-dim); box-shadow: 9px 0 var(--dot-dim), 18px 0 var(--goblin); }
+  }
+  .thread { --dot-dim: color-mix(in srgb, var(--goblin) 22%, transparent); }
+
+  /* Leaving the home page the column widens as the composer glides down (app.js moves it). */
+  .composer { transition: --col .34s var(--ease-out); }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   }
 </style>
 <button id="panel-backdrop" type="button" aria-label="Close sidebar" hidden></button>

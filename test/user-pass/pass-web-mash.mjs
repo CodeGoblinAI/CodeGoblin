@@ -315,8 +315,8 @@ try {
     await keys.type("a long one slow")
     await keys.press("Enter")
     await until(isBusy, (busy) => busy, 2000)
-    // The icon shown is the drawn one the class picks (■ stop square or ↑ arrow), and what a screen reader hears.
-    const button = () => page.evaluate(() => { const send = document.getElementById("send"); const shown = send.querySelector(send.classList.contains("stopping") ? ".i-stop" : ".i-send"); return (getComputedStyle(shown).display !== "none" ? (send.classList.contains("stopping") ? "■" : "↑") : "?") + " " + send.getAttribute("aria-label") })
+    // The icon you see - the stop square or the arrow, which crossfade in one cell - and what a screen reader hears.
+    const button = () => page.evaluate(() => { const send = document.getElementById("send"); const seen = (sel) => Number(getComputedStyle(send.querySelector(sel)).opacity); const stop = seen(".i-stop"), arrow = seen(".i-send"); return (stop === 1 && arrow === 0 ? "■" : arrow === 1 && stop === 0 ? "↑" : "?") + " " + send.getAttribute("aria-label") })
     await expect("while it works and the box is empty, the button stops", button, (look) => look === "■ Stop")
     await keys.type("urgent")
     await expect("with words in the box it is Send again (Shawn: \"make the button the enter button\")", button, (look) => look === "↑ Send now")

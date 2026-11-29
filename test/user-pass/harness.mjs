@@ -123,13 +123,14 @@ export async function tui({ model, cwd, profile = tempDir("cg-pass-profile-"), c
   return api
 }
 
-export async function web({ model, cwd, profile = tempDir("cg-pass-web-"), extraEnv = {}, viewport = { width: 1280, height: 860 }, browserArgs = [], permissions = [], scale = 1, bunArgs = [] }) {
+export async function web({ model, cwd, profile = tempDir("cg-pass-web-"), extraEnv = {}, viewport = { width: 1280, height: 860 }, browserArgs = [], permissions = [], scale = 1, bunArgs = [], video = null }) {
   const server = spawn(...started(["web"], [], bunArgs), { cwd, env: env(model, profile, extraEnv), windowsHide: true })
   let log = ""
   server.stderr.on("data", (d) => log += d)
   const url = await new Promise((resolve, reject) => { let t = ""; server.stdout.on("data", (d) => { t += d; const m = /http:\/\/localhost:(\d+)/.exec(t); if (m) resolve(m[0]) }); setTimeout(() => reject(new Error("web did not start: " + t + log)), 25000) })
   const browser = await chromium.launch({ executablePath: "C:/Users/shawn/AppData/Local/ms-playwright/chromium-1248/chrome-win64/chrome.exe", headless: true, args: browserArgs })
-  const context = await browser.newContext({ viewport, deviceScaleFactor: scale })
+  // video: a folder to record the session into (a .webm per page, written when it closes), to watch motion.
+  const context = await browser.newContext({ viewport, deviceScaleFactor: scale, ...(video ? { recordVideo: { dir: video, size: viewport } } : {}) })
   await context.grantPermissions(["clipboard-read", "clipboard-write", ...permissions], { origin: url })
   const page = await context.newPage()
   const errors = []
