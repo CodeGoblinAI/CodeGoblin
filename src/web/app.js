@@ -411,8 +411,8 @@ function updateSendButton() {
   const stops = busy && !draft
   // Whether an answer is running, whichever way the button looks (passes read it).
   sendBtn.dataset.busy = busy ? "1" : "0"
+  // Both icons are in the button; the class shows one (drawn, so each sits dead centre in the disc).
   sendBtn.classList.toggle("stopping", stops)
-  sendBtn.textContent = stops ? "■" : "↑"
   sendBtn.title = stops ? "Stop" : busy ? "Send now - the model reads it at its next step, and keeps working" : "Send"
   sendBtn.setAttribute("aria-label", stops ? "Stop" : busy ? "Send now" : "Send")
   // Stop must remain available while working, including with an empty draft.

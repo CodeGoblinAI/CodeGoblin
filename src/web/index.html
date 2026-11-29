@@ -21,7 +21,19 @@
     --red: #ff6f7d; --orange: #ffb84d;
     --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
     --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+    /* Hovers, hairlines and chips are the text colour laid thinly over whatever is underneath, as Claude and
+       ChatGPT do it, rather than one solid grey: they read the same on the page, the composer, a menu or a
+       light theme. */
+    --hover: color-mix(in srgb, var(--text) 7%, transparent);
+    --hover-strong: color-mix(in srgb, var(--text) 11%, transparent);
+    --edge: color-mix(in srgb, var(--text) 10%, transparent);
+    --edge-strong: color-mix(in srgb, var(--text) 18%, transparent);
+    /* What floats above the page - the composer, menus, dialogs: a step lighter in the dark, white in the light. */
+    --raised: color-mix(in srgb, var(--step2) 45%, var(--step3));
+    --shadow-pop: 0 14px 36px rgba(0, 0, 0, .42), 0 2px 8px rgba(0, 0, 0, .22);
+    --shadow-soft: 0 4px 18px rgba(0, 0, 0, .2);
   }
+  body.light { --raised: color-mix(in srgb, var(--step1) 25%, #fff); --shadow-pop: 0 12px 32px rgba(0, 0, 0, .12), 0 2px 6px rgba(0, 0, 0, .06); --shadow-soft: 0 2px 14px rgba(0, 0, 0, .06); }
   * { box-sizing: border-box; }
   /* The panes scroll inside themselves; the page itself never does. Without
      this the session list grew the document past the viewport and pushed the
@@ -35,13 +47,13 @@
   .brand span { flex: 1; min-width: 0; }
   .group { padding: 14px 16px 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); opacity: .8; }
   /* A selected row is a filled pill, not a coloured edge. */
-  .row { margin: 1px 6px; padding: 7px 10px; border-radius: 6px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .row:hover { background: var(--panel2); color: var(--text); }
-  .row.active { color: var(--text); background: var(--panel2); }
+  .row { margin: 1px 8px; padding: 7px 10px; border-radius: 8px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row:hover { background: var(--hover); color: var(--text); }
+  .row.active { color: var(--text); background: var(--hover-strong); }
   #session-list { flex: 1; min-height: 0; overflow-y: auto; }
   aside footer { margin-top: auto; display: flex; gap: 4px; padding: 8px 10px; border-top: 1px solid var(--line); color: var(--muted); }
   .icon svg { display: block; }
-  .icon.square { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; }
+  .icon.square { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
   main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -80,33 +92,35 @@
     -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent); mask-image: linear-gradient(to bottom, #000 55%, transparent); }
   .turn.flash .body { outline: 1px solid var(--gold); outline-offset: 4px; border-radius: 4px; transition: outline-color 1s; }
   .turn .body { min-width: 0; max-width: 100%; line-height: 1.65; overflow-wrap: anywhere; }
-  .turn.user .body { max-width: 80%; background: var(--panel2); border-radius: 12px; padding: 8px 13px; white-space: pre-wrap; }
+  .turn.user .body { max-width: 80%; background: var(--panel2); border-radius: 18px; padding: 9px 16px; white-space: pre-wrap; }
   .body p { margin: 0 0 9px; } .body p:last-child { margin-bottom: 0; }
   .body h3, .body h4 { margin: 12px 0 6px; font-size: 14px; }
   .body ul { margin: 6px 0; padding-left: 20px; } .body li { margin: 3px 0; }
-  code { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-family: var(--mono); font-size: 12.5px; }
-  pre.code { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 11px 13px; overflow-x: auto; margin: 9px 0; }
+  code { background: var(--hover-strong); border-radius: 5px; padding: 1.5px 5px; font-family: var(--mono); font-size: 12.5px; }
+  pre.code { background: var(--panel); border: 1px solid var(--edge); border-radius: 12px; padding: 12px 15px; overflow-x: auto; margin: 10px 0; }
   pre.code code { background: none; border: 0; padding: 0; font-size: 12.5px; line-height: 1.5; }
   /* A wide table scrolls inside its own box. Letting it widen the thread
      instead would push the composer sideways and scroll the whole column. */
-  .tablewrap { overflow-x: auto; margin: 10px 0; }
+  /* One rounded frame with lines between the rows, not a full grid. */
+  .tablewrap { overflow-x: auto; margin: 10px 0; border: 1px solid var(--edge); border-radius: 12px; }
   .body table { border-collapse: collapse; font-size: 13px; min-width: 100%; }
   /* The thread breaks anywhere so a long path cannot widen it, but inside a
      table that split "typecheck" across two lines. Cells wrap between words
      and the table scrolls sideways instead. */
-  .body th, .body td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; overflow-wrap: normal; word-break: normal; }
-  .body th { background: var(--panel); font-weight: 600; white-space: nowrap; color: var(--text); }
-  .body tbody tr:nth-child(even) td { background: rgba(255, 255, 255, .02); }
+  .body th, .body td { border: 0; border-bottom: 1px solid var(--edge); padding: 8px 12px; text-align: left; vertical-align: top; overflow-wrap: normal; word-break: normal; }
+  .body tr:last-child td { border-bottom: 0; }
+  .body th { background: var(--hover); font-weight: 600; white-space: nowrap; color: var(--text); }
 
-  .tool { display: flex; align-items: center; gap: 9px; font-size: 12.5px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 7px 11px; font-family: var(--mono); }
+  .tool { display: flex; align-items: center; gap: 9px; font-size: 12.5px; color: var(--muted); background: var(--panel); border: 1px solid var(--edge); border-radius: 10px; padding: 7px 12px; font-family: var(--mono); }
   .tool .tname { color: var(--text); }
   .tool .targs { opacity: .65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tool .tdenied { color: var(--red); white-space: nowrap; }
   .tool .tage { opacity: .65; white-space: nowrap; margin-left: auto; }
   .tool.openable { cursor: pointer; }
-  .tool.openable:hover, .tool.openable:focus-visible { border-color: var(--goblin); outline: none; }
+  .tool.openable:hover { border-color: var(--edge-strong); background: color-mix(in srgb, var(--panel) 96%, var(--text)); }
+  .tool.openable:focus-visible { border-color: var(--goblin); outline: none; }
   .tool.open .targs { white-space: normal; overflow-wrap: anywhere; }
-  pre.tool-out { margin: 4px 0 0; padding: 8px 11px; max-height: 420px; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 1.45; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 7px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre.tool-out { margin: 4px 0 0; padding: 9px 12px; max-height: 420px; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 1.45; color: var(--muted); background: var(--panel); border: 1px solid var(--edge); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
   pre.tool-out.live { border-style: dashed; }
   .tool.done .spin { color: var(--goblin); } .tool.failed .spin { color: var(--red); }
   .tool.running .spin { width: 9px; height: 9px; border: 1.5px solid var(--line); border-top-color: var(--goblin); border-radius: 50%; animation: spin .7s linear infinite; display: inline-block; }
@@ -116,31 +130,44 @@
   /* Attachments sit above the box. Inside it, a thumbnail row would grow the
      box downward and move the caret out from under the cursor mid-sentence. */
   .attached { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 9px; }
-  .shot { position: relative; width: 54px; height: 54px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); background: var(--panel); }
+  .shot { position: relative; width: 54px; height: 54px; border-radius: 10px; overflow: hidden; border: 1px solid var(--edge); background: var(--panel); }
   .shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .shot button { position: absolute; top: 2px; right: 2px; width: 17px; height: 17px; line-height: 15px; padding: 0; border: 0; border-radius: 50%; background: rgba(0,0,0,.72); color: #fff; font-size: 12px; cursor: pointer; }
   .shot.bad { display: flex; align-items: center; justify-content: center; font-size: 10px; color: var(--red); text-align: center; padding: 4px; }
-  .attach { width: 28px; height: 28px; flex-shrink: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 19px; line-height: 1; cursor: pointer; }
-  .attach:hover { color: var(--goblin); background: var(--panel2); }
+  /* Every control in the composer's row is 32px high and round, its icon drawn (SVG) rather than a text
+     character: a character sits on the font's baseline, so ↑ and ■ came out off-centre in their circle. */
+  .attach { width: 32px; height: 32px; flex-shrink: 0; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; transition: background .12s, color .12s; }
+  .attach:hover { color: var(--text); background: var(--hover); }
   .attach[disabled] { opacity: .35; cursor: not-allowed; }
   .attach[disabled]:hover { color: var(--muted); background: none; }
   /* The message on top; what it is sent with - mode, model, send - on a row
      underneath, inside the same box. */
-  .box { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 9px 9px 8px 13px; transition: border-color .15s; }
-  .box:focus-within { border-color: var(--goblin); }
-  .box textarea { flex: none; width: 100%; min-width: 0; min-height: 32px; max-height: 156px; resize: none; overflow-y: auto; margin: 0; padding: 5px 0; background: none; border: 0; outline: 0; color: var(--text); font: inherit; line-height: 1.5; }
-  .box-row { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: -5px; }
+  /* A raised card with a hairline edge and a soft shadow - Claude's composer, not a form field: focus
+     firms the edge up (a breath of goblin green) instead of drawing a bright ring round it all the time. */
+  .box { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; background: var(--raised); border: 1px solid var(--edge); border-radius: 20px; padding: 12px 10px 10px 16px; box-shadow: var(--shadow-soft); transition: border-color .15s, box-shadow .15s; }
+  .box:hover { border-color: var(--edge-strong); }
+  .box:focus-within { border-color: color-mix(in srgb, var(--goblin) 30%, var(--edge-strong)); }
+  .box textarea { flex: none; width: 100%; min-width: 0; min-height: 32px; max-height: 156px; resize: none; overflow-y: auto; margin: 0; padding: 4px 6px 4px 0; background: none; border: 0; outline: 0; color: var(--text); font: inherit; font-size: 14.5px; line-height: 1.5; }
+  .box textarea::placeholder { color: var(--muted); opacity: .8; }
+  .box-row { display: flex; align-items: center; gap: 4px; min-width: 0; margin-left: -8px; }
   .box-row .grow { flex: 1; min-width: 0; }
   .box-row .picker { min-width: 0; }
   .box-row #mode { flex-shrink: 0; }
   .box-row #provider { flex: 0 1 auto; min-width: 0; }
-  .box-row .picker-btn { background: none; border-color: transparent; color: var(--muted); padding: 4px 7px; max-width: 100%; min-width: 0; }
-  .box-row .picker-btn:hover, .box-row .picker-btn[aria-expanded="true"] { background: var(--panel2); border-color: transparent; color: var(--text); }
+  .box-row .picker-btn { height: 32px; background: none; border-color: transparent; border-radius: 999px; color: var(--muted); padding: 0 10px 0 12px; max-width: 100%; min-width: 0; font-size: 12.5px; transition: background .12s, color .12s; }
+  .box-row .picker-btn:hover, .box-row .picker-btn[aria-expanded="true"] { background: var(--hover); border-color: transparent; color: var(--text); }
   .box-row .picker-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .send { width: 30px; height: 30px; border: 0; border-radius: 999px; background: var(--goblin); color: #06210a; font-size: 15px; cursor: pointer; flex-shrink: 0; }
-  .send:disabled { opacity: .3; cursor: default; }
-  .mic { height: 30px; min-width: 30px; padding: 0 7px; display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; flex-shrink: 0; font: inherit; font-size: 12px; }
-  .mic:hover { color: var(--text); background: var(--panel2); }
+  .send { width: 32px; height: 32px; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: var(--goblin); color: #06210a; cursor: pointer; flex-shrink: 0; margin-left: 2px; transition: background .15s, color .15s, transform .1s; }
+  .send:hover:not(:disabled) { filter: brightness(1.08); }
+  .send:active:not(:disabled) { transform: scale(.94); }
+  /* Nothing to send: a quiet grey disc, not the green faded out. */
+  .send:disabled { background: var(--hover-strong); color: var(--muted); cursor: default; }
+  .send svg { display: block; }
+  .send .i-stop { display: none; width: 10px; height: 10px; border-radius: 2.5px; background: currentColor; }
+  .send.stopping .i-send { display: none; }
+  .send.stopping .i-stop { display: block; }
+  .mic { height: 32px; min-width: 32px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; flex-shrink: 0; font: inherit; font-size: 12px; transition: background .12s, color .12s; }
+  .mic:hover { color: var(--text); background: var(--hover); }
   .mic.listening { color: #fff; background: #c0392b; }
   .mic.busy { color: var(--gold); cursor: progress; }
   .voice-setup { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); padding: 20px 22px; width: min(460px, calc(100vw - 32px)); }
@@ -155,7 +182,7 @@
   .voice-setup button { border: 1px solid var(--line); background: var(--panel2); color: var(--text); border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
   .voice-setup button.primary { background: var(--goblin); color: #06210a; border-color: transparent; }
   .stop { border: 1px solid var(--line); background: var(--panel2); color: var(--muted); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 12px; cursor: pointer; flex-shrink: 0; }
-  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 7px 4px 0; font-size: 11px; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 7px 8px 0; font-size: 11px; color: var(--muted); }
   .jobs-chip { margin-left: auto; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--gold); font: inherit; font-size: 11px; padding: 1px 9px; cursor: pointer; }
   .jobs-chip:hover { background: var(--panel2); }
   .tool .tbg { margin-left: 10px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--gold); font: inherit; font-size: 11px; padding: 0 8px; cursor: pointer; }
@@ -197,13 +224,13 @@
   .picker-btn { display: flex; align-items: center; gap: 7px; background: var(--panel); color: var(--text);
     border: 1px solid var(--line); border-radius: 5px; padding: 3px 8px; font: inherit; font-size: 12px; cursor: pointer; }
   .picker-btn:hover { border-color: var(--line-strong); }
-  .picker-btn .picker-caret { color: var(--muted); font-size: 10px; }
-  .picker-menu { position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 240px; max-height: 320px;
-    overflow-y: auto; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px;
-    box-shadow: 0 8px 24px rgba(0,0,0,.45); z-index: 30; padding: 4px; }
-  .picker-item { padding: 7px 11px; border-radius: 6px; cursor: pointer; font-size: 13px; color: var(--muted);
+  .picker-btn .picker-caret { display: block; flex-shrink: 0; color: var(--muted); opacity: .8; }
+  .picker-menu { position: absolute; bottom: calc(100% + 8px); left: 0; min-width: 240px; max-height: 320px;
+    overflow-y: auto; background: var(--raised); border: 1px solid var(--edge-strong); border-radius: 14px;
+    box-shadow: var(--shadow-pop); z-index: 30; padding: 5px; }
+  .picker-item { padding: 7px 11px; border-radius: 8px; cursor: pointer; font-size: 13px; color: var(--muted);
     white-space: nowrap; }
-  .picker-item:hover, .picker-item.active { background: var(--panel2); color: var(--text); }
+  .picker-item:hover, .picker-item.active { background: var(--hover); color: var(--text); }
   .picker-item.chosen { color: var(--goblin); }
   /* Still selectable - /connect is how you fix it - but it should not read as
      ready. Dimmed, with the reason on the row rather than in a prompt you
@@ -213,7 +240,7 @@
   .picker-item .picker-hint { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
   #mode-btn.full { border-color: var(--gold); color: var(--gold); }
   .plan-tag { font-size: 12px; color: var(--gold); border: 1px solid var(--gold); border-radius: 6px; padding: 2px 8px; }
-  .plan-box { background: var(--panel); border: 1px solid var(--gold); border-radius: 8px; padding: 11px 13px; display: flex; align-items: center; gap: 14px; font-size: 13px; }
+  .plan-box { background: var(--panel); border: 1px solid var(--gold); border-radius: 12px; padding: 11px 13px; display: flex; align-items: center; gap: 14px; font-size: 13px; }
   .plan-box .ptext { flex: 1; }
   .picker-tag { font-size: 11px; color: var(--gold); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; flex-shrink: 0; }
   /* The star sits before the name; the "no key" tag keeps to the right. */
@@ -238,11 +265,11 @@
   /* sidebar rows */
   button.row { display: block; width: calc(100% - 12px); text-align: left; background: none; border: 0; font: inherit; }
   #project-name .branch { color: var(--goblin); margin-left: 6px; font-size: 12px; }
-  #project-panel { margin: 2px 10px 8px; padding: 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); font-size: 12.5px; max-height: 55vh; overflow-y: auto; }
+  #project-panel { margin: 2px 10px 8px; padding: 8px; border: 1px solid var(--edge-strong); border-radius: 12px; background: var(--raised); font-size: 12.5px; max-height: 55vh; overflow-y: auto; }
   #project-panel .pp-head { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); opacity: .7; margin: 8px 2px 4px; }
   #project-panel .pp-head:first-child { margin-top: 0; }
-  #project-panel .pp-item { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 6px; border-radius: 5px; background: none; border: 0; color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
-  #project-panel .pp-item:hover { background: var(--panel2); color: var(--text); }
+  #project-panel .pp-item { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 7px; border-radius: 7px; background: none; border: 0; color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
+  #project-panel .pp-item:hover { background: var(--hover); color: var(--text); }
   #project-panel .pp-item.current { color: var(--goblin); cursor: default; }
   #project-panel .pp-item .pp-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #project-panel .pp-item .pp-note { font-size: 11px; opacity: .7; }
@@ -260,8 +287,8 @@
   .row.session .actions { display: none; gap: 2px; flex-shrink: 0; }
   .row.session:hover .actions, .row.session:focus-within .actions { display: flex; }
   .row.session:hover .when, .row.session:focus-within .when { display: none; }
-  .icon { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 2px 4px; border-radius: 4px; font-size: 13px; line-height: 1; }
-  .icon:hover { background: var(--panel2); color: var(--text); }
+  .icon { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 2px 4px; border-radius: 6px; font-size: 13px; line-height: 1; transition: background .12s, color .12s; }
+  .icon:hover { background: var(--hover); color: var(--text); }
   .icon.danger:hover { color: var(--red); }
   .row.muted { cursor: default; opacity: .5; }
   .row.muted:hover { background: none; color: var(--muted); }
@@ -273,7 +300,7 @@
   .question .qcheck { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
   .question .qown { display: flex; gap: 8px; }
   .question .qown input { flex: 1; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; font: inherit; }
-  .permission { background: var(--panel); border: 1px solid var(--gold); border-radius: 8px; padding: 11px 13px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 13px; }
+  .permission { background: var(--panel); border: 1px solid var(--gold); border-radius: 12px; padding: 11px 13px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 13px; }
   .permission .ptext { flex: 1 1 230px; min-width: 0; overflow-wrap: anywhere; }
   .permission strong { color: var(--gold); }
   .permission .pkey { background: var(--bg); color: var(--text); border: 1px solid var(--line-strong); border-radius: 6px; padding: 5px 9px; font: inherit; font-family: var(--mono); font-size: 12px; min-width: 240px; }
@@ -282,31 +309,32 @@
   .permission .pcover { display: block; color: var(--muted); font-size: 11.5px; margin-top: 4px; }
   .pactions { display: flex; flex-wrap: wrap; gap: 7px; max-width: 100%; overflow-wrap: anywhere; }
   .permission .pkey { min-width: 0; width: min(240px, 100%); }
-  .pallow, .pdeny { border: 1px solid var(--line); background: var(--panel2); color: var(--text); border-radius: 6px; padding: 5px 12px; font: inherit; font-size: 12px; cursor: pointer; }
+  .pallow, .pdeny { border: 1px solid var(--edge-strong); background: var(--hover); color: var(--text); border-radius: 8px; padding: 5px 12px; font: inherit; font-size: 12px; cursor: pointer; }
   .pallow:hover { border-color: var(--goblin); color: var(--goblin); }
   .pdeny:hover { border-color: var(--red); color: var(--red); }
   .presolved { color: var(--muted); font-size: 12px; }
 
   .composer { position: relative; }
   /* A quarter of the window, scrolling: with every skill listed it used to cover the page and could not scroll. */
-  .palette { position: absolute; bottom: calc(100% + 6px); left: max(20px, calc((100% - var(--col) - 12px) / 2)); right: max(20px, calc((100% - var(--col) - 12px) / 2)); max-height: 28vh; overflow-y: auto; overscroll-behavior: contain; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.45); z-index: 20; }
-  .psection { position: sticky; top: 0; padding: 5px 13px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); background: var(--panel); border-bottom: 1px solid var(--line); z-index: 1; }
-  .prow { display: flex; gap: 14px; padding: 8px 13px; cursor: pointer; font-size: 13px; }
+  .palette { position: absolute; bottom: calc(100% + 8px); left: max(20px, calc((100% - var(--col) - 12px) / 2)); right: max(20px, calc((100% - var(--col) - 12px) / 2)); max-height: 28vh; overflow-y: auto; overscroll-behavior: contain; padding: 0 5px 5px; background: var(--raised); border: 1px solid var(--edge-strong); border-radius: 14px; box-shadow: var(--shadow-pop); z-index: 20; }
+  .psection { position: sticky; top: 0; margin: 0 -5px 3px; padding: 7px 16px 5px; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); background: var(--raised); border-bottom: 1px solid var(--edge); z-index: 1; }
+  .prow { display: flex; align-items: baseline; gap: 14px; padding: 7px 11px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+  .palette > .prow:first-child { margin-top: 5px; }
   .prow .pvalue { font-family: var(--mono); color: var(--muted); white-space: nowrap; }
   .prow .phint { color: var(--muted); opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .prow:hover { background: var(--panel2); }
-  .prow.active { background: var(--panel2); }
+  .prow:hover { background: var(--hover); }
+  .prow.active { background: var(--hover-strong); }
   .prow.active .pvalue { color: var(--goblin); }
   .prow.active .phint { color: var(--text); opacity: 1; }
   .tool.note { border-color: var(--line); }
   /* Scrolled up: a way back down, above the composer, as Claude Code has it. */
-  #jump-bottom { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 15; border: 1px solid var(--line-strong); background: var(--panel2); color: var(--text); border-radius: 999px; padding: 5px 14px; font: inherit; font-size: 12.5px; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.35); white-space: nowrap; }
+  #jump-bottom { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 15; border: 1px solid var(--edge-strong); background: var(--raised); color: var(--text); border-radius: 999px; padding: 6px 15px; font: inherit; font-size: 12.5px; cursor: pointer; box-shadow: var(--shadow-pop); white-space: nowrap; }
   #jump-bottom:hover { border-color: var(--goblin); }
   #jump-bottom.fresh { border-color: var(--goblin); color: var(--goblin); }
   pre.typed-output { margin: 4px 0 0; padding: 8px 11px; max-height: 320px; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 1.45; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 7px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .tool.note .tname { color: var(--muted); font-family: var(--font); }
-  .send.stopping { background: linear-gradient(#ff8f9b, #cc5566); color: #2a0508; }
-  .send.stopping:hover { filter: brightness(1.1); }
+  /* Working: the same disc, red, with a stop square - as Antigravity shows it. */
+  .send.stopping { background: var(--red); color: #2a0508; }
 
   .act-head { margin-bottom: 14px; }
   .act-section { margin-bottom: 16px; }
@@ -351,10 +379,10 @@
       <input type="file" id="picker" multiple hidden />
       <textarea id="input" rows="1" aria-label="Message or slash command" aria-describedby="composer-hint" placeholder="Ask the goblin…  / for commands, @ for context" autocomplete="off" spellcheck="false"></textarea>
       <div class="box-row">
-        <button class="attach" id="attach" type="button" title="Add to the prompt" aria-label="Add to the prompt">+</button>
+        <button class="attach" id="attach" type="button" title="Add to the prompt" aria-label="Add to the prompt"><svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
         <div class="picker" id="mode">
           <button class="picker-btn" id="mode-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="mode-menu" title="How much to ask before acting">
-            <span class="picker-label">Ask for approval</span><span class="picker-caret">▾</span>
+            <span class="picker-label">Ask for approval</span><svg class="picker-caret" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg>
           </button>
           <div class="picker-menu" id="mode-menu" role="listbox" aria-label="Approval mode" tabindex="-1" hidden></div>
         </div>
@@ -363,7 +391,7 @@
         <span class="grow"></span>
         <div class="picker" id="provider">
           <button class="picker-btn" id="provider-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="provider-menu">
-            <span class="picker-label">…</span><span class="picker-caret">▾</span>
+            <span class="picker-label">…</span><svg class="picker-caret" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg>
           </button>
           <div class="picker-menu" id="provider-menu" role="listbox" aria-label="Models" tabindex="-1" hidden></div>
         </div>
@@ -372,7 +400,7 @@
           <span class="mic-time" id="mic-time" hidden></span>
         </button>
         <button class="stop" id="stop" hidden>Stop</button>
-        <button class="send" id="send" title="Send" aria-label="Send">↑</button>
+        <button class="send" id="send" title="Send" aria-label="Send"><svg class="i-send" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3.5M3.5 8 8 3.5 12.5 8"/></svg><span class="i-stop" aria-hidden="true"></span></button>
       </div>
     </div>
     <div class="meta">
@@ -449,7 +477,7 @@
   .bp-new { padding: 4px 9px; border: 0; background: transparent; color: var(--muted); font-size: 15px; cursor: pointer; }
   .bp-nav { display: flex; gap: 4px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--bg); }
   .bp-nav .icon { min-width: 28px; height: 28px; font-size: 15px; }
-  #bp-url { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); font: 12.5px var(--font); }
+  #bp-url { flex: 1; min-width: 0; height: 28px; padding: 0 12px; border: 1px solid var(--edge-strong); border-radius: 14px; background: var(--panel); color: var(--text); font: 12.5px var(--font); }
   .bp-view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #fff; outline: none; }
   /* A thin line says keys now go to the page. */
   .bp-view:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--goblin) 70%, transparent); }
@@ -461,7 +489,7 @@
   .bp-choice.on { background: #1a73e8; color: #fff; }
   .bp-choice.off { color: #9a9a9a; }
   .bp-group { padding: 3px 8px; font-weight: 600; color: #333; }
-  .bp-note { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: 90%; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); box-shadow: 0 6px 20px #0006; font-size: 12.5px; overflow-wrap: anywhere; }
+  .bp-note { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: 90%; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); box-shadow: 0 6px 20px #0006; font-size: 12.5px; overflow-wrap: anywhere; }
   /* Links in answers; one to this computer opens in the browser panel (its tooltip says so). */
   .answer-link { color: var(--goblin-bright); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--goblin) 45%, transparent); text-underline-offset: 2px; overflow-wrap: anywhere; }
   .answer-link:hover { text-decoration-color: var(--goblin-bright); }
@@ -474,19 +502,22 @@
   .bp-dialog { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); width: min(420px, 90%); padding: 14px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); box-shadow: 0 8px 30px #0008; font-size: 13px; }
   .bp-dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
   @media(max-width: 650px) { section.browser { position: fixed; top: var(--layout-header-height, 45px); right: 0; bottom: 0; z-index: 30; width: 100vw; max-width: 100vw; min-width: 0; } .bp-resize { display: none; } }
-  #panel-backdrop { position: fixed; inset: var(--layout-header-height, 45px) 0 0; z-index: 20; background: #0008; border: 0; }
+  #panel-backdrop { position: fixed; inset: var(--layout-header-height, 45px) 0 0; z-index: 20; background: rgba(0, 0, 0, .5); backdrop-filter: blur(2px); border: 0; }
   :focus-visible { outline: 2px solid var(--goblin); outline-offset: 2px; }
-  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: 12px; width: min(560px, 92vw); max-height: 80vh; overflow: auto; }
-  dialog::backdrop { background: #0009; }
+  dialog { background: var(--raised); color: var(--text); border: 1px solid var(--edge-strong); border-radius: 16px; box-shadow: var(--shadow-pop); width: min(560px, 92vw); max-height: 80vh; overflow: auto; }
+  /* A dimmed, slightly blurred page behind a dialog, so it reads as set aside rather than painted over. */
+  dialog::backdrop { background: rgba(0, 0, 0, .55); backdrop-filter: blur(3px); }
+  body.light dialog::backdrop { background: rgba(20, 20, 20, .28); }
   dialog h2 { margin-top: 0; font-size: 18px; }
   dialog .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
   dialog .dialog-head h2 { margin: 0; }
   dialog .dialog-close { padding: 3px 9px; font-size: 12px; color: var(--muted); cursor: pointer; flex-shrink: 0; }
   dialog .dialog-close:hover { color: var(--text); border-color: var(--line-strong); }
   dialog label { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin: 16px 0; }
-  dialog button, dialog select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+  dialog button, dialog select { background: var(--hover); color: var(--text); border: 1px solid var(--edge-strong); border-radius: 8px; padding: 8px; }
   dialog .dialog-action { display: block; width: 100%; text-align: left; margin: 8px 0; }
-  dialog input[type="search"] { box-sizing: border-box; width: 100%; margin: 12px 0; padding: 10px; color: var(--text); background: var(--step1); border: 1px solid var(--line); border-radius: 7px; }
+  dialog input[type="search"] { box-sizing: border-box; width: 100%; margin: 12px 0; padding: 10px 12px; color: var(--text); background: var(--bg); border: 1px solid var(--edge-strong); border-radius: 10px; outline: 0; }
+  dialog input[type="search"]:focus { border-color: color-mix(in srgb, var(--goblin) 35%, var(--edge-strong)); }
   dialog .command-list { max-height: 55vh; overflow-y: auto; }
   dialog .command-row { display: grid; grid-template-columns: minmax(110px, auto) 1fr; gap: 12px; align-items: baseline; }
   dialog .command-row span { color: var(--muted); font-size: 12px; }
@@ -496,15 +527,16 @@
   dialog.settings[open] { display: grid; grid-template-columns: 190px 1fr; }
   .set-nav { background: var(--side); border-right: 1px solid var(--line); padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
   .set-nav h2 { margin: 0 8px 12px; font-size: 15px; }
-  dialog .set-tab { background: none; border: 1px solid transparent; border-radius: 7px; padding: 8px 10px; text-align: left; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
-  dialog .set-tab:hover { color: var(--text); background: var(--panel2); }
-  dialog .set-tab.active { color: var(--text); background: var(--panel2); border-color: var(--goblin); }
+  dialog .set-tab { background: none; border: 1px solid transparent; border-radius: 8px; padding: 8px 10px; text-align: left; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
+  dialog .set-tab:hover { color: var(--text); background: var(--hover); }
+  dialog .set-tab.active { color: var(--text); background: var(--hover-strong); }
   .set-pane { position: relative; padding: 18px 22px 20px; overflow-y: auto; min-width: 0; }
   .set-pane h3 { margin: 0 0 12px; font-size: 16px; }
-  dialog .set-close { position: absolute; top: 12px; right: 14px; border: 0; background: none; font-size: 20px; padding: 2px 8px; color: var(--muted); }
+  dialog .set-close { position: absolute; top: 12px; right: 14px; border: 0; background: none; font-size: 20px; padding: 2px 8px; color: var(--muted); border-radius: 8px; }
+  dialog .set-close:hover { background: var(--hover); color: var(--text); }
   dialog.settings input[type="search"] { margin: 0 0 12px; }
-  .set-rows { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 0 14px; }
-  dialog .set-row { margin: 0; padding: 13px 0; border-bottom: 1px solid var(--line); cursor: default; }
+  .set-rows { background: var(--bg); border: 1px solid var(--edge); border-radius: 12px; padding: 0 16px; }
+  dialog .set-row { margin: 0; padding: 13px 0; border-bottom: 1px solid var(--edge); cursor: default; }
   dialog .set-row:last-child { border-bottom: 0; }
   dialog div.set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
   .set-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
