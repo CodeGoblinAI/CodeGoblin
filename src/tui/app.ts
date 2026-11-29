@@ -475,6 +475,35 @@ let turn: AbortController | undefined
 let queued: string | undefined
 /** What was sent after that while it still worked: each goes in its turn, oldest first. */
 let queuedMore: string[] = []
+/**
+ * Sent now (Ctrl+S) while an answer runs: the model reads each at its next step and carries on (runAgent's
+ * interjections) - it used to be stopped for it - as the web app's send button does then, and Claude Code, Codex
+ * and Antigravity do. The message is read when sent; the text is kept, with its pictures still pending, so one the
+ * answer did not take goes as a message of its own.
+ */
+let steered: { text: string; message: Message }[] = []
+
+/** What was typed, sent to the running answer: read now (pastes unfolded, mentions, pictures), taken at its next step. */
+async function steerNow(text: string) {
+  history.push(text)
+  historyIndex = -1
+  const whole = unfoldPastes(text)
+  const mentioned = await expandMentions(whole, process.cwd())
+  const images = [...mentioned.images, ...imagesIn(text)]
+  const message: Message = mentioned.files.length || whole !== text || images.length
+    ? { role: "user", content: mentioned.content, display: text, images, at: Date.now() }
+    : { role: "user", content: text, at: Date.now() }
+  if (!streaming) {
+    // The answer ended while the mentions were read: it goes as a message of its own, next.
+    if (queued) queuedMore.unshift(queued)
+    queued = text
+    void sendQueued()
+    return
+  }
+  steered.push({ text, message })
+  status = "sent - the model reads it at its next step"
+  render()
+}
 /** Adds to what is waiting, and says how many are ahead of it. */
 function enqueue(text: string): number {
   if (!queued) { queued = text; return 0 }
@@ -3690,6 +3719,16 @@ async function send() {
       effort: effortFor(selection.model, currentEffort()),
       signal: turn.signal,
       onToolOutput: showToolOutput,
+      // Sent now while it ran (Ctrl+S): shown where the model took them, and its answer goes under them.
+      interjections: () => {
+        const taken = steered.splice(0)
+        for (const each of taken) {
+          for (const token of [...each.text.matchAll(INLINE_TOKEN)].map((match) => match[0])) pendingImages.delete(token)
+          transcript.push({ kind: "user", text: each.text, at: Date.now() })
+        }
+        if (taken.length) { current = undefined; stepThinking = undefined; stepAnswer = undefined }
+        return taken.map((each) => each.message)
+      },
       memory: await memory.recall({ project: process.cwd(), session: session.id }),
       memoryTool: settings.modelMemory,
       diagnostics: settings.diagnostics,
@@ -3728,6 +3767,7 @@ async function send() {
         stepAnswer.text += event.delta
         current = stepAnswer
       }
+      if (event.type === "interjected") { status = ""; render() }
       if (event.type === "tool_start") {
         current = undefined
         stepThinking = undefined
@@ -3868,6 +3908,12 @@ async function send() {
       openPlanPicker()
     }
 
+    // Sent now but not taken before the answer ended (or was stopped): they go next, as messages of their own.
+    if (steered.length) {
+      const waiting = [...steered.splice(0).map((each) => each.text), ...(queued ? [queued] : []), ...queuedMore]
+      queued = waiting.shift()
+      queuedMore = waiting
+    }
     // Anything typed mid-turn goes now, without a keystroke to remind it.
     if (queued) {
       void sendQueued()
@@ -4560,6 +4606,16 @@ process.stdin.on("data", (chunk) => {
       render(); continue
     }
     if (pressed.type === "ctrl" && pressed.value === "s") {
+      // Words typed (or the message waiting, with nothing typed) go to the running answer, which reads them at its
+      // next step and carries on. A command or a !line is not for the model: for those the answer is stopped and
+      // it is sent next, as before.
+      const sending = input.trim() ? input : queued
+      if (streaming && !secret && !dialog && sending && !isCommand(sending) && !/^\s*!/.test(sending)) {
+        if (input.trim()) { input = ""; cursor = 0; palette = undefined }
+        else { queued = queuedMore.shift() }
+        void steerNow(sending)
+        render(); continue
+      }
       if (streaming && !secret && !dialog && (input.trim() || queued)) {
         if (input.trim()) {
           // Sent now means next: ahead of anything already waiting.

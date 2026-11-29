@@ -403,8 +403,20 @@ function updateSendButton() {
   // the conversation off-screen. Also shrink after programmatic clear/send.
   input.style.height = "auto"
   input.style.height = Math.min(input.scrollHeight, 156) + "px"
+  // While an answer runs the button stops it - until there is something in the box: then it is Send again, and
+  // sends that now (steerNow), the model reading it at its next step, as Antigravity, Claude and Codex do. Shawn:
+  // "Usually what it will do is it will make the button the enter button." Stopping is the button with the box
+  // empty, or Escape.
+  const draft = Boolean(input.value.trim() || attachments.length)
+  const stops = busy && !draft
+  // Whether an answer is running, whichever way the button looks (passes read it).
+  sendBtn.dataset.busy = busy ? "1" : "0"
+  sendBtn.classList.toggle("stopping", stops)
+  sendBtn.textContent = stops ? "■" : "↑"
+  sendBtn.title = stops ? "Stop" : busy ? "Send now - the model reads it at its next step, and keeps working" : "Send"
+  sendBtn.setAttribute("aria-label", stops ? "Stop" : busy ? "Send now" : "Send")
   // Stop must remain available while working, including with an empty draft.
-  sendBtn.disabled = !busy && (sessionNavigation.pending() || (!input.value.trim() && attachments.length === 0))
+  sendBtn.disabled = !busy && (sessionNavigation.pending() || !draft)
 }
 
 function renderAttached() {
@@ -606,6 +618,12 @@ let busySince = 0
 // has finished - a second message used to replace the first.
 const deferredActions = []
 let deferredFront = false
+/**
+ * Messages sent now while an answer runs (steerNow), by the id the server gave them, until the model takes them -
+ * the "interjected" event shows each where it joined - or the answer ends first and they go as their own.
+ */
+const steering = new Map()
+let sentNowAt = 0
 let draining = false
 function deferUntilIdle(action, label) {
   if (!busy) return false
@@ -1291,20 +1309,17 @@ function setBusy(state) {
   try { if (!state && planItems.length && planItems.every((t) => t.status === "completed")) { planItems = []; renderActivity() } } catch {}
   // An answer has ended: a job that finished while it ran may still need passing on to the model.
   if (!state) setTimeout(() => { void refreshJobs() }, 900)
-  // The send button becomes stop while a turn runs. A separate small button
-  // was there before and was easy to miss, especially on fast models where
-  // it appears for barely a second.
-  sendBtn.classList.toggle("stopping", state)
-  sendBtn.textContent = state ? "■" : "↑"
-  sendBtn.title = state ? "Stop" : "Send"
-  sendBtn.setAttribute("aria-label", state ? "Stop" : "Send")
+  // The send button becomes stop while a turn runs (updateSendButton). A separate small button was there before and
+  // was easy to miss, especially on fast models where it appears for barely a second.
   updateSendButton()
   stopBtn.hidden = true
   input.placeholder = state ? "goblin is working…" : "Ask the goblin…  / for commands, @ for context"
   document.getElementById("composer-hint").textContent = state
-    ? "Enter to queue · Ctrl+S to send now · Shift+Enter for a new line"
+    ? "Enter to queue for after · ↑ or Ctrl+S sends now, without stopping · Shift+Enter for a new line"
     : "Enter to send · Shift+Enter for a new line"
   try { activityBusy(state) } catch { /* panel not built yet during startup */ }
+  // Sent now but not taken before the answer ended (or was stopped): they go as messages of their own, first.
+  if (!state) requeueSteering()
   if (!state && deferredActions.length) void drainDeferred()
 }
 
@@ -3264,6 +3279,15 @@ async function submit() {
         }
         // The model carries on with what its subagents found, as a new answer.
         if (event.type === "subagents_collected") { foldThinking(stepThinking); body = null; thinking = null; stepThinking = null }
+        // What was sent now, shown where the model took it; its answer goes under it.
+        if (event.type === "interjected") {
+          foldThinking(stepThinking); body = null; thinking = null; stepThinking = null
+          ;(event.ids || []).forEach((id, index) => {
+            const sent = steering.get(id)
+            steering.delete(id)
+            turn("user", sent?.text ?? String(event.shown?.[index] ?? ""), sent?.images)
+          })
+        }
         if (event.type === "tool_start") {
           foldThinking(stepThinking)
           body = null
@@ -3408,8 +3432,77 @@ async function submit() {
 // the first had just asked for. A click that soon after sending is the same press, not a Stop.
 sendBtn.onclick = (event) => {
   if (!busy) return void submit()
-  if (event.detail > 1 || Date.now() - busySince < 500) return
+  if (input.value.trim() || attachments.length) return void steerNow()
+  // The second click of a double click on Send - or on Send now, after which the box is empty and this is Stop
+  // again - is the same press.
+  if (event.detail > 1 || Date.now() - Math.max(busySince, sentNowAt) < 500) return
   void stopTurn()
+}
+
+/**
+ * Sends what is in the box to the answer that is running: the model reads it at its next step and carries on - it
+ * is not stopped, as Ctrl+S used to stop it (Antigravity, Claude and Codex send it in; Shawn asked for the same).
+ * A command, a !shell line, pictures with no words, or no answer running any more go the ordinary way (submit).
+ */
+async function steerNow() {
+  const text = input.value.trim()
+  if (!busy || !sessionId || !text || /^[/!]/.test(text)) return void submit()
+  sentNowAt = Date.now()
+  const sending = attachments
+  const sendingPastes = pastes.filter((paste) => text.includes(paste.token))
+  input.value = ""
+  attachments = []
+  renderAttached()
+  paletteItems = []
+  renderPalette()
+  updateSendButton()
+  rememberSent(text)
+  const answer = await fetch("/api/steer", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ sessionId, text, images: sending.filter((each) => each.dataUrl), files: sending.filter((each) => each.text !== undefined), pastes: sendingPastes }),
+  }).then((response) => response.json()).catch(() => ({ ok: false }))
+  const message = { text, images: sending, pastes: sendingPastes }
+  if (answer.ok && answer.id) {
+    steering.set(answer.id, message)
+    note("Sent - the model reads it at its next step: " + shortLabel(text))
+    // The answer ended while this was on its way: nothing will take it now.
+    if (!busy) requeueSteering()
+    if (!busy && deferredActions.length) void drainDeferred()
+    return
+  }
+  // No answer running by the time it got there: it goes as a message of its own, next.
+  deferredFront = true
+  const waiting = deferUntilIdle(sendOwn(message), shortLabel(text))
+  deferredFront = false
+  if (!waiting) void sendOwn(message)()
+}
+
+const shortLabel = (text) => (text.length > 60 ? text.slice(0, 57) + "…" : text)
+
+/** A message sent now that no answer took, sent as one of its own; what is being typed meanwhile stays in the box. */
+function sendOwn(message) {
+  return async () => {
+    const draft = input.value
+    const draftImages = attachments
+    const draftPastes = pastes
+    attachments = message.images
+    pastes = message.pastes
+    const sent = sendText(message.text)
+    input.value = draft
+    attachments = draftImages
+    pastes = draftPastes
+    renderAttached()
+    refreshPalette()
+    await sent
+  }
+}
+
+/** Those the answer did not take, put first in the queue, in the order they were sent; the turn's end sends them. */
+function requeueSteering() {
+  const left = [...steering.values()]
+  steering.clear()
+  for (const message of left.reverse()) deferredActions.unshift(sendOwn(message))
 }
 
 // Escape stops a running answer, as in the terminal - once nothing else is open for it to close first. Looked at
@@ -4250,14 +4343,12 @@ input.addEventListener("click", refreshPalette)
 const PALETTE_KEYS = ["ArrowDown", "ArrowUp", "Escape", "Tab", "Enter"]
 
 input.addEventListener("keydown", (event) => {
-  // Ctrl+S sends the draft now instead of queueing it: stop the running turn
-  // first (and swallow the browser's save dialog, which is never what Enter's
-  // neighbour meant here). The submit below queues while stopping, and the
-  // turn end sends it as soon as the abort lands.
+  // Ctrl+S sends the draft now instead of queueing it: the running answer takes it at its next step, as the send
+  // button does then (and the browser's save dialog, never what Enter's neighbour meant here, is swallowed).
   if (event.ctrlKey && event.key.toLowerCase() === "s") {
     event.preventDefault()
-    // Queued ahead of anything already waiting, then the running turn is stopped.
-    if (busy && input.value.trim()) { deferredFront = true; void submit(); deferredFront = false; void stopTurn() }
+    // To the running answer now, without stopping it - what the send button does then (steerNow).
+    if (busy && (input.value.trim() || attachments.length)) void steerNow()
     return
   }
   if (event.key === "Enter" && event.shiftKey) return

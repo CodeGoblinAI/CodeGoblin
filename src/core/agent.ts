@@ -149,6 +149,8 @@ export type AgentEvent =
   | { type: "checkpoint"; toolCalls: number; stopped: boolean; /** Set when it was the spend limit that paused the turn, in dollars. */ spent?: number }
   /** Subagents finished and their results were handed to the model, which carries on. */
   | { type: "subagents_collected" }
+  /** Messages the person sent while the turn ran were handed to the model, which reads them at this step. */
+  | { type: "interjected"; count: number }
   /**
    * CG-Next's own llama-server is loading the picked model, then has it.
    * A cold load takes from a second to a minute, which is too long to say nothing.
@@ -481,6 +483,13 @@ async function* runTurns(input: {
   spendLimit?: number
   maxTurns?: number
   signal?: AbortSignal
+  /**
+   * Messages the person sent while this turn ran ("send now": the send button or Ctrl+S with words in the box). Asked
+   * before each step after the first, and once the model has answered: what is waiting joins the conversation there,
+   * so the model reads it at its next step and the work is not stopped for it - as Claude Code, Codex and
+   * Antigravity do. Returns what is waiting and forgets it.
+   */
+  interjections?: () => Message[]
   /** Given what a running tool prints, as it prints it (a shell command's output), by the call's id. For showing, not for the model. */
   onToolOutput?: (id: string, text: string) => void
   /** An internal inference transport seam; never exposed through UI/config. Consent stays here. */
@@ -535,6 +544,14 @@ async function* runTurns(input: {
   const repeats = new Map<string, number>()
   for (let turn = 0; turn < maxTurns; turn++) {
     if (input.signal?.aborted) return
+    if (turn > 0) {
+      // Said while the last step ran: read with its results.
+      const said = input.interjections?.() ?? []
+      if (said.length) {
+        input.messages.push(...said)
+        yield { type: "interjected", count: said.length }
+      }
+    }
     if (turn > 0) await verifyLocalModel(input.provider, input.modelId, input.signal)
     // CLI serialization/tools have their own bounded transport budget, not a claimed model window.
     const contextWindow = input.provider.cli ? Math.min(input.contextWindow || 100_000, 100_000) : input.contextWindow
@@ -769,6 +786,13 @@ async function* runTurns(input: {
       if (collected && !input.signal?.aborted) {
         input.messages.push({ role: "user", content: collected, display: "results from background subagents" })
         yield { type: "subagents_collected" }
+        continue
+      }
+      // Said while this answer was being written: answered now, in the same turn, rather than left for later.
+      const said = input.signal?.aborted ? [] : input.interjections?.() ?? []
+      if (said.length) {
+        input.messages.push(...said)
+        yield { type: "interjected", count: said.length }
         continue
       }
       yield { type: "turn_end" }

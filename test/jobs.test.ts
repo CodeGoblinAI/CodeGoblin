@@ -282,7 +282,8 @@ describe("a command that ends and leaves something running", () => {
     await sleep(150)
     stop.abort()
     const result = await answer
-    await sleep(800)
+    // Ended without freezing the app (endEverythingSoon), so not at once: about a second on a busy machine.
+    for (const began = Date.now(); alive(pid) && Date.now() - began < 5000;) await sleep(100)
     // Answered as stopped (not yet handed over as a job): then nothing it started may still run.
     if (result.startsWith("stopped by the user")) expect(alive(pid)).toBe(false)
     else { await stopJob("job1", root); expect(result).toContain("kept as job1") }

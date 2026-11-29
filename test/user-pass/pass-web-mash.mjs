@@ -7,7 +7,8 @@
 //   3. / and @ in the middle of a sentence, a message that starts with a path, Tab and Escape in the lists
 //   4. Enter and Send mashed: one message is one send; a double click on Send does not stop the answer;
 //      Escape stops an answer, but not the second Escape of two that closed a list; a message typed while one
-//      runs waits its turn; Ctrl+S sends it at once
+//      runs waits its turn; Ctrl+S, or the button (Send again once words are typed), sends it in to the running
+//      answer, which reads it at its next step without being stopped
 //   5. conversations: New pressed five times, two conversations clicked back and forth fast
 //   6. dialogs: Escape, a click outside, and typing straight after lands in the composer
 //   7. typing with nothing focused goes to the composer; the page keys scroll the conversation
@@ -50,7 +51,8 @@ const page = w.page
 const keys = page.keyboard
 const value = () => page.evaluate(() => document.getElementById("input").value)
 const setValue = (text) => page.evaluate((text) => { const box = document.getElementById("input"); box.value = text; box.dispatchEvent(new Event("input")) }, text)
-const isBusy = () => page.evaluate(() => document.getElementById("send").classList.contains("stopping"))
+// The button looks like Send again once words are typed while it works, so its look is not the test.
+const isBusy = () => page.evaluate(() => document.getElementById("send").dataset.busy === "1")
 const paletteOpen = () => page.evaluate(() => !document.querySelector(".palette, #palette")?.hidden && document.querySelectorAll(".prow").length > 0)
 const dialogOpen = () => page.evaluate(() => Boolean(document.querySelector("dialog[open]")))
 const clipboard = () => page.evaluate(() => navigator.clipboard.readText()).catch((error) => "(" + error.message + ")")
@@ -313,11 +315,23 @@ try {
     await keys.type("a long one slow")
     await keys.press("Enter")
     await until(isBusy, (busy) => busy, 2000)
+    const button = () => page.evaluate(() => { const send = document.getElementById("send"); return send.textContent + " " + send.getAttribute("aria-label") })
+    await expect("while it works and the box is empty, the button stops", button, (look) => look === "■ Stop")
     await keys.type("urgent")
-    const at = Date.now()
+    await expect("with words in the box it is Send again (Shawn: \"make the button the enter button\")", button, (look) => look === "↑ Send now")
     await keys.press("Control+s")
-    await expect("Ctrl+S sends a message at once, stopping the one running", async () => sentCount("urgent"), (count) => count === 1, 2000)
-    check("and does not wait for the running one to finish", Date.now() - at < 2000, (Date.now() - at) + " ms")
+    await expect("Ctrl+S sends it to the running answer, which reads it at its next step", async () => sentCount("urgent"), (count) => count === 1, 6000)
+    await expect("without stopping it: its own answer is there, then the one to this", () => page.locator("#thread").innerText(), (text) => /slow done[\s\S]*urgent[\s\S]*got it/.test(text) && !/stopped/i.test(text.split("a long one slow").at(-1)), 6000)
+    await idle()
+    await keys.type("a long two slow")
+    await keys.press("Enter")
+    await until(isBusy, (busy) => busy, 2000)
+    await keys.type("by the button")
+    await page.locator("#send").click()
+    await expect("clicking the button with words in the box sends them in too", async () => sentCount("by the button"), (count) => count === 1, 6000)
+    await expect("and they show in the conversation where the model took them", () => page.locator("#thread").innerText(), (text) => /a long two slow[\s\S]*slow done[\s\S]*by the button[\s\S]*got it/.test(text), 6000)
+    await idle()
+    check("nothing was sent twice", sentCount("urgent") === 1 && sentCount("by the button") === 1, JSON.stringify(sends().slice(-6)))
   })
 
   await section("history", async () => {

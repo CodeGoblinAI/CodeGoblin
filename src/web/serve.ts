@@ -284,8 +284,35 @@ const subagentContexts = new Map<string, SubagentContext>()
  * Aborting the browser fetch only closes the reader; without this the agent
  * kept running server-side, spending tokens on a turn nobody would see.
  */
-type ActiveTurn = { controller: AbortController; done: Promise<void> }
+/**
+ * A turn running in a conversation. `steer`: messages sent while it runs ("send now"), waiting for the model's next
+ * step (runAgent's interjections); `over` once it will take no more.
+ */
+type ActiveTurn = { controller: AbortController; done: Promise<void>; steer: { id: string; message: Message }[]; over?: boolean }
 const activeTurns = new Map<string, ActiveTurn>()
+
+/** Pictures the page attached (data URLs), up to ten, each kept as a file too so a tool can be pointed at it. */
+async function attachedImages(images: { name?: string; dataUrl?: string }[] | undefined) {
+  return Promise.all((Array.isArray(images) ? images : [])
+    .filter((image) => typeof image?.dataUrl === "string" && image.dataUrl.startsWith("data:image/"))
+    .slice(0, 10)
+    .map((image) => keepPasted({ name: String(image.name ?? "image"), dataUrl: String(image.dataUrl) })))
+}
+
+/** Text files attached in the page, as the model reads them: each one's contents after what was typed. */
+function attachedFilesText(files: { name?: unknown; text?: unknown }[] | undefined): string {
+  let budget = 2_000_000
+  const attachedFiles = (Array.isArray(files) ? files : []).slice(0, 10).flatMap((entry) => {
+    const name = typeof entry?.name === "string" ? entry.name.replace(/[\r\n`]/g, "").slice(0, 120) : ""
+    const content = typeof entry?.text === "string" ? entry.text : undefined
+    if (!name || content === undefined || content.includes("\u0000") || content.length > 512_000 || content.length > budget) return []
+    budget -= content.length
+    return [{ name, content }]
+  })
+  const fence = "````"
+  return attachedFiles.map((file) => `\n\nAttached file ${file.name}:\n${fence}\n${file.content}\n${fence}`).join("")
+}
+
 const codexLogins = new Map<string, Awaited<ReturnType<typeof startCodexLogin>>>()
 let codexLoginsStarting = 0
 const cursorLogins = new Map<string, Awaited<ReturnType<typeof startCursorLogin>>>()
@@ -1312,6 +1339,30 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     return json({ sessionId: session.id, display: run.message?.display ?? "! " + command + "\n\n" + run.output, refused: run.refused })
   }
 
+  // Sent while an answer runs - the send button or Ctrl+S with words in the box: handed to the model at its next step,
+  // the answer carrying on (runAgent's interjections). Refused when no answer is running, and the page sends it as
+  // a message of its own instead. Commands and !shell lines are not sent this way: the page queues those.
+  if (url.pathname === "/api/steer" && request.method === "POST") {
+    const body = (await request.json().catch(() => ({}))) as { sessionId?: string; text?: string; pastes?: unknown; images?: { name?: string; dataUrl?: string }[]; files?: { name?: unknown; text?: unknown }[] }
+    const id = typeof body.sessionId === "string" ? body.sessionId : ""
+    const text = typeof body.text === "string" ? body.text.trim() : ""
+    if (!text) return json({ ok: false, error: "empty message" }, 400)
+    const active = activeTurns.get(id)
+    if (!active || active.over || active.controller.signal.aborted) return json({ ok: false, error: "no answer is running" }, 409)
+    const whole = sessions.unfoldPastes(text, body.pastes)
+    const mentioned = await expandMentions(whole, root)
+    const images = [...(await attachedImages(body.images)), ...mentioned.images]
+    const content = mentioned.content + attachedFilesText(body.files)
+    // Looked at again after reading the mentions: the answer may have ended meanwhile, with nothing left to take it.
+    if (activeTurns.get(id) !== active || active.over || active.controller.signal.aborted) return json({ ok: false, error: "no answer is running" }, 409)
+    const message: Message = mentioned.files.length || images.length || content !== text
+      ? { role: "user", content, display: text, images, at: Date.now() }
+      : { role: "user", content: text, at: Date.now() }
+    const steerId = crypto.randomUUID()
+    active.steer.push({ id: steerId, message })
+    return json({ ok: true, id: steerId })
+  }
+
   if (url.pathname === "/api/chat" && request.method === "POST") {
     const body = (await request.json()) as {
       text?: string
@@ -1340,7 +1391,8 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     const turn = new AbortController()
     let finishTurn!: () => void
     const done = new Promise<void>((resolve) => { finishTurn = resolve })
-    if (requestedId) activeTurns.set(requestedId, { controller: turn, done })
+    const running: ActiveTurn = { controller: turn, done, steer: [] }
+    if (requestedId) activeTurns.set(requestedId, running)
     let streamStarted = false
     /** The id the turn is held under once the session is known - a new conversation's own id. */
     let lockedId = requestedId
@@ -1369,7 +1421,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     if (activeTurns.has(session.id) && activeTurns.get(session.id)?.controller !== turn) {
       return json({ error: "An answer is still running in this conversation; wait for it to finish or stop it first." }, 409)
     }
-    activeTurns.set(session.id, { controller: turn, done })
+    activeTurns.set(session.id, running)
     cancelIdleCompact(session.id)
     // The note about an idle compaction is for the next time it is opened, once.
     delete session.idleCompacted
@@ -1398,27 +1450,13 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     // Pictures arrive two ways and mean the same thing once they are here:
     // attached in the page, or @mentioned by path like any other file.
     // Kept as files too, so a tool that needs one (crop, zoom, a script) can be pointed at it.
-    const pasted = await Promise.all((body.images ?? [])
-      .filter((image) => typeof image?.dataUrl === "string" && image.dataUrl.startsWith("data:image/"))
-      .slice(0, 10)
-      .map((image) => keepPasted({ name: String(image.name ?? "image"), dataUrl: String(image.dataUrl) })))
-    const images = [...pasted, ...mentioned.images]
+    const images = [...(await attachedImages(body.images)), ...mentioned.images]
     // Attached text files go to the model as their contents, after what was typed.
-    let budget = 2_000_000
-    const attachedFiles = (Array.isArray(body.files) ? body.files : []).slice(0, 10).flatMap((entry) => {
-      const name = typeof entry?.name === "string" ? entry.name.replace(/[\r\n`]/g, "").slice(0, 120) : ""
-      const content = typeof entry?.text === "string" ? entry.text : undefined
-      if (!name || content === undefined || content.includes("\u0000") || content.length > 512_000 || content.length > budget) return []
-      budget -= content.length
-      return [{ name, content }]
-    })
-    if (attachedFiles.length) {
-      const fence = "````"
-      mentioned.content += attachedFiles.map((file) => `\n\nAttached file ${file.name}:\n${fence}\n${file.content}\n${fence}`).join("")
-    }
+    const filesText = attachedFilesText(body.files)
+    mentioned.content += filesText
 
     session.messages.push(
-      mentioned.files.length || images.length || invoked || delegated || attachedFiles.length || whole !== text
+      mentioned.files.length || images.length || invoked || delegated || filesText || whole !== text
         ? { role: "user", content: mentioned.content, display: text, images, at: Date.now() }
         : { role: "user", content: text, at: Date.now() },
     )
@@ -1540,8 +1578,16 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
             archive: sessions.appendArchive.bind(null, session.id),
             effort: effortFor(model, settingsStore.effortForModel(await settingsStore.load(), provider.id + "/" + model.id)),
             signal: turn.signal,
+            // Sent while it ran: taken at the next step, and said to the page by id so it can show them there.
+            interjections: () => {
+              const taken = running.steer.splice(0)
+              if (taken.length) send({ type: "interjected", ids: taken.map((each) => each.id), shown: taken.map((each) => each.message.display ?? each.message.content) })
+              return taken.map((each) => each.message)
+            },
           })) {
             recordActivity(session.activity!, event)
+            // Said to the page as they were taken (interjections); saved with the step they joined.
+            if (event.type === "interjected") { saveProgress(); continue }
             if (event.type === "tool_end" && printed.size) { clearTimeout(printedTimer); sendPrinted() }
             if (event.type === "tool_end") saveProgress()
             // A refused call carries who refused it; the label is composed here
@@ -1561,6 +1607,8 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
               context: usage(isLocalChat(provider, model.id) ? localChatMessages(session.messages) : session.messages, model.contextWindow),
             })
           }
+          // Nothing sent from here on is taken: the page sends those as messages of their own.
+          running.over = true
           // Committed before saving, so the turn's undo checkpoint is saved with it.
           edits.commit(root)
           sessions.stampNew(session.messages, turnFrom)
@@ -1585,6 +1633,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
           if (turn.signal.aborted) send({ type: "stopped" })
           else send({ type: "error", message: error instanceof Error ? error.message : "request failed" })
         } finally {
+          running.over = true
           turnOver = true
           clearTimeout(progressLater)
           edits.commit(root)

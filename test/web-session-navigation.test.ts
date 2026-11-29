@@ -37,7 +37,7 @@ test("the actual Send guard stays disabled while switching, but Stop stays avail
   const update = new Function("busy", `
     // The composer also sizes itself here, so the stub has a style to set.
     const input = { value: 'newer draft', style: { height: '' }, scrollHeight: 32 }
-    const sendBtn = {}
+    const sendBtn = { dataset: {}, classList: { toggle() {} }, setAttribute() {} }
     const attachments = []
     const sessionNavigation = { pending: () => true }
     ${source.slice(source.indexOf("function updateSendButton()"), source.indexOf("function renderAttached()"))}

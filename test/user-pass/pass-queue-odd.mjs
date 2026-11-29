@@ -40,7 +40,8 @@ try {
   check("changed and queued again", await waitFor(t, /second edited[\s\S]*queued · ctrl\+s|queued · ctrl\+s[\s\S]*second edited/, 2500))
 
   await type(t, "urgent"); t.write(CTRL_S)
-  check("ctrl+s stops the answer and sends what is typed now", await waitFor(t, /answer to: urgent/, 12000), screenOf(t).split("\n").filter((l) => /urgent|interrupt/.test(l)).slice(-3).join("\n"))
+  check("ctrl+s sends what is typed to the running answer, which answers it next", await waitFor(t, /answer to: urgent/, 12000), screenOf(t).split("\n").filter((l) => /urgent|interrupt/.test(l)).slice(-3).join("\n"))
+  check("without being stopped for it: its own answer came first", /answer to: slow first[\s\S]*answer to: urgent/.test(screenOf(t)), screenOf(t).split("\n").filter((l) => /answer to/.test(l)).join("\n"))
   check("the queued one follows it by itself", await waitFor(t, /answer to: second edited/, 12000))
   await delay(500)
   check("the model was sent them in that order, and never the dropped one", JSON.stringify(saidList()) === JSON.stringify(["slow first", "urgent", "second edited"]), JSON.stringify(saidList()))
@@ -50,7 +51,8 @@ try {
   await type(t, "waiting one"); t.write("\r"); await delay(300)
   const before = Date.now()
   t.write(CTRL_S)
-  check("ctrl+s with nothing typed sends the waiting message at once", await waitFor(t, /answer to: waiting one/, 5000) && Date.now() - before < 5000, `${Date.now() - before} ms`)
+  check("ctrl+s with nothing typed sends the waiting message to the running answer", await waitFor(t, /answer to: waiting one/, 12000), `${Date.now() - before} ms`)
+  check("which finished its own first", /answer to: slow again[\s\S]*answer to: waiting one/.test(screenOf(t)), screenOf(t).split("\n").filter((l) => /answer to/.test(l)).slice(-3).join("\n"))
 
   // --- model and effort changed while an answer runs ---
   await type(t, "slow third"); t.write("\r"); await waitFor(t, /esc stops|enter queue/, 5000)
