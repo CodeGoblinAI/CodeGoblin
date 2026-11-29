@@ -1,9 +1,11 @@
+import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { spawn } from "../platform/process"
 import { endWithApp, endedAlready } from "../platform/reaper"
 import { Global } from "../platform/paths"
+import { systemTool } from "../platform/system-tool"
 import { killTree } from "../core/tools"
 import { normalAddress } from "../core/permission"
 
@@ -19,11 +21,21 @@ import { normalAddress } from "../core/permission"
  * Its profile is CG-Next's own (state/browser-profile, shared with /browser on): sites signed in to there stay signed
  * in. Nothing of the person's everyday Chrome is touched. Started when the panel is opened or the model asks for it,
  * and ended with the app: a Chrome nobody asked for is memory taken for nothing.
+ *
+ * Google refuses to sign in to a Chrome it can tell is driven ("This browser or app may not be secure"), so a page
+ * can be taken out to a plain Chrome window on the same profile (popOut) and comes back once that window is closed.
  */
 
-export type PanelState = "off" | "starting" | "on" | "failed"
-type Tab = { id: string; title: string; url: string; session?: string }
+/** window: the panel's page is out in a Chrome window of its own (popOut), and comes back when it closes. */
+export type PanelState = "off" | "starting" | "on" | "failed" | "window"
+/** opener: the tab a popup came from (a "Sign in with Google" window), shown again when the popup closes. */
+type Tab = { id: string; title: string; url: string; session?: string; opener?: string }
 export type Viewer = { send: (text: string) => void }
+
+/** Where Google signs people in: it tells a driven Chrome apart and refuses it, so the panel offers a window there. */
+export function refusesPanel(url: string): boolean {
+  try { return new URL(url).hostname === "accounts.google.com" } catch { return false }
+}
 
 const NEWLINE = String.fromCharCode(10)
 
@@ -232,8 +244,23 @@ export class BrowserPanel {
   }
   private shown?: string
   private viewers = new Set<Viewer>()
-  /** The panel's size in CSS pixels, and how many screen pixels each one is where it is shown. */
-  private size = { width: 1000, height: 700, ratio: 1 }
+  /**
+   * A viewer that says when it has drawn a frame is sent the next only then, the newest one: frames sent faster than
+   * they were drawn queued up, and the picture fell further behind the page the longer it moved.
+   */
+  private pacing = new Map<Viewer, { busy: boolean; since: number; pending?: string }>()
+  /**
+   * The panel's size in CSS pixels, how many screen pixels each one is where it is shown, and that screen's size. A
+   * page is told the person's real screen: a Chrome without a window otherwise says 800 x 600, and sites that look
+   * for a browser nobody is sitting at look there.
+   */
+  private size = { width: 1000, height: 700, ratio: 1, screenWidth: 0, screenHeight: 0 }
+  private windowFitted = ""
+  /** Chrome being closed (stop); a start waits for it, as two cannot share the profile. */
+  private closing?: Promise<void>
+  /** The Chrome window a page was taken out to (popOut), and the tabs to open again when it closes. */
+  private window?: ReturnType<typeof spawn>
+  private restore?: { urls: string[]; shown?: string }
   /** Whether a panel has said its size yet, and the density Chrome was started at (see density). */
   private sized = false
   private launchedRatio = 1
@@ -247,6 +274,8 @@ export class BrowserPanel {
   private settle?: ReturnType<typeof setTimeout>
   /** The person's clicks, wheel turns and keys, in the order they were made: a key up overtaking its key down sticks the key. */
   private inputs: Promise<void> = Promise.resolve()
+  /** The last of them queued, while it waits its turn: a wheel turn or a move after it joins it (message). */
+  private waiting?: Queued
   /** Who last used the page by hand, and when: an upload button they press asks them for a file, one the model presses does not. */
   private lastHand?: { viewer: Viewer; at: number }
   private choosing?: { session: string; objectId: string }
@@ -279,6 +308,7 @@ export class BrowserPanel {
   /** Starts it, once; a second call waits for the first. */
   start(): Promise<void> {
     if (this.state === "on") return Promise.resolve()
+    if (this.state === "window") return Promise.reject(new Error("the browser is out in a Chrome window of its own, for signing in - it comes back to the panel when that window is closed"))
     if (this.starting) return this.starting
     this.starting = this.launch().finally(() => { this.starting = undefined })
     return this.starting
@@ -288,6 +318,8 @@ export class BrowserPanel {
     this.state = "starting"
     this.error = undefined
     this.broadcastState()
+    // The Chrome before this one still closing holds the profile: this one would hand it its arguments and end.
+    await this.closing
     try {
       const chrome = this.chrome ?? findChrome()
       if (!chrome) throw new Error("no Chrome, Edge or Chromium was found on this computer - install Chrome and open the browser again")
@@ -295,15 +327,16 @@ export class BrowserPanel {
       // A port number left from the last run would be read before the new one is written.
       try { fs.rmSync(path.join(this.profileDir, "DevToolsActivePort"), { force: true }) } catch {}
       this.launchedRatio = this.density()
-      this.child = spawn([
+      const child = spawn([
         chrome, "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", `--user-data-dir=${this.profileDir}`,
         "--no-first-run", "--no-default-browser-check", "--disable-blink-features=AutomationControlled",
         `--force-device-scale-factor=${this.launchedRatio}`,
         "about:blank",
       ], { stdio: "ignore" })
-      endWithApp(this.child.pid)
+      this.child = child
+      endWithApp(child.pid)
       // Chrome handed a profile another Chrome has open passes its arguments to that one and ends at once.
-      const exited = new Promise<never>((_, reject) => this.child!.once("exit", (code) => reject(new Error(`Chrome ended at once (exit code ${code}) - if a /browser on Chrome is still open, it holds the same profile: close it and open the panel again`))))
+      const exited = new Promise<never>((_, reject) => child.once("exit", (code) => reject(new Error(`Chrome ended at once (exit code ${code}) - if a /browser on Chrome is still open, it holds the same profile: close it and open the panel again`))))
       exited.catch(() => {})
       this.port = await Promise.race([this.readPort(), exited])
       const version = (await (await fetch(`http://127.0.0.1:${this.port}/json/version`)).json()) as { webSocketDebuggerUrl: string; "User-Agent": string }
@@ -311,7 +344,7 @@ export class BrowserPanel {
       this.agent = version["User-Agent"].replace("HeadlessChrome", "Chrome")
       this.metadata = agentMetadata(String((version as { Browser?: string }).Browser ?? ""), chrome)
       await this.connect(version.webSocketDebuggerUrl)
-      this.child.once("exit", () => this.ended("Chrome closed"))
+      child.once("exit", () => { if (this.child === child) this.ended("Chrome closed") })
       // A Chrome without a window saves nothing it downloads unless told where; it goes where a browser puts it.
       await this.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: this.downloadDir, eventsEnabled: true }).catch(() => {})
       this.pruneUploads()
@@ -383,19 +416,29 @@ export class BrowserPanel {
         if (tab) { tab.title = params.targetInfo.title; tab.url = params.targetInfo.url; this.broadcastState(); this.landed(tab, tab.url) }
         break
       }
-      case "Target.targetDestroyed":
+      case "Target.targetDestroyed": {
         this.adopting.delete(params.targetId)
+        const gone = this.tabs.get(params.targetId)
         if (this.tabs.delete(params.targetId)) {
-          if (this.shown === params.targetId) { this.shown = undefined; const next = [...this.tabs.keys()].at(-1); if (next) void this.show(next).catch(() => {}) }
+          if (this.shown === params.targetId) {
+            this.shown = undefined
+            // A popup closing (a sign-in window done) goes back to the page that opened it, as a browser does.
+            const next = gone?.opener && this.tabs.has(gone.opener) ? gone.opener : [...this.tabs.keys()].at(-1)
+            if (next) void this.show(next).catch(() => {})
+          }
+          // The last tab closed: a browser would close its window; the panel keeps an empty tab, rather than the
+          // picture of a page that is gone and an address bar with nowhere to go.
+          if (!this.tabs.size && this.state === "on") void this.send("Target.createTarget", { url: "about:blank" }).catch(() => {})
           this.broadcastState()
         }
         break
+      }
       case "Page.screencastFrame": {
         void this.send("Page.screencastFrameAck", { sessionId: params.sessionId }, message.sessionId).catch(() => {})
         if (message.sessionId !== this.tabs.get(this.shown ?? "")?.session) break
         const png = typeof params.data === "string" && params.data.startsWith("iVBOR")
         const frame = JSON.stringify({ t: "frame", data: params.data, type: png ? "png" : "jpeg", width: params.metadata.deviceWidth, height: params.metadata.deviceHeight })
-        for (const viewer of this.viewers) { try { viewer.send(frame) } catch {} }
+        for (const viewer of this.viewers) this.toViewer(viewer, frame)
         this.paced()
         break
       }
@@ -449,11 +492,11 @@ export class BrowserPanel {
    * returning before the first had attached left the panel "on" with a page it could not yet navigate.
    */
   private adopting = new Map<string, Promise<void>>()
-  private adopt(info: { targetId: string; title: string; url: string }, fresh = false): Promise<void> {
+  private adopt(info: { targetId: string; title: string; url: string; openerId?: string }, fresh = false): Promise<void> {
     const already = this.adopting.get(info.targetId)
     if (already) return already
     const work = (async () => {
-      const tab: Tab = { id: info.targetId, title: info.title, url: info.url }
+      const tab: Tab = { id: info.targetId, title: info.title, url: info.url, opener: info.openerId }
       this.tabs.set(tab.id, tab)
       const { sessionId } = await this.send("Target.attachToTarget", { targetId: tab.id, flatten: true })
       tab.session = sessionId
@@ -473,14 +516,43 @@ export class BrowserPanel {
     if (!tab?.session) return
     const before = this.tabs.get(this.shown ?? "")
     this.shown = id
+    for (const pace of this.pacing.values()) pace.pending = undefined
     if (before?.session && before.id !== id) await this.send("Page.stopScreencast", {}, before.session).catch(() => {})
+    // In front in Chrome as well. A tab behind another is not drawn: going back to one sent no frames, so the last
+    // page's picture stayed up whatever was typed in the address bar (Shawn: "I can't get out of the X screen"), and
+    // its page, told it was hidden, held back what it loads as it is scrolled to (YouTube's pictures).
+    await this.send("Target.activateTarget", { targetId: id }).catch(() => {})
     // Laid out at the panel's size and drawn at the screen's own density, so a picture pixel is a screen pixel.
-    await this.send("Emulation.setDeviceMetricsOverride", { width: this.size.width, height: this.size.height, deviceScaleFactor: this.size.ratio, mobile: false }, tab.session)
+    await this.send("Emulation.setDeviceMetricsOverride", { width: this.size.width, height: this.size.height, deviceScaleFactor: this.size.ratio, mobile: false, ...this.screen() }, tab.session)
+    await this.fitWindow(id)
     this.format = "png"
     this.frameTimes = []
     clearTimeout(this.settle)
     await this.cast(tab.session)
     this.broadcastState()
+  }
+
+  /** The screen a page is told it is on: the person's, else a common one no smaller than the panel. */
+  private screen() {
+    return {
+      screenWidth: this.size.screenWidth || Math.max(1920, this.size.width + 16),
+      screenHeight: this.size.screenHeight || Math.max(1080, this.size.height + 88),
+    }
+  }
+
+  /**
+   * The window around the page a little bigger than the page, as a browser's is with its tabs and toolbar. A Chrome
+   * without a window kept 800 x 600 whatever the panel's size, so a page saw a window smaller than itself - a sign
+   * of a browser nobody is sitting at, which sign-in pages and bot checks look for. All tabs share the one window.
+   */
+  private async fitWindow(id: string) {
+    const key = `${this.size.width}x${this.size.height}`
+    if (this.windowFitted === key) return
+    try {
+      const { windowId } = await this.send("Browser.getWindowForTarget", { targetId: id })
+      await this.send("Browser.setWindowBounds", { windowId, bounds: { width: this.size.width + 16, height: this.size.height + 88 } })
+      this.windowFitted = key
+    } catch {}
   }
 
   private cast(session: string) {
@@ -506,6 +578,33 @@ export class BrowserPanel {
       clearTimeout(this.settle)
       this.settle = setTimeout(() => void this.recast("png"), 350)
     }
+  }
+
+  /**
+   * The person scrolling or dragging: JPEG at once. Waiting to count frames first left every scroll's first two
+   * thirds of a second at a few slow PNG frames, then a stop while the stream changed over.
+   */
+  private moving() {
+    if (this.format === "png") void this.recast("jpeg")
+    clearTimeout(this.settle)
+    this.settle = setTimeout(() => void this.recast("png"), 350)
+  }
+
+  /** A frame to one viewer: at once, or, for one that says when it has drawn, as the newest once it has. */
+  private toViewer(viewer: Viewer, frame: string) {
+    const pace = this.pacing.get(viewer)
+    // A second without word of the last one: it is sent anyway, so a viewer that stopped saying is not left behind.
+    if (pace?.busy && Date.now() - pace.since < 1000) { pace.pending = frame; return }
+    if (pace) { pace.busy = true; pace.since = Date.now(); pace.pending = undefined }
+    try { viewer.send(frame) } catch {}
+  }
+
+  private drawn(viewer: Viewer) {
+    const pace = this.pacing.get(viewer)
+    if (!pace) return
+    pace.busy = false
+    const next = pace.pending
+    if (next) { pace.pending = undefined; this.toViewer(viewer, next) }
   }
 
   private async recast(format: "png" | "jpeg") {
@@ -622,6 +721,8 @@ export class BrowserPanel {
       tabs: [...this.tabs.values()].map(({ id, title, url }) => ({ id, title: title || url, url })),
       shown: this.shown, url: shown?.url ?? "",
       dialog: this.dialog ? { message: this.dialog.message, type: this.dialog.type } : undefined,
+      // A sign-in page that refuses the panel: it offers to take the page out to a window.
+      signIn: shown ? refusesPanel(shown.url) : false,
     }
   }
 
@@ -639,6 +740,7 @@ export class BrowserPanel {
 
   removeViewer(viewer: Viewer) {
     this.viewers.delete(viewer)
+    this.pacing.delete(viewer)
   }
 
   /** Opens an address in the page being shown. */
@@ -658,10 +760,23 @@ export class BrowserPanel {
     try { input = JSON.parse(text) } catch { return }
     if (input.t === "mouse" || input.t === "wheel" || input.t === "key" || input.t === "text") {
       if (from && (input.t !== "mouse" || input.type !== "mouseMoved")) this.lastHand = { viewer: from, at: Date.now() }
-      const turn = this.inputs.then(() => this.hand(input, from)).catch(() => {})
-      this.inputs = turn
-      return turn
+      // Chrome answers each in about 10 ms and they go one at a time, so a touchpad's scroll (an event every 8 ms)
+      // queued up: half a second after the fingers stopped, the page was still scrolling. One waiting its turn takes
+      // in those that come after it - the turns added up, the moves to the newest point.
+      const waiting = this.waiting
+      if (waiting && !waiting.started && waiting.from === from && mergeable(waiting.input, input)) { merge(waiting.input, input); return waiting.turn }
+      const entry: Queued = { input, from, started: false, turn: Promise.resolve() }
+      entry.turn = this.inputs.then(() => {
+        entry.started = true
+        if (this.waiting === entry) this.waiting = undefined
+        return this.hand(entry.input, from)
+      }).catch(() => {})
+      this.inputs = entry.turn
+      this.waiting = entry
+      return entry.turn
     }
+    if (input.t === "drawn") { if (from) this.drawn(from); return }
+    if (input.t === "paced") { if (from && this.viewers.has(from)) this.pacing.set(from, { busy: false, since: 0 }); return }
     const session = this.tabs.get(this.shown ?? "")?.session
     try {
       switch (input.t) {
@@ -670,13 +785,20 @@ export class BrowserPanel {
           const width = Math.max(320, Math.min(2400, Math.round(Number(input.width) || 0)))
           const height = Math.max(240, Math.min(1800, Math.round(Number(input.height) || 0)))
           const ratio = Math.max(0.5, Math.min(3, Math.round((Number(input.ratio) || 1) * 100) / 100))
+          // The person's screen, in the same CSS pixels; none said (or nonsense) leaves a common one (screen()).
+          const across = (value: unknown, least: number) => { const n = Math.round(Number(value) || 0); return n >= least && n <= 16384 ? n : 0 }
+          const screenWidth = across(input.screenWidth, 320)
+          const screenHeight = across(input.screenHeight, 240)
           if (ratio !== this.size.ratio || !this.sized) this.rememberDensity(ratio)
           this.sized = true
-          if (width === this.size.width && height === this.size.height && ratio === this.size.ratio) break
-          this.size = { width, height, ratio }
+          const same = width === this.size.width && height === this.size.height && ratio === this.size.ratio
+          if (same && screenWidth === this.size.screenWidth && screenHeight === this.size.screenHeight) break
+          this.size = { width, height, ratio, screenWidth, screenHeight }
           if (this.shown) await this.show(this.shown)
           break
         }
+        case "window": await this.popOut(); break
+        case "bringBack": this.bringBack(); break
         case "choose": {
           const choosing = this.choosing
           this.choosing = undefined
@@ -721,7 +843,7 @@ export class BrowserPanel {
       }
     } catch (error) {
       // An input that fails (a page closing under it) is not worth ending anything over.
-      if (input.t === "start" || input.t === "navigate" || input.t === "visit") { this.error = error instanceof Error ? error.message : String(error); this.broadcastState() }
+      if (input.t === "start" || input.t === "navigate" || input.t === "visit" || input.t === "window") { this.error = error instanceof Error ? error.message : String(error); this.broadcastState() }
     }
   }
 
@@ -738,6 +860,7 @@ export class BrowserPanel {
           if (choices) { this.pressHeld = true; from.send(JSON.stringify({ t: "choices", ...choices })); return }
         }
         if (input.type === "mouseReleased" && this.pressHeld) { this.pressHeld = false; return }
+        if (input.type === "mouseMoved" && Number(input.buttons)) this.moving()
         await this.send("Input.dispatchMouseEvent", {
           type: input.type, x, y, modifiers: Number(input.modifiers) || 0,
           button: input.button ?? "none", buttons: Number(input.buttons) || 0, clickCount: Number(input.clickCount) || 0,
@@ -745,6 +868,7 @@ export class BrowserPanel {
         return
       }
       case "wheel":
+        this.moving()
         await this.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: Number(input.x) || 0, y: Number(input.y) || 0, deltaX: Number(input.dx) || 0, deltaY: Number(input.dy) || 0, modifiers: Number(input.modifiers) || 0 }, session)
         return
       case "key": {
@@ -787,10 +911,19 @@ export class BrowserPanel {
     this.broadcastState()
   }
 
+  /** Ends Chrome outright (a launch that failed, a Chrome that crashed) and forgets its pages. */
   private kill() {
     const socket = this.socket
+    const child = this.child
     this.socket = undefined
+    this.child = undefined
     try { socket?.close() } catch {}
+    this.forget()
+    if (child) { killTree(child); endedAlready(child.pid) }
+  }
+
+  /** Everything known of a Chrome that is going: its pages, calls waiting on it, what was half done in it. */
+  private forget() {
     for (const call of this.calls.values()) call.reject(new Error("the browser closed"))
     this.calls.clear()
     this.tabs.clear()
@@ -801,15 +934,147 @@ export class BrowserPanel {
     this.chooser = undefined
     this.pressHeld = false
     clearTimeout(this.settle)
-    if (this.child) { killTree(this.child); endedAlready(this.child.pid); this.child = undefined }
     this.port = 0
+    this.windowFitted = ""
   }
 
-  /** Closes Chrome; the panel says it is off. */
-  stop() {
-    this.kill()
+  /**
+   * Closes Chrome; the panel says it is off at once. Closed as a person closes it, not ended: Chrome writes cookies
+   * down every half minute or so, and one ended outright lost a sign-in made just before (seen: a cookie set a second
+   * before was gone after a restart; closed, it stayed). Ended after three seconds if it has not gone by then. A
+   * window a page was taken out to is closed too. Resolves once both have gone; a start meanwhile waits for that.
+   */
+  stop(): Promise<void> {
+    const child = this.child
+    const socket = this.socket
+    const window = this.window
+    if (child && socket?.readyState === WebSocket.OPEN) {
+      try { socket.send(JSON.stringify({ id: ++this.counter, method: "Browser.close", params: {} })) } catch {}
+    }
+    // Let go of at once: what this Chrome says or does as it closes is no longer the panel's (a new one may start).
+    if (socket) { socket.onmessage = null; socket.onclose = null; socket.onerror = null }
+    this.socket = undefined
+    this.child = undefined
+    this.window = undefined
+    this.restore = undefined
+    this.forget()
     this.state = "off"
     this.error = undefined
     this.broadcastState()
+    const before = this.closing
+    const closing = (async () => {
+      await before
+      await Promise.all([child ? exitOf(child, 3000) : undefined, window ? closeWindow(window, 3000) : undefined])
+      if (child) {
+        if (child.exitCode === null && child.signalCode === null) killTree(child)
+        endedAlready(child.pid)
+      }
+      try { socket?.close() } catch {}
+    })()
+    const settled: Promise<void> = closing.finally(() => { if (this.closing === settled) this.closing = undefined })
+    this.closing = settled
+    return settled
   }
+
+  /**
+   * The page on show, in a plain Chrome window on the same profile, for signing in where a site refuses a browser it
+   * can tell is driven - Google does ("This browser or app may not be secure"). Started with nothing of the panel's:
+   * no DevTools port, no flags, so it is Chrome as anyone runs it. The panel's Chrome closes first (two cannot share
+   * a profile) and comes back with the same tabs when the window is closed, the sign-in by then in the profile.
+   * A popup on show (Google's sign-in window over X) is not what is taken: the page that opened it is, to sign in
+   * from again - the popup's answer goes to its opener, which a window of its own would not have.
+   */
+  async popOut(): Promise<void> {
+    if (this.state === "window") return
+    const chrome = this.chrome ?? findChrome()
+    if (!chrome) throw new Error("no Chrome, Edge or Chromium was found on this computer")
+    const tab = this.tabs.get(this.shown ?? "")
+    const from = tab?.opener ? this.tabs.get(tab.opener) ?? tab : tab
+    const address = from?.url && from.url !== "about:blank" ? from.url : "about:blank"
+    const urls = [...this.tabs.values()].filter((each) => !each.opener && each.url && each.url !== "about:blank").map((each) => each.url)
+    await this.stop()
+    this.restore = { urls, shown: address === "about:blank" ? undefined : address }
+    this.state = "window"
+    this.broadcastState()
+    // "--" ends Chrome's switches: whatever the page's address is, it is only ever an address.
+    const child = spawn([chrome, `--user-data-dir=${this.profileDir}`, "--no-first-run", "--no-default-browser-check", "--new-window", "--", address], { stdio: "ignore", windowsHide: false })
+    endWithApp(child.pid)
+    this.window = child
+    child.once("exit", () => {
+      endedAlready(child.pid)
+      if (this.window !== child) return
+      this.window = undefined
+      if (this.state === "window") void this.comeBack()
+    })
+  }
+
+  /** The window was closed: the panel's Chrome again, with the tabs it had - the one taken out on show. */
+  private async comeBack() {
+    const restore = this.restore
+    this.restore = undefined
+    this.state = "off"
+    try {
+      await this.start()
+    } catch {
+      return
+    }
+    const urls = restore?.urls ?? []
+    const shown = restore?.shown
+    // The one taken out goes last, as the tab a new page opens in is the one on show.
+    const order = [...urls.filter((url) => url !== shown), ...(shown ? [shown] : [])]
+    for (const [index, url] of order.entries()) {
+      // Pages the person had open, and approved before: they may stay.
+      this.allow(url)
+      if (index === 0) await this.navigate(url).catch(() => {})
+      else await this.send("Target.createTarget", { url }).catch(() => {})
+    }
+  }
+
+  /** "Bring it back now": the window closed as its own close button would, so the sign-in in it is kept. */
+  bringBack() {
+    if (this.state !== "window" || !this.window) return
+    void closeWindow(this.window, 5000)
+  }
+}
+
+type Queued = { input: Record<string, any>; from?: Viewer; started: boolean; turn: Promise<void> }
+
+/** Two inputs that can be one: wheel turns with the same keys held, or moves with the same buttons and keys. */
+export function mergeable(first: Record<string, any>, next: Record<string, any>): boolean {
+  if ((Number(first.modifiers) || 0) !== (Number(next.modifiers) || 0)) return false
+  if (first.t === "wheel" && next.t === "wheel") return true
+  return first.t === "mouse" && next.t === "mouse" && first.type === "mouseMoved" && next.type === "mouseMoved" && (Number(first.buttons) || 0) === (Number(next.buttons) || 0)
+}
+
+/** The later one taken into the first: a wheel's turns added up; the pointer where the later one says. */
+export function merge(first: Record<string, any>, next: Record<string, any>) {
+  if (first.t === "wheel") {
+    first.dx = (Number(first.dx) || 0) + (Number(next.dx) || 0)
+    first.dy = (Number(first.dy) || 0) + (Number(next.dy) || 0)
+  }
+  first.x = next.x
+  first.y = next.y
+}
+
+/** Resolves when a process has ended, or after `ms`. */
+function exitOf(child: ReturnType<typeof spawn>, ms: number): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve()
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    child.once("exit", () => { clearTimeout(timer); resolve() })
+  })
+}
+
+/**
+ * A Chrome window closed as its close button would (Windows: taskkill without /F sends WM_CLOSE to its windows), so
+ * Chrome saves what it has; ended outright if it is still there after `ms`.
+ */
+async function closeWindow(child: ReturnType<typeof spawn>, ms: number): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null || !child.pid) return
+  try {
+    if (process.platform === "win32") spawnSync(systemTool("taskkill.exe"), ["/PID", String(child.pid)], { stdio: "ignore", windowsHide: true })
+    else process.kill(child.pid, "SIGTERM")
+  } catch {}
+  await exitOf(child, ms)
+  if (child.exitCode === null && child.signalCode === null) killTree(child)
 }

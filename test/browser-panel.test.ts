@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import path from "node:path"
-import { addressFor, agentMetadata, findChrome, uploadName, virtualKeyCode } from "../src/web/browser-panel"
+import { BrowserPanel, addressFor, agentMetadata, findChrome, merge, mergeable, refusesPanel, uploadName, virtualKeyCode } from "../src/web/browser-panel"
 import { panelBrowserServer } from "../src/core/browser"
 
 describe("the browser panel", () => {
@@ -72,5 +72,50 @@ describe("the browser panel", () => {
     expect(command.slice(-2)).toEqual(["--browserUrl", "http://127.0.0.1:41234"])
     expect(command).not.toContain("--userDataDir")
     expect(command).toContain("--no-usage-statistics")
+  })
+
+  test("a touchpad's stream of wheel turns is one turn per answer from Chrome, not a queue of them", () => {
+    const wheel = { t: "wheel", x: 1, y: 2, dx: 0, dy: 20, modifiers: 0 }
+    expect(mergeable(wheel, { t: "wheel", dy: 30 })).toBe(true)
+    // Ctrl+wheel zooms: never added to a plain scroll.
+    expect(mergeable(wheel, { t: "wheel", dy: 30, modifiers: 2 })).toBe(false)
+    expect(mergeable({ t: "mouse", type: "mouseMoved", buttons: 1 }, { t: "mouse", type: "mouseMoved", buttons: 1 })).toBe(true)
+    expect(mergeable({ t: "mouse", type: "mouseMoved", buttons: 0 }, { t: "mouse", type: "mouseMoved", buttons: 1 })).toBe(false)
+    expect(mergeable({ t: "mouse", type: "mouseMoved" }, { t: "mouse", type: "mousePressed" })).toBe(false)
+    expect(mergeable(wheel, { t: "key", key: "a" })).toBe(false)
+    const first = { ...wheel }
+    merge(first, { t: "wheel", x: 5, y: 6, dx: 3, dy: 30 })
+    expect(first).toMatchObject({ x: 5, y: 6, dx: 3, dy: 50 })
+  })
+
+  test("a viewer that says when it has drawn gets the newest frame then, not every frame as it comes", () => {
+    const panel = new BrowserPanel("/nowhere/browser-profile", "/nowhere/chrome")
+    const p = panel as any
+    p.tabs.set("t1", { id: "t1", title: "", url: "", session: "S" })
+    p.shown = "t1"
+    const frame = (n: number) => p.received({ method: "Page.screencastFrame", sessionId: "S", params: { sessionId: n, data: "/9j/" + n, metadata: { deviceWidth: 10, deviceHeight: 10 } } })
+    const paced: string[] = [], plain: string[] = []
+    const pacedViewer = { send: (text: string) => { if (text.includes('"frame"')) paced.push(JSON.parse(text).data) } }
+    const plainViewer = { send: (text: string) => { if (text.includes('"frame"')) plain.push(JSON.parse(text).data) } }
+    panel.addViewer(pacedViewer)
+    panel.addViewer(plainViewer)
+    void panel.message(JSON.stringify({ t: "paced" }), pacedViewer)
+    for (const n of [1, 2, 3, 4]) frame(n)
+    expect(plain).toEqual(["/9j/1", "/9j/2", "/9j/3", "/9j/4"])
+    expect(paced).toEqual(["/9j/1"])
+    void panel.message(JSON.stringify({ t: "drawn" }), pacedViewer)
+    expect(paced).toEqual(["/9j/1", "/9j/4"])
+    void panel.message(JSON.stringify({ t: "drawn" }), pacedViewer)
+    frame(5)
+    expect(paced).toEqual(["/9j/1", "/9j/4", "/9j/5"])
+    clearInterval(p.watching)
+  })
+
+  test("Google's sign-in is where the panel offers a window of its own", () => {
+    expect(refusesPanel("https://accounts.google.com/v3/signin/identifier?flowName=GlifWebSignIn")).toBe(true)
+    expect(refusesPanel("https://accounts.google.com/o/oauth2/v2/auth?client_id=x")).toBe(true)
+    expect(refusesPanel("https://x.com/i/flow/login")).toBe(false)
+    expect(refusesPanel("https://accounts.google.com.evil.example/")).toBe(false)
+    expect(refusesPanel("not a url")).toBe(false)
   })
 })

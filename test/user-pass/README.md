@@ -103,6 +103,14 @@ copy, has the fake model write a file with a type error, and checks the write's 
 `<diagnostics>` block; Settings shows the switch, and with it off the result comes back plain. Run it with `CG_BIN`
 set to a built program too: the checker is the program starting itself with `__diagnostics-worker`.
 
+## Browser panel tabs and sign-ins
+
+`pass-browser-tabs.mjs` uses the panel as Shawn did on X: back on an older tab its page is drawn again and an
+address typed there shows (checked by the picture's colour), a popup closing goes back to the page that opened it,
+closing every tab leaves an empty one, a page is told the real screen in a window bigger than itself, and "Open in
+a window" sends the page to a plain Chrome window and "Bring it back now" brings it back still signed in. Part 5
+opens a real Chrome window for about three seconds.
+
 ## Background jobs
 
 `pass-jobs-tui.mjs` and `pass-jobs-web.mjs` have a scripted model start a real server process in the

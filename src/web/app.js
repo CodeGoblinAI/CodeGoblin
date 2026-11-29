@@ -4420,6 +4420,7 @@ const bp = {
   url: document.getElementById("bp-url"),
   dialog: document.getElementById("bp-dialog"),
   note: document.getElementById("bp-note"),
+  hint: document.getElementById("bp-hint"),
   socket: null,
   queued: [],
   choices: null,
@@ -4443,7 +4444,8 @@ function bpConnect(start) {
   if (bp.socket && bp.socket.readyState <= WebSocket.OPEN) { if (start) bpSend({ t: "start" }); return }
   const socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/browser/live")
   bp.socket = socket
-  socket.onopen = () => { bpResize(true); if (start) bpSend({ t: "start" }); for (const message of bp.queued.splice(0)) bpSend(message) }
+  // paced: a frame is sent once the last one is drawn - the newest, so the picture keeps up rather than queueing.
+  socket.onopen = () => { bpSend({ t: "paced" }); bpResize(true); if (start) bpSend({ t: "start" }); for (const message of bp.queued.splice(0)) bpSend(message) }
   socket.onmessage = (event) => {
     let message
     try { message = JSON.parse(event.data) } catch { return }
@@ -4456,6 +4458,8 @@ function bpConnect(start) {
         bpSnap()
       }
       bp.screen.src = "data:image/" + (message.type === "png" ? "png" : "jpeg") + ";base64," + message.data
+      const drawn = () => bpSend({ t: "drawn" })
+      bp.screen.decode().then(drawn, drawn)
     } else if (message.t === "state") { bp.state = message; bpRender() }
     else if (message.t === "copied") bpCopy(message.text)
     else if (message.t === "choices") bpShowChoices(message)
@@ -4480,9 +4484,16 @@ function bpHide() {
 }
 
 function bpRender() {
-  const { state, error, tabs, shown, url, dialog } = bp.state
+  const { state, error, tabs, shown, url, dialog, signIn } = bp.state
   bp.status.textContent = ""
-  if (state !== "on") {
+  if (state === "window") {
+    const line = document.createElement("div")
+    line.textContent = "The page is open in a Chrome window of its own, for signing in. Sign in there, then close that window: the page comes back here, signed in."
+    const back = Object.assign(document.createElement("button"), { type: "button", textContent: "Bring it back now" })
+    back.onclick = () => bpSend({ t: "bringBack" })
+    bp.status.append(line, back)
+    bp.screen.removeAttribute("src")
+  } else if (state !== "on") {
     const line = document.createElement("div")
     line.textContent = state === "starting" ? "Starting Chrome…" : state === "failed" ? "The browser stopped: " + (error || "it closed") : "The browser is closed."
     bp.status.appendChild(line)
@@ -4520,7 +4531,11 @@ function bpRender() {
     add.onclick = () => bpSend({ t: "newTab" })
     bp.tabs.appendChild(add)
   }
+  // No page on show (the last tab closed): no picture of the one that was.
+  if (state === "on" && !shown) bp.screen.removeAttribute("src")
   if (document.activeElement !== bp.url) bp.url.value = url && url !== "about:blank" ? url : ""
+  // Google refuses to sign in to a Chrome it can tell is driven; a window of its own is plain Chrome.
+  bp.hint.hidden = !(state === "on" && signIn)
   bp.dialog.hidden = !dialog
   bp.dialog.textContent = ""
   if (dialog) {
@@ -4547,7 +4562,8 @@ function bpViewSize() {
     for (let tries = 0; tries < 40 && Math.abs(size * ratio - Math.round(size * ratio)) > 0.01; tries++) size--
     return size
   }
-  return { width: whole(bp.view.clientWidth), height: whole(bp.view.clientHeight), ratio }
+  // The screen too, so a page is told the real one (a Chrome without a window says 800 x 600).
+  return { width: whole(bp.view.clientWidth), height: whole(bp.view.clientHeight), ratio, screenWidth: screen.width, screenHeight: screen.height }
 }
 function bpResize(now) {
   clearTimeout(bp.sizeTimer)
@@ -4772,6 +4788,8 @@ document.getElementById("bp-back").onclick = () => bpSend({ t: "back" })
 document.getElementById("bp-forward").onclick = () => bpSend({ t: "forward" })
 document.getElementById("bp-reload").onclick = () => bpSend({ t: "reload" })
 document.getElementById("bp-close").onclick = () => { bpSend({ t: "stop" }); bpHide() }
+document.getElementById("bp-window").onclick = () => bpSend({ t: "window" })
+document.getElementById("bp-hint-go").onclick = () => bpSend({ t: "window" })
 bp.toggle.onclick = () => (bp.panel.hidden ? bpOpen(true) : bpHide())
 
 // Drag the left edge to make it wider or narrower; the width is kept for next time.

@@ -158,8 +158,17 @@ const panel = new BrowserPanel(undefined, undefined, process.env.CODEGOBLIN_DOWN
 // A page that goes by itself where going would have been asked about - a file outside the project, a secret, a
 // browser page, this app's own page - is blanked (BrowserPanel.guard).
 panel.guard = (url) => browserAddressAsks(url, root)
+// Taken out to a window for a sign-in, it comes back by itself once that closes, and the model's browser tools with
+// it, as opening the panel connects them - unless another browser was chosen meanwhile (/browser on or mine).
+let backFromWindow = false
 panel.onState = (state) => {
-  if ((state === "off" || state === "failed") && browserMode(mcp) === "panel") void mcp.remove(BROWSER_SERVER).catch(() => {})
+  if ((state === "off" || state === "failed" || state === "window") && browserMode(mcp) === "panel") void mcp.remove(BROWSER_SERVER).catch(() => {})
+  if (state === "window") backFromWindow = true
+  else if (state === "failed") backFromWindow = false
+  else if (state === "on" && backFromWindow) {
+    backFromWindow = false
+    if (!browserMode(mcp)) void openPanel().catch(() => {})
+  }
 }
 
 /**
@@ -244,7 +253,8 @@ function withBrowserPanel(base: McpManager, off: string[] = []): McpManager {
         if (browserMode(mcp) !== "panel" || !/^browser: on/.test(said)) return "error: " + said
         return `The browser panel is open beside the conversation${url ? " on " + addressFor(url) : ""}, and the user can see and use it. ` +
           "Its tools (mcp__browser__*) are yours from your next step: take_snapshot reads the page, click and fill act on its elements. " +
-          "If a page asks the user to sign in or prove they are human, ask them to do it in the panel."
+          "If a page asks the user to sign in or prove they are human, ask them to do it in the panel. Google refuses " +
+          "to sign in there: for a Google sign-in, ask them to use the panel's \"Open in a window\" button (↗)."
       } catch (error) {
         return "error: the browser panel could not open: " + (error instanceof Error ? error.message : String(error))
       }
@@ -1667,9 +1677,10 @@ setAppPort(server.port)
 console.log(`CodeGoblin web -> http://localhost:${server.port}  (loopback only)`)
 
 // MCP servers started as child processes go when this server does.
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
+// SIGHUP: the console window closed (Windows gives a few seconds) - Chrome is closed properly then too, so a sign-in
+// made just before is kept (BrowserPanel.stop).
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(signal, () => {
-    panel.stop()
-    void Promise.all([mcp.close(),...[...codexLogins.values(), ...cursorLogins.values()].map((login) => login.cancel())]).finally(() => process.exit(0))
+    void Promise.all([panel.stop(), mcp.close(),...[...codexLogins.values(), ...cursorLogins.values()].map((login) => login.cancel())]).finally(() => process.exit(0))
   })
 }

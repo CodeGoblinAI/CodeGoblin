@@ -392,10 +392,12 @@
     <button type="button" class="icon" id="bp-forward" title="Forward" aria-label="Forward">&#8594;</button>
     <button type="button" class="icon" id="bp-reload" title="Reload" aria-label="Reload">&#8635;</button>
     <input id="bp-url" type="text" spellcheck="false" autocomplete="off" aria-label="Address" placeholder="Search or type an address" />
+    <button type="button" class="icon" id="bp-window" title="Open this page in a Chrome window of its own - for signing in with Google, and sites that refuse this panel. Close the window and it comes back here." aria-label="Open in a window">&#8599;</button>
     <button type="button" class="icon" id="bp-close" title="Close the browser (ends its Chrome)" aria-label="Close the browser">&#215;</button>
   </form>
   <div class="bp-view" id="bp-view" tabindex="0" aria-label="Page - click to use it">
     <img id="bp-screen" alt="" draggable="false" />
+    <div class="bp-hint" id="bp-hint" hidden><span>Google often refuses to sign in here, as it can tell this browser is driven.</span><button type="button" id="bp-hint-go">Sign in in a window</button></div>
     <div class="bp-status" id="bp-status"></div>
     <div class="bp-dialog" id="bp-dialog" hidden></div>
     <div class="bp-note" id="bp-note" role="status" hidden></div>
@@ -465,6 +467,9 @@
   .answer-link:hover { text-decoration-color: var(--goblin-bright); }
   .bp-status { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; padding: 20px; text-align: center; background: var(--bg); color: var(--muted); font-size: 13px; }
   .bp-status:empty { display: none; }
+  .bp-hint { position: absolute; z-index: 5; left: 0; right: 0; top: 0; display: flex; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap; padding: 7px 12px; background: var(--panel); color: var(--text); border-bottom: 1px solid var(--line-strong); font-size: 12.5px; }
+  .bp-hint[hidden] { display: none; }
+  .bp-hint button { padding: 4px 12px; border-radius: 7px; border: 1px solid var(--goblin); background: transparent; color: var(--goblin-bright); cursor: pointer; }
   .bp-status button { padding: 6px 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); cursor: pointer; }
   .bp-dialog { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); width: min(420px, 90%); padding: 14px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); box-shadow: 0 8px 30px #0008; font-size: 13px; }
   .bp-dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
