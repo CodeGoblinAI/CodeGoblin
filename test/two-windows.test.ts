@@ -59,3 +59,62 @@ test("one window saving again and again never makes a copy", async () => {
   }
   expect(only.id).toBe(id)
 })
+
+test("one window's own saves that overlap - a slow disk, a computer out of memory - never make a copy", async () => {
+  for (let round = 0; round < 25; round++) {
+    const id = await started()
+    const only = (await sessions.load(id))!
+    const last = { role: "assistant" as const, content: "part" }
+    only.messages.push({ role: "user", content: "go on" }, last)
+    const saves: Promise<{ copiedFrom?: string }>[] = []
+    for (let i = 0; i < 6; i++) {
+      saves.push(sessions.save(only))
+      last.content += " and more"
+      await Bun.sleep(i % 3)
+    }
+    saves.push(sessions.save(only))
+    expect((await Promise.all(saves)).every((each) => each.copiedFrom === undefined)).toBe(true)
+    expect(only.id).toBe(id)
+    // Every save asked for has what had been said when it was asked for.
+    expect(contents(await sessions.load(id)).at(-1)).toBe("part" + " and more".repeat(6))
+  }
+})
+
+test("renamed while an answer is being written: still itself, with the new name and the whole answer", async () => {
+  const id = await started()
+  const only = (await sessions.load(id))!
+  const last = { role: "assistant" as const, content: "half an" }
+  only.messages.push({ role: "user", content: "go on" }, last)
+  await sessions.save(only)
+  await sessions.rename(id, "Parser rewrite")
+  last.content += " answer, and the rest of it"
+  expect((await sessions.save(only)).copiedFrom).toBeUndefined()
+  const now = await sessions.load(id)
+  expect(now?.title).toBe("Parser rewrite")
+  expect(contents(now).at(-1)).toBe("half an answer, and the rest of it")
+})
+
+test("two windows that answered the same thing differently are still both kept", async () => {
+  const id = await started()
+  const a = (await sessions.load(id))!, b = (await sessions.load(id))!
+  a.messages.push({ role: "user", content: "x" }, { role: "assistant", content: "one answer" })
+  await sessions.save(a)
+  b.messages.push({ role: "user", content: "x" }, { role: "assistant", content: "another answer" })
+  expect((await sessions.save(b)).copiedFrom).toBe(id)
+})
+
+test("a save that fails does not stop the ones after it", async () => {
+  const id = await started()
+  const only = (await sessions.load(id))!
+  const circular = { role: "user" as const, content: "x" } as { role: "user"; content: string; self?: unknown }
+  circular.self = circular
+  only.messages.push(circular as never)
+  const failing = sessions.save(only).then(() => "saved", () => "failed")
+  const waiting = sessions.save(only).then(() => "saved", () => "failed")
+  expect(await failing).toBe("failed")
+  only.messages.pop()
+  await waiting
+  only.messages.push({ role: "user", content: "after" })
+  expect((await sessions.save(only)).copiedFrom).toBeUndefined()
+  expect(contents(await sessions.load(id)).at(-1)).toBe("after")
+})

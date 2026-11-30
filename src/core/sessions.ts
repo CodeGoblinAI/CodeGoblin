@@ -178,7 +178,33 @@ const stampOf = async (id: string): Promise<string | undefined> => {
 }
 const sameMessage = (a: Message, b: Message | undefined) => b !== undefined && JSON.stringify(a) === JSON.stringify(b)
 
+/** Theirs is the same message as ours, as it was earlier: an answer saved while it was still being written. */
+const earlier = (theirs: Message, ours: Message | undefined) =>
+  ours !== undefined && theirs.role === ours.role && typeof theirs.content === "string" && typeof ours.content === "string" && ours.content.startsWith(theirs.content) &&
+  sameMessage({ ...theirs, content: "" }, { ...ours, content: "" } as Message)
+
+/**
+ * Saves of one copy of a conversation, one after another. On a computer short of memory the disk is slow, and a save
+ * could start before the one before it had noted what it wrote: it took that for another window's work, and the
+ * conversation was split into two. Those that come meanwhile share the next save, which has everything.
+ */
+const saving = new WeakMap<Session, { now: Promise<unknown>; next?: Promise<{ copiedFrom?: string }> }>()
 export async function save(session: Session): Promise<{ copiedFrom?: string }> {
+  const busy = saving.get(session)
+  if (busy?.next) { await busy.next; return {} }
+  if (busy) return (busy.next = busy.now.catch(() => {}).then(() => start(session)))
+  return start(session)
+}
+function start(session: Session): Promise<{ copiedFrom?: string }> {
+  const now = saveNow(session)
+  const mine: { now: Promise<unknown>; next?: Promise<{ copiedFrom?: string }> } = { now }
+  saving.set(session, mine)
+  const done = () => { if (saving.get(session) === mine && !mine.next) saving.delete(session) }
+  now.then(done, done)
+  return now
+}
+
+async function saveNow(session: Session): Promise<{ copiedFrom?: string }> {
   await fs.mkdir(dir, { recursive: true })
   let copiedFrom: string | undefined
   const known = seenAt.get(session)
@@ -186,7 +212,7 @@ export async function save(session: Session): Promise<{ copiedFrom?: string }> {
   if (known !== undefined && stamp !== undefined && stamp !== known) {
     const theirs = await read(session.id)
     if (theirs) {
-      const behind = theirs.messages.length <= session.messages.length && theirs.messages.every((message, at) => sameMessage(message, session.messages[at]))
+      const behind = theirs.messages.length <= session.messages.length && theirs.messages.every((message, at) => sameMessage(message, session.messages[at]) || (at === theirs.messages.length - 1 && earlier(message, session.messages[at])))
       if (behind) {
         session.title = theirs.title
         if (theirs.pinned) session.pinned = true
