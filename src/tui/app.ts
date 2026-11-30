@@ -2791,6 +2791,10 @@ async function chooseInDialog() {
     if (row.value === "cancel") { cancelVoiceSetup(); closeDialog(); status = "stopping the download…"; render(); return }
     if (row.value === "record") { closeDialog(); await startListening(false); return }
     if (row.value === "hold") { settings = { ...settings, voiceHold: !settings.voiceHold }; void settingsStore.save(settings); if (settings.voiceHold) warmRecorder(); openVoiceSetup(); render(); return }
+    if (row.value === "words") { await openVoiceWords(); return }
+    if (row.value === "words-back") { openVoiceSetup(); render(); return }
+    if (row.value === "word-add") { closeDialog(); applyComposer({ text: "/voice add ", cursor: 11 }, true); status = "type the word as it should be written, then enter"; render(); return }
+    if (row.value?.startsWith("word:")) { await settingsStore.saveVocabulary({ remove: row.value.slice(5) }); await openVoiceWords(); return }
     if (row.value === "language") {
       settings = { ...settings, voiceLanguage: VOICE_LANGUAGES[(VOICE_LANGUAGES.indexOf(settings.voiceLanguage as (typeof VOICE_LANGUAGES)[number]) + 1) % VOICE_LANGUAGES.length]! }
       void settingsStore.save(settings); openVoiceSetup(); render(); return
@@ -4339,7 +4343,7 @@ async function finishListening() {
   render()
   try {
     // Tidied as the web app does: filler out, the conversation's names spelled as written (voice-cleanup.ts).
-    const text = tidyDictation(await transcribe(await mine.recording.stop(), settings.voiceLanguage), contextTerms(recentText(messages)))
+    const text = tidyDictation(await transcribe(await mine.recording.stop(), settings.voiceLanguage), contextTerms(recentText(messages)), (await settingsStore.load()).vocabulary)
     if (!text) status = "heard nothing - is the microphone on? " + (mine.hold ? "hold space, wait for the red dot, then speak" : "/voice tries again")
     else {
       const state = composerState()
@@ -4430,6 +4434,7 @@ function openVoiceSetup() {
     say("nothing you say is sent anywhere.")
     rows.push({ label: "Hold space to talk", hint: settings.voiceHold ? "on" : "off - /voice still records", value: "hold" })
     rows.push({ label: "Language", hint: settings.voiceLanguage === "auto" ? "auto - the model tells" : settings.voiceLanguage, value: "language" })
+    rows.push({ label: "Voice words", hint: "names and terms, spelled your way", value: "words" })
     rows.push({ label: "Record now", hint: "enter or space finishes, esc discards", value: "record" })
     say("Model: " + state.dir)
   } else if (state.preparing) {
@@ -4469,7 +4474,29 @@ function setUpVoice() {
   })
 }
 
-async function voiceCommand(argument: string) {
+/** Your own names and terms for dictation, as a list: choosing one takes it out. */
+async function openVoiceWords() {
+  const words = (await settingsStore.load()).vocabulary
+  dialog = Dialogs.open("voice", "Voice words", [
+    { label: "Add a word", hint: "a name or term, as it should be written", value: "word-add" },
+    ...words.map((word) => ({ label: word, hint: "enter removes it", value: "word:" + word })),
+    { label: "Back", value: "words-back" },
+  ], { size: "large", footer: "enter chooses · esc closes" })
+  render()
+}
+
+async function voiceCommand(given: string) {
+  const argument = given.toLowerCase()
+  if (argument === "words") { await openVoiceWords(); return }
+  const edit = given.match(/^(add|forget)\b\s*(.*)$/i)
+  if (edit) {
+    const adding = edit[1]!.toLowerCase() === "add"
+    const word = adding ? settingsStore.vocabularyWord(edit[2]) : edit[2]!.trim()
+    if (!word) { status = "/voice add Riemann hypothesis - at least three letters, at most three words"; return }
+    await settingsStore.saveVocabulary(adding ? { add: word } : { remove: word })
+    status = adding ? "voice input now spells it " + word : "removed " + word + " from your voice words"
+    return
+  }
   if (argument === "cancel") { status = cancelVoiceSetup() ? "stopping the download…" : "no voice download is running"; return }
   if (argument === "setup" || argument === "settings") { openVoiceSetup(); return }
   if (argument === "hold") {
@@ -4478,7 +4505,7 @@ async function voiceCommand(argument: string) {
     status = settings.voiceHold ? "hold space to talk: on" : "hold space to talk: off - /voice still records"
     return
   }
-  if (argument) { status = "/voice records · /voice setup · /voice hold · /voice cancel"; return }
+  if (argument) { status = "/voice records · /voice setup · /voice words · /voice add · /voice hold · /voice cancel"; return }
   if (voiceProblem()) { openVoiceSetup(); return }
   await startListening(false)
 }

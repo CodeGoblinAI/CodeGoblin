@@ -104,6 +104,7 @@ describe("settings", () => {
       recents: [],
       voiceHold: true,
       voiceLanguage: "auto",
+      vocabulary: [],
       approvalMode: "ask",
       planOpen: false,
     })

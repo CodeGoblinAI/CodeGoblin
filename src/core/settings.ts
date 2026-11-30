@@ -61,6 +61,8 @@ export type Settings = {
   voiceHold: boolean
   /** A language hint for voice input; "auto" lets the model tell. */
   voiceLanguage: string
+  /** Your own names and terms for voice input: one that was heard close to a word here is spelled as it is here. */
+  vocabulary: string[]
   /** The approval mode the app was last left in, so it opens the same way: ask, approve for me, or full access. */
   approvalMode: ApprovalMode
   /**
@@ -108,6 +110,7 @@ export const defaults = (): Settings => ({
   recents: [],
   voiceHold: true,
   voiceLanguage: "auto",
+  vocabulary: [],
   approvalMode: "ask",
   planOpen: false,
 })
@@ -133,6 +136,7 @@ export function normalise(raw: unknown): Settings {
     enterWhileWorking: value.enterWhileWorking === "now" ? "now" : base.enterWhileWorking,
     favourites: modelList(value.favourites),
     recents: modelList(value.recents),
+    vocabulary: wordList(value.vocabulary),
     voiceHold: typeof value.voiceHold === "boolean" ? value.voiceHold : base.voiceHold,
     approvalMode: isApprovalMode(value.approvalMode) ? value.approvalMode : base.approvalMode,
     planOpen: typeof value.planOpen === "boolean" ? value.planOpen : base.planOpen,
@@ -144,6 +148,24 @@ export function normalise(raw: unknown): Settings {
 function modelList(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []
   return [...new Set(raw.filter((id): id is string => typeof id === "string" && modelKey(id)))].slice(0, 50)
+}
+
+/** One word or short phrase of the vocabulary, or undefined when it cannot be one. */
+export function vocabularyWord(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined
+  const word = raw.replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim()
+  // Under three letters nothing can be matched safely; over three words is more than a match looks at.
+  return word.length <= 60 && word.split(" ").length <= 3 && word.replace(/[^A-Za-z0-9]/g, "").length >= 3 ? word : undefined
+}
+function wordList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  return raw.flatMap((each) => {
+    const word = vocabularyWord(each)
+    if (!word || seen.has(word.toLowerCase())) return []
+    seen.add(word.toLowerCase())
+    return [word]
+  }).slice(0, 300)
 }
 
 const modelKey = (id: string) => /^[A-Za-z0-9._:-]+\/[A-Za-z0-9._:/-]{1,160}$/.test(id)
@@ -178,7 +200,7 @@ export async function load(): Promise<Settings> {
  */
 export async function save(settings: Settings): Promise<void> {
   const disk = await load()
-  await write({ ...settings, favourites: disk.favourites, recents: disk.recents })
+  await write({ ...settings, favourites: disk.favourites, recents: disk.recents, vocabulary: disk.vocabulary })
 }
 
 /** Changes the favourite or recent models, read fresh and written straight back. */
@@ -187,6 +209,16 @@ export async function saveModelLists(lists: { favourites?: string[]; recents?: s
   const next = normalise({ ...disk, ...lists })
   await write(next)
   return next
+}
+
+/** Adds or removes a word of the vocabulary, read fresh and written straight back. A word added again takes the new spelling. */
+export async function saveVocabulary(change: { add?: string; remove?: string }): Promise<string[]> {
+  const disk = await load()
+  const gone = [change.add, change.remove].filter((w): w is string => Boolean(w)).map((w) => w.toLowerCase())
+  const kept = disk.vocabulary.filter((w) => !gone.includes(w.toLowerCase()))
+  const next = normalise({ ...disk, vocabulary: change.add ? [change.add, ...kept] : kept })
+  await write(next)
+  return next.vocabulary
 }
 
 async function write(settings: Settings): Promise<void> {

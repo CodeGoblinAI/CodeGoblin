@@ -11,6 +11,8 @@
  * edits are kept only where they can be explained, so it cannot put words in your mouth.
  */
 
+import { ORDINARY } from "./ordinary-words"
+
 export const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "")
 
 export function lev(a: string, b: string): number {
@@ -52,11 +54,14 @@ const forms = (term: string) => [...new Set([term, term.replace(/[.\-_/]/g, " ")
 
 /**
  * Words in `text` that sound like one of `terms` and are spelled close to it, put back as the term is written.
- * Longest spans first (a three-word mishearing of a one-word name), and a span never mixes in an everyday word.
+ * Longest spans first (a three-word mishearing of a one-word name), and a span never mixes in an everyday word. One
+ * word that is itself ordinary English stays as it is unless it IS the term ("ram" for "RAM"): it was said, not misheard.
  */
 export function respell(text: string, terms: string[]): string {
   if (!terms.length) return text
   const known = terms.flatMap((term) => forms(term).map((form) => ({ term, form, key: norm(form), first: sound(form)[0] ?? "" }))).filter((t) => t.key.length >= 3)
+  // Already written as one of the terms: left alone, or "Riemann" inside "Riemann hypothesis" would be doubled up.
+  const exact = new Set(terms)
   const tokens = text.split(/(\s+)/)
   const words = tokens.map((t, i) => ({ t, i })).filter((w) => w.t.trim())
   const used = new Set<number>()
@@ -71,12 +76,15 @@ export function respell(text: string, terms: string[]): string {
       const said = raw.slice(lead.length, raw.length - trail.length)
       const c = norm(said)
       if (c.length < 3) continue
+      if (exact.has(said)) { for (const w of span) used.add(w.i); continue }
       const first = sound(said)[0]
+      const ordinary = n === 1 && ORDINARY.has(said.toLowerCase())
       let best: { term: string; score: number } | undefined
       for (const t of known) {
         // Cheap test first: a name that starts with another sound, or is far longer or shorter, is not this word.
         if (t.first !== first && t.key[0] !== c[0]) continue
         if (Math.abs(t.key.length - c.length) > Math.max(t.key.length, c.length) / 2) continue
+        if (ordinary && c !== t.key) continue
         const score = 1 - lev(c, t.key) / Math.max(c.length, t.key.length)
         if ((score >= 0.8 || (score >= 0.5 && alike(said, t.form))) && (!best || score > best.score)) best = { term: t.term, score }
       }
@@ -131,10 +139,51 @@ export function dropFiller(text: string): string {
   return t ? t.charAt(0).toUpperCase() + t.slice(1) : t
 }
 
-/** What the speech model heard, tidied: filler out, the conversation's names spelled as written there, one spelling per name. */
-export function tidyDictation(heard: string, terms: string[] = []): string {
-  const named = respell(heard, terms)
-  return dropFiller(sameName(named, terms))
+/** Acronyms of this trade, and nothing that is also a word. The speech model writes them as it pleases. */
+const ACRONYMS = new Map(("CPU GPU API JSON HTML CSS HTTP HTTPS URL USB SSD SQL PDF LLM VRAM CUDA DNS SSH TTS STT MCP YAML XML CSV PNG NPM UX UI PR " +
+  "CPUs GPUs APIs URLs LLMs PDFs PRs").split(" ").map((a) => [a.toLowerCase(), a]))
+export const acronyms = (text: string) => text
+  // Not inside a path, a file name, an address or a longer identifier ("api.ts", "/api", "my-api").
+  .replace(/(?<![\w./\\@#-])[A-Za-z]{2,5}(?![\w/\\@-]|\.\w)/g, (word) => ACRONYMS.get(word.toLowerCase()) ?? word)
+  // "ram" is also a verb and a sheep: memory only after or before a word that says so.
+  .replace(/\b((?:of|more|less|much|enough|free) )ram\b/gi, "$1RAM")
+  .replace(/\bram(?= (?:usage|use|sticks?)\b)/gi, "RAM")
+
+/** The comma after an opening word, where the next word leaves no other reading ("However the", never "However you"). */
+export const openingCommas = (text: string) => text
+  .replace(/(^|[.?!]\s+)(However|Therefore|Meanwhile|Otherwise|Unfortunately|Fortunately|Anyways?|By the way|For example|In other words|As a result) (?=(?:the|it|it's|this|there|there's)\b)/g, "$1$2, ")
+
+/** Words a sentence ends on rarely enough that a pause after one was only a pause. */
+const DANGLING = /(?:^|\s)(?:a|an|the|and|or|but|my|your|our|their|his|if|because|than|of|to|from|with|for|into|can|could|should|would|will|be|is|are|was|were|very|really)[.]$/i
+/**
+ * Stretches heard between pauses, put together. The speech model ends each with a full stop, so a pause for thought
+ * read as an end ("can be. Easily used"); where the words say the sentence goes on, the stop goes and so does the
+ * capital it caused - on an ordinary word, never on a name.
+ */
+export function joinStretches(parts: string[]): string {
+  let out = ""
+  for (const part of parts.map((p) => p.trim()).filter(Boolean)) {
+    if (out && DANGLING.test(out)) {
+      const first = part.match(/^[A-Z][a-z']*/)?.[0] ?? ""
+      const plain = first && first !== "I" && !first.startsWith("I'") && (ORDINARY.has(first.toLowerCase()) || COMMON.has(first.toLowerCase()) || /ly$/.test(first))
+      out = out.slice(0, -1) + " " + (plain ? part[0]!.toLowerCase() + part.slice(1) : part)
+    } else out += (out ? " " : "") + part
+  }
+  return out
+}
+
+/**
+ * What the speech model heard, tidied: filler out, names spelled as your own words (`own`) write them and then as the
+ * conversation does, one spelling per name, acronyms in capitals, and the commas there is no doubt about.
+ */
+export function tidyDictation(heard: string, terms: string[] = [], own: string[] = []): string {
+  // Your words win over the conversation's: one of those that sounds like yours is not let near it.
+  const all = [...own, ...terms.filter((t) => !own.some((o) => alike(o, t)))]
+  const named = respell(respell(heard, own), all)
+  const tidied = openingCommas(acronyms(dropFiller(sameName(named, all))))
+  // An acronym you wrote another way stays your way.
+  const yours = own.filter((o) => ACRONYMS.has(o.toLowerCase()))
+  return yours.length ? respell(tidied, yours) : tidied
 }
 
 // ---------------------------------------------------------------- the guard

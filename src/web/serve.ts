@@ -76,7 +76,7 @@ import { isDirectory, recentProjects, rememberProject, sameFolder } from "../cor
 import { createWorktree, currentBranch, listWorktrees, localBranches, removeWorktree, repoRoot, switchBranch } from "../core/worktrees"
 import { markRecent, pickerRows, toggleFavourite } from "../core/favourites"
 import * as voice from "../core/voice"
-import { contextTerms, recentText, tidyDictation } from "../core/voice-cleanup"
+import { contextTerms, joinStretches, recentText, tidyDictation } from "../core/voice-cleanup"
 import * as jobs from "../core/jobs"
 import { redactSecrets } from "../core/tools"
 import { storedSecrets } from "../core/auth"
@@ -907,7 +907,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
   // Preferences live on the server so the TUI and the browser agree about
   // which theme is current rather than each remembering its own.
   if (url.pathname === "/api/settings" && request.method === "POST") {
-    const body = (await request.json()) as { theme?: unknown; thinking?: unknown; effort?: unknown; model?: string; appearance?: unknown; pasteSummary?: unknown; animations?: unknown; diffWrap?: unknown; enterWhileWorking?: unknown; approvalMode?: unknown; planOpen?: unknown; modelMemory?: unknown; diagnostics?: unknown }
+    const body = (await request.json()) as { theme?: unknown; thinking?: unknown; effort?: unknown; model?: string; appearance?: unknown; pasteSummary?: unknown; animations?: unknown; diffWrap?: unknown; enterWhileWorking?: unknown; approvalMode?: unknown; planOpen?: unknown; modelMemory?: unknown; diagnostics?: unknown; voiceHold?: unknown }
     const current = await settingsStore.load()
     if (body.approvalMode !== undefined && !settingsStore.isApprovalMode(body.approvalMode)) return json({ message: "Unknown approval mode" }, 400)
     if (body.effort !== undefined && (!settingsStore.isEffort(body.effort) || !exactSelection(body.model || ""))) return json({ message: "Select a valid model and effort level" }, 400)
@@ -930,6 +930,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
       enterWhileWorking: (body.enterWhileWorking ?? current.enterWhileWorking) as typeof current.enterWhileWorking,
       approvalMode: body.approvalMode ?? current.approvalMode,
       planOpen: body.planOpen ?? current.planOpen,
+      voiceHold: body.voiceHold ?? current.voiceHold,
     }
     const next = body.effort !== undefined
       ? settingsStore.withModelEffort(settingsStore.normalise(changed), body.model!, body.effort)
@@ -1058,6 +1059,15 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     const settings = await settingsStore.load()
     return json({ ...voice.voiceState(), needs: voice.VOICE_NEEDS, problem: voice.voiceState().problem ?? null, language: settings.voiceLanguage, languages: voice.VOICE_LANGUAGES })
   }
+  // Your own names and terms, which dictation is spelled with: listed, one added, one removed.
+  if (url.pathname === "/api/voice/words" && request.method === "GET") return json({ words: (await settingsStore.load()).vocabulary })
+  if (url.pathname === "/api/voice/words" && request.method === "POST") {
+    const body = (await request.json().catch(() => ({}))) as { add?: unknown; remove?: unknown }
+    if (typeof body.remove === "string") return json({ words: await settingsStore.saveVocabulary({ remove: body.remove }) })
+    const add = settingsStore.vocabularyWord(body.add)
+    if (!add) return json({ message: "A word or short phrase: at least three letters, at most three words." }, 400)
+    return json({ words: await settingsStore.saveVocabulary({ add }) })
+  }
   if (url.pathname === "/api/voice/prepare" && request.method === "POST") {
     if (!voice.voiceRuntime()) return json({ message: voice.voiceProblem() }, 400)
     if (!voice.voiceState().preparing && !voice.voiceState().ready) void voice.prepareVoice().catch(() => {})
@@ -1084,12 +1094,14 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
   // The page's last step with a recording: the words it heard, put together from the stretches between your pauses,
   // tidied with the conversation's own words and the project's file names (voice-cleanup.ts). Text in, text out.
   if (url.pathname === "/api/voice/tidy" && request.method === "POST") {
-    const body = (await request.json().catch(() => ({}))) as { heard?: unknown; session?: unknown }
-    const heard = typeof body.heard === "string" ? body.heard.slice(0, 20_000) : ""
+    const body = (await request.json().catch(() => ({}))) as { heard?: unknown; parts?: unknown; session?: unknown }
+    // Stretch by stretch, so a pause for thought is not taken for the end of a sentence.
+    const parts = Array.isArray(body.parts) ? body.parts.filter((p): p is string => typeof p === "string").slice(0, 2000) : undefined
+    const heard = (parts ? joinStretches(parts) : typeof body.heard === "string" ? body.heard : "").slice(0, 20_000)
     if (!heard.trim()) return json({ text: "" })
     const session = typeof body.session === "string" && body.session ? await sessions.load(body.session).catch(() => undefined) : undefined
     const terms = contextTerms(recentText(session?.messages ?? []), await projectFiles().catch(() => []))
-    return json({ text: tidyDictation(heard, terms) })
+    return json({ text: tidyDictation(heard, terms, (await settingsStore.load()).vocabulary) })
   }
 
   // What is remembered for this project, as a list the Settings page can draw and forget from.

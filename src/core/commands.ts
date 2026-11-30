@@ -82,7 +82,7 @@ export const COMMANDS = [
   { name: "/search", description: "search this conversation - your messages and the answers: /search <words>" },
   { name: "/fold", description: "fold every answer to its first lines, or unfold them" },
   { name: "/timestamps", description: "show or hide when each message was written" },
-  { name: "/voice", description: "speak instead of typing: /voice records (or hold space); /voice setup, hold, cancel" },
+  { name: "/voice", description: "speak instead of typing: /voice records (or hold space); /voice setup, hold, words, add, cancel" },
   { name: "/jobs", description: "commands left running in the background (a dev server, a watcher): see their output, stop them" },
   { name: "/editor", description: "write the prompt in your editor ($VISUAL / $EDITOR, else Notepad) - ctrl+x e" },
   { name: "/resume", description: "reopen a saved conversation" },
@@ -282,7 +282,8 @@ export function runCommand(text: string): CommandResult {
     case "/jobs":
       return { kind: "jobs" }
     case "/voice":
-      return { kind: "voice", argument: argument.trim().toLowerCase() }
+      // A word to add keeps its capitals; anything else is a fixed word.
+      return { kind: "voice", argument: /^(add|forget)\b/i.test(argument.trim()) ? argument.trim() : argument.trim().toLowerCase() }
     case "/terminal":
       return { kind: "message", text: "/terminal is the browser's built-in shell; here, ! runs a command (!git status), or use another terminal tab" }
     case "/status":

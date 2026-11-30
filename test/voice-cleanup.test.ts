@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { contextTerms, dropFiller, guard, respell, tidyDictation } from "../src/core/voice-cleanup"
+import { contextTerms, dropFiller, guard, joinStretches, respell, tidyDictation } from "../src/core/voice-cleanup"
 
 describe("dictation tidying", () => {
   test("a name from the conversation is spelled as written there, when it sounds like what was heard", () => {
@@ -46,5 +46,37 @@ describe("the guard: a model's edits are kept only where they can be explained",
   })
   test("a sound-alike fix, or one of the conversation's words, is kept", () => {
     expect(guard("Render the shot with seed ants.", "Render the shot with Seedance.", ["Seedance"])).toBe("Render the shot with Seedance.")
+  })
+})
+
+describe("your own words, and the mechanics no model is needed for", () => {
+  const own = ["Riemann", "Riemann hypothesis"]
+  test("a name you added is spelled your way however it was misheard, and a phrase reaches further than the name", () => {
+    expect(tidyDictation("Anyways, Riman hypothesis. The Reiman zeta function.", [], own)).toBe("Anyways, Riemann hypothesis. The Riemann zeta function.")
+    expect(tidyDictation("Presumably, the ran hypothesis can be used.", [], own)).toBe("Presumably, the Riemann hypothesis can be used.")
+    expect(tidyDictation("The Riemann hypothesis and Riemann.", [], own)).toBe("The Riemann hypothesis and Riemann.")
+  })
+  test("an ordinary word that sounds like one of yours, or like the conversation's, is left alone", () => {
+    for (const said of ["Please remain here.", "It ran fine.", "The Roman empire."]) {
+      expect(tidyDictation(said, [], own)).toBe(said)
+      expect(tidyDictation(said, ["Riemann"])).toBe(said)
+    }
+  })
+  test("your words win over the conversation's", () => {
+    expect(tidyDictation("The Riman sum.", ["Rieman"], ["Riemann"])).toBe("The Riemann sum.")
+    expect(tidyDictation("The json file.", [], ["Json"])).toBe("The Json file.")
+  })
+  test("acronyms are capitals, never inside a path or a file name, and a sheep is a sheep", () => {
+    expect(tidyDictation("It was hogging a bunch of ram, and the gpu and cpu too.")).toBe("It was hogging a bunch of RAM, and the GPU and CPU too.")
+    for (const said of ["Open src/api/index.ts and api.ts.", "Ram it into the wall.", "Use my-api here."]) expect(tidyDictation(said)).toBe(said)
+  })
+  test("a comma after an opening word, only where there is no other reading", () => {
+    expect(tidyDictation("However the test failed.")).toBe("However, the test failed.")
+    for (const said of ["However you do it, test it.", "Before it was released, we tested it."]) expect(tidyDictation(said)).toBe(said)
+  })
+  test("a pause for thought is not the end of a sentence; a real end is", () => {
+    expect(joinStretches(["The hypothesis can be.", "Easily used."])).toBe("The hypothesis can be easily used.")
+    expect(joinStretches(["Talk to.", "Shawn about it."])).toBe("Talk to Shawn about it.")
+    expect(joinStretches(["It works.", "Ship it.", ""])).toBe("It works. Ship it.")
   })
 })

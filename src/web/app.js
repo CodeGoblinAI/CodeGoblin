@@ -1754,6 +1754,9 @@ function makeDialog(title) {
   return modal
 }
 
+/** Changes your voice words; resolves to { words } or { message }. */
+const voiceWords = (body) => fetch("/api/voice/words", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json()).catch(() => null)
+
 /**
  * Settings: sections down the left, and on the right each setting as a name,
  * a line saying what it does, and its control. A bare list of dropdowns made
@@ -1809,7 +1812,7 @@ function openSettingsDialog(startSection = "General") {
 
   // Which model's settings each generation section is showing, and what is remembered (loaded once open).
   const shownModel = {}
-  let memories
+  let memories, vocabulary
   const rebuild = () => { if (modal.open) { build(); paint() } }
   const saveMediaFor = async (model, option, value) => {
     const result = await fetch("/api/media-settings", {
@@ -1826,6 +1829,8 @@ function openSettingsDialog(startSection = "General") {
     return result
   }
   void fetch("/api/memory").then((r) => r.json()).catch(() => null).then((listed) => { memories = (listed && listed.entries) || []; rebuild() })
+
+  void fetch("/api/voice/words").then((r) => r.json()).catch(() => null).then((listed) => { vocabulary = (listed && listed.words) || []; rebuild() })
 
   const build = () => {
   entries.length = 0
@@ -1885,6 +1890,28 @@ function openSettingsDialog(startSection = "General") {
       choice(section, option.label, option.about || "", pool.map((entry) => [entry.id, entry.label]), (paletteData.media || {})[model.value + ":" + option.id] || "default", (value) => saveMediaFor(model.value, option.id, value))
     }
     if (!options.length) row(section, "Nothing to change", "This model's request has no settings.", el("span"))
+  }
+
+  // Voice: your own names and terms, spelled your way whenever something close to one is heard.
+  {
+    const field = el("input")
+    field.type = "text"; field.maxLength = 60; field.placeholder = "e.g. Riemann hypothesis"; field.setAttribute("aria-label", "A word for voice input")
+    const change = async (body) => {
+      const result = await voiceWords(body)
+      if (result?.words) { vocabulary = result.words; rebuild(); if (body.add) modal.querySelector('[aria-label="A word for voice input"]')?.focus() }
+      else note(result?.message || "could not save that")
+    }
+    field.onkeydown = (event) => { if (event.key === "Enter" && field.value.trim()) { event.preventDefault(); void change({ add: field.value.trim() }) } }
+    row("Voice", "Add a word", "A name or term voice input gets wrong, as it should be written. Type it; nothing to pronounce. A whole phrase (Riemann hypothesis) catches more than the name alone. Enter saves it.", field)
+    if (!vocabulary) row("Voice", "Loading…", "", el("span"))
+    else if (!vocabulary.length) row("Voice", "No words yet", "/voice add ... does the same from the prompt.", el("span"))
+    for (const word of vocabulary || []) {
+      const gone = el("button", "", "Remove")
+      gone.type = "button"
+      gone.setAttribute("aria-label", "Remove " + word)
+      gone.onclick = () => { gone.disabled = true; void change({ remove: word }) }
+      row("Voice", word, "", gone, true)
+    }
   }
 
   // Memory: what the goblin is told at the start of every turn in this project.
@@ -2730,7 +2757,13 @@ async function runCommand(text) {
   if (name === "/voice") {
     // /voice records (or opens setup when the model is not here yet); /voice setup, hold, cancel match the terminal.
     const verb = argument.toLowerCase()
-    if (verb === "setup" || verb === "settings") {
+    if (verb === "words") openSettingsDialog("Voice")
+    else if (/^(add|forget)\b/.test(verb)) {
+      const word = argument.replace(/^\S+\s*/, "").trim()
+      const adding = verb.startsWith("add")
+      const result = word ? await voiceWords(adding ? { add: word } : { remove: word }) : null
+      note(!word ? "/voice add Riemann hypothesis - or Settings, Voice" : result?.words ? (adding ? "Voice input now spells it " + word + "." : "Removed " + word + " from your voice words.") : result?.message || "could not save that")
+    } else if (verb === "setup" || verb === "settings") {
       void fetch("/api/voice").then((r) => r.json()).then(openVoiceSetup).catch(() => note("voice input is not available right now"))
     } else if (verb === "cancel") {
       if (voiceRec) cancelVoice()
@@ -5391,7 +5424,7 @@ async function finishVoice() {
       return
     }
     // Tidied with the conversation's own words and the project's file names (voice-cleanup.ts on the server).
-    const result = await fetch("/api/voice/tidy", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ heard, session: sessionId || "" }) })
+    const result = await fetch("/api/voice/tidy", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ heard, parts: [...live.parts, live.tail], session: sessionId || "" }) })
       .then((r) => r.json()).catch(() => ({ text: heard }))
     const tidied = typeof result.text === "string" && result.text ? result.text : heard
     settleSpoken(live, heard, tidied)
