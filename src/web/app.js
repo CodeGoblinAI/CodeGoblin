@@ -3636,6 +3636,10 @@ async function submit() {
 // Send turns into Stop while an answer runs, so the second click of a double click on Send stopped the answer
 // the first had just asked for. A click that soon after sending is the same press, not a Stop.
 sendBtn.onclick = (event) => {
+  // While recording, the box holds words still being heard: Send finishes the recording, as Enter does, rather than
+  // sending half a sentence while the rest keeps arriving. (While the final words are on their way it waits.)
+  if (voiceRec) return void finishVoice()
+  if (voiceBusy) return
   if (!busy) return void submit()
   if (input.value.trim() || attachments.length) return void steerNow()
   // The second click of a double click on Send - or on Send now, after which the box is empty and this is Stop
@@ -5121,7 +5125,7 @@ if (bpStore("cg-browser-open") === "true") bpOpen(true)
 // model on this computer. Nothing is sent to a provider.
 const micBtn = document.getElementById("mic")
 const micTime = document.getElementById("mic-time")
-let voiceRec = null // { stream, recorder, chunks, startedAt, ticker, hold }
+let voiceRec = null // { stream, startedAt, hold, live, pcm, length, levels, capture, meter, ticker } (openVoice)
 let voiceBusy = false
 
 function voiceHint(text) {
@@ -5129,19 +5133,8 @@ function voiceHint(text) {
   if (hint) hint.textContent = text
 }
 
-/** The recording as 16 kHz mono 16-bit WAV, which is what the speech model reads. */
-async function toWav(blob) {
-  const Ctx = window.AudioContext || window.webkitAudioContext
-  const ctx = new Ctx()
-  let decoded
-  try { decoded = await ctx.decodeAudioData(await blob.arrayBuffer()) } finally { void ctx.close() }
-  const length = Math.max(1, Math.ceil(decoded.duration * 16000))
-  const offline = new OfflineAudioContext(1, length, 16000)
-  const source = offline.createBufferSource()
-  source.buffer = decoded
-  source.connect(offline.destination)
-  source.start()
-  const samples = (await offline.startRendering()).getChannelData(0)
+/** `samples` (16 kHz, -1 to 1) as 16-bit mono WAV, which is what the speech model reads. */
+function wavOf(samples) {
   const out = new DataView(new ArrayBuffer(44 + samples.length * 2))
   const put = (at, text) => { for (let i = 0; i < text.length; i++) out.setUint8(at + i, text.charCodeAt(i)) }
   put(0, "RIFF"); out.setUint32(4, 36 + samples.length * 2, true); put(8, "WAVE"); put(12, "fmt ")
@@ -5149,6 +5142,79 @@ async function toWav(blob) {
   out.setUint32(28, 32000, true); out.setUint16(32, 2, true); out.setUint16(34, 16, true); put(36, "data"); out.setUint32(40, samples.length * 2, true)
   for (let i = 0; i < samples.length; i++) out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, samples[i])) * 32767, true)
   return out.buffer
+}
+
+/**
+ * The microphone, kept as 16 kHz samples as it arrives, with how loud each 20 ms of it was. (It was recorded as
+ * compressed audio and decoded whole for every look, which grew with every second spoken.)
+ */
+function startCapture(stream, rec) {
+  const Ctx = window.AudioContext || window.webkitAudioContext
+  const ctx = new Ctx()
+  const source = ctx.createMediaStreamSource(stream)
+  const tap = ctx.createScriptProcessor(4096, 1, 1)
+  const mute = ctx.createGain()
+  mute.gain.value = 0
+  source.connect(tap); tap.connect(mute); mute.connect(ctx.destination)
+  const ratio = ctx.sampleRate / 16000
+  let rest = new Float32Array(0)
+  tap.onaudioprocess = (event) => {
+    const fresh = event.inputBuffer.getChannelData(0)
+    const all = new Float32Array(rest.length + fresh.length)
+    all.set(rest); all.set(fresh, rest.length)
+    // Down to 16 kHz by averaging each output sample's span of input (a plain pick would alias).
+    const count = Math.floor(all.length / ratio)
+    if (rec.length + count > rec.pcm.length) { const grown = new Float32Array(Math.max(rec.pcm.length * 2, rec.length + count)); grown.set(rec.pcm.subarray(0, rec.length)); rec.pcm = grown }
+    for (let k = 0; k < count; k++) {
+      const a = Math.floor(k * ratio), b = Math.max(a + 1, Math.floor((k + 1) * ratio))
+      let sum = 0
+      for (let i = a; i < b; i++) sum += all[i]
+      rec.pcm[rec.length + k] = sum / (b - a)
+    }
+    rest = all.slice(Math.floor(count * ratio))
+    rec.length += count
+    while (rec.levels.length * 320 + 320 <= rec.length) {
+      const at = rec.levels.length * 320
+      let sum = 0
+      for (let i = at; i < at + 320; i++) sum += rec.pcm[i] * rec.pcm[i]
+      rec.levels.push(Math.sqrt(sum / 320))
+    }
+  }
+  rec.capture = { ctx, source, tap }
+}
+function stopCapture(rec) {
+  if (!rec?.capture) return
+  rec.capture.tap.onaudioprocess = null
+  try { rec.capture.source.disconnect() } catch {}
+  void rec.capture.ctx.close().catch(() => {})
+  rec.capture = null
+}
+
+/**
+ * Where the speech pauses after sample `from`: the rule of pauseSplits in voice-cleanup.ts, kept alike. A stretch ends
+ * at 0.4 s quieter than the room's own noise (the quietest fifth of everything heard so far); one with no pause is cut
+ * at its quietest moment after 20 s, so the open tail never grows without end.
+ */
+function liveCuts(rec, from) {
+  const { levels } = rec
+  if (levels.length < 50) return []
+  const floor = [...levels].sort((a, b) => a - b)[Math.floor(levels.length * 0.2)]
+  const quiet = Math.max(0.004, floor * 2.5)
+  const cuts = []
+  let start = Math.floor(from / 320), run = 0, voiced = 0
+  for (let f = start; f < levels.length; f++) {
+    if (levels[f] < quiet) run++
+    else { run = 0; voiced++ }
+    if (run >= 20 && voiced > 10 && f - start >= 50) {
+      const cut = f - Math.floor(run / 2)
+      cuts.push(cut * 320); start = cut; run = 0; voiced = 0
+    } else if (f - start >= 1000) {
+      let best = start + 50
+      for (let g = best; g <= f; g++) if (levels[g] < levels[best]) best = g
+      cuts.push(best * 320); start = best; run = 0; voiced = 0
+    }
+  }
+  return cuts
 }
 
 /**
@@ -5182,7 +5248,7 @@ function stopVoiceMeter(meter) {
 }
 
 function endVoiceUi() {
-  if (voiceRec) { clearInterval(voiceRec.ticker); clearTimeout(voiceRec.live.timer); stopVoiceMeter(voiceRec.meter); voiceRec.stream.getTracks().forEach((track) => track.stop()) }
+  if (voiceRec) { clearInterval(voiceRec.ticker); clearTimeout(voiceRec.live.timer); stopCapture(voiceRec); stopVoiceMeter(voiceRec.meter); voiceRec.stream.getTracks().forEach((track) => track.stop()) }
   voiceRec = null
   input.readOnly = false
   input.classList.remove("dictating")
@@ -5204,22 +5270,20 @@ async function openVoice(hold) {
   const state = await fetch("/api/voice").then((r) => r.json()).catch(() => null)
   if (!state) { voiceHint("voice input is not available right now"); return }
   if (!state.ready) { openVoiceSetup(state); return }
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { voiceHint("this browser cannot record audio"); return }
+  if (!navigator.mediaDevices?.getUserMedia || !(window.AudioContext || window.webkitAudioContext)) { voiceHint("this browser cannot record audio"); return }
   let stream
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }) }
   catch { voiceHint("the microphone is blocked - allow it for this page, then try again"); return }
-  const recorder = new MediaRecorder(stream)
-  const chunks = []
-  recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data) }
   const startedAt = Date.now()
-  // Where the words go: at the caret, after a space if needed. While you talk they are written there as heard, and
-  // replaced each time more is heard (the box is read-only meanwhile, so nothing typed shifts them).
+  // Where the words go: at the caret, after a space if needed. While you talk they are written there as heard (the
+  // box is read-only meanwhile, so nothing typed shifts them). parts: the stretches before a pause, heard for good;
+  // tail: the open stretch, heard again each look; closed: where the open stretch starts.
   const at = input.selectionStart ?? input.value.length
   const before = input.value.slice(0, at)
-  const live = { start: at, length: 0, lead: before && !/\s$/.test(before) ? " " : "", timer: 0, asking: false }
-  voiceRec = { stream, recorder, chunks, startedAt, hold, live, ticker: setInterval(() => { micTime.textContent = Math.floor((Date.now() - startedAt) / 1000) + "s" }, 250) }
-  // A slice a second, so what has been said so far can be turned into text while you are still talking.
-  recorder.start(1000)
+  const live = { start: at, length: 0, lead: before && !/\s$/.test(before) ? " " : "", timer: 0, step: null, parts: [], tail: "", closed: 0, problem: "" }
+  voiceRec = { stream, startedAt, hold, live, pcm: new Float32Array(16000 * 30), length: 0, levels: [], capture: null,
+    ticker: setInterval(() => { micTime.textContent = Math.floor((Date.now() - startedAt) / 1000) + "s" }, 250) }
+  try { startCapture(stream, voiceRec) } catch { stream.getTracks().forEach((track) => track.stop()); voiceRec = null; voiceHint("this browser cannot record audio"); return }
   input.readOnly = true
   input.classList.add("dictating")
   scheduleLiveText(voiceRec)
@@ -5238,38 +5302,57 @@ function showLiveText(rec, text) {
   live.length = piece.length
   updateSendButton()
 }
+const liveWords = (live) => [...live.parts, live.tail].filter(Boolean).join(" ")
+
+/** A stretch of the recording turned into text ("" if nothing was heard; a problem is kept to say at the end). */
+async function hear(rec, from, to) {
+  try {
+    const result = await fetch("/api/voice/transcribe", { method: "POST", headers: { "content-type": "audio/wav" }, body: wavOf(rec.pcm.subarray(from, to)) }).then((r) => r.json())
+    if (result.message) rec.live.problem = result.message
+    return typeof result.text === "string" ? result.text.trim() : ""
+  } catch { return "" }
+}
+
 /**
- * Live text, as Gemini does it: every second or so what has been said so far is turned into text and shown, so the
- * words keep up with you and stopping only waits for the last few. Each pass costs a fraction of the speech so far
- * (about 0.05 s per second of it), and passes never overlap; a long dictation is looked at less often.
+ * One look, as Gemini does it while you talk: each stretch that has ended in a pause is turned into text once and
+ * kept, then the open tail is turned into text again and everything is shown. A look costs about the same however long
+ * you have been talking (test/voice-eval/live-bench.ts: a steady ~0.4 of one core, against two cores and climbing
+ * when the whole recording was redone each time), and stopping waits only for the tail. Looks never overlap.
  */
+function liveStep(rec, last = false) {
+  const { live } = rec
+  const run = async () => {
+    for (const cut of liveCuts(rec, live.closed)) {
+      if (cut <= live.closed) continue
+      const words = await hear(rec, live.closed, cut)
+      live.parts.push(words); live.closed = cut; live.tail = ""
+    }
+    const end = rec.length
+    if (end - live.closed > 16000 * (last ? 0.1 : 0.3)) live.tail = await hear(rec, live.closed, end)
+    if (!last && voiceRec === rec) showLiveText(rec, liveWords(live))
+  }
+  live.step = (live.step ?? Promise.resolve()).then(run, run)
+  return live.step
+}
 function scheduleLiveText(rec, wait = 1100) {
   rec.live.timer = setTimeout(async () => {
     if (voiceRec !== rec || voiceBusy) return
-    if (!rec.chunks.length) return scheduleLiveText(rec)
-    const begun = performance.now()
-    try {
-      const wav = await toWav(new Blob(rec.chunks, { type: rec.recorder.mimeType || "audio/webm" }))
-      const result = await fetch("/api/voice/transcribe", { method: "POST", headers: { "content-type": "audio/wav" }, body: wav }).then((r) => r.json())
-      if (voiceRec === rec && !voiceBusy && typeof result.text === "string") showLiveText(rec, result.text)
-    } catch {}
-    if (voiceRec === rec && !voiceBusy) scheduleLiveText(rec, Math.max(1100, (performance.now() - begun) * 2))
+    await liveStep(rec)
+    if (voiceRec === rec && !voiceBusy) scheduleLiveText(rec)
   }, wait)
 }
 
 function cancelVoice() {
   if (!voiceRec) return
-  const { recorder } = voiceRec
-  recorder.onstop = null
-  try { recorder.stop() } catch {}
+  stopCapture(voiceRec)
   showLiveText(voiceRec, "")
   endVoiceUi()
   voiceHint("recording discarded")
 }
 
 /**
- * Puts the final words where the live ones were, as an edit the box can undo: the words as heard go in first, then the tidied
- * ones over them, so Ctrl+Z gives back exactly what was heard (and once more, the box as it was before).
+ * Puts the final words where the live ones were, as an edit the box can undo: the words as heard go in first, then
+ * the tidied ones over them, so Ctrl+Z gives back exactly what was heard (and once more, the box as it was before).
  */
 function settleSpoken(live, heard, tidied) {
   input.readOnly = false
@@ -5288,30 +5371,33 @@ function settleSpoken(live, heard, tidied) {
 
 async function finishVoice() {
   if (!voiceRec || voiceBusy) return
-  const { recorder, chunks, live } = voiceRec
+  const rec = voiceRec
+  const { live } = rec
   voiceBusy = true
   micBtn.classList.add("busy")
-  const stopped = new Promise((resolve) => { recorder.onstop = resolve })
-  try { recorder.stop() } catch {}
-  await stopped
+  stopCapture(rec)
   endVoiceUi()
   // Still locked until the final words are in: typed meanwhile, they would be written over.
   input.readOnly = true
   input.classList.add("dictating")
   voiceHint("turning speech into text…")
   try {
-    const wav = await toWav(new Blob(chunks, { type: recorder.mimeType || "audio/webm" }))
-    const query = "?final=1" + (sessionId ? "&session=" + encodeURIComponent(sessionId) : "")
-    const result = await fetch("/api/voice/transcribe" + query, { method: "POST", headers: { "content-type": "audio/wav" }, body: wav }).then((r) => r.json())
-    if (result.message || !result.text) {
+    // The last look: stretches ended since the one before, then the tail to the very end.
+    await liveStep(rec, true)
+    const heard = liveWords(live)
+    if (!heard) {
       settleSpoken(live, "", "")
-      voiceHint(result.message || "heard nothing - is the microphone on?")
-    } else {
-      settleSpoken(live, result.heard || result.text, result.text)
-      voiceHint(result.heard && result.heard !== result.text
-        ? "from your voice - read it over, then Enter sends it (tidied: Ctrl+Z shows it as heard)"
-        : "from your voice - read it over, then Enter sends it")
+      voiceHint(live.problem || "heard nothing - is the microphone on?")
+      return
     }
+    // Tidied with the conversation's own words and the project's file names (voice-cleanup.ts on the server).
+    const result = await fetch("/api/voice/tidy", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ heard, session: sessionId || "" }) })
+      .then((r) => r.json()).catch(() => ({ text: heard }))
+    const tidied = typeof result.text === "string" && result.text ? result.text : heard
+    settleSpoken(live, heard, tidied)
+    voiceHint(tidied !== heard
+      ? "from your voice - read it over, then Enter sends it (tidied: Ctrl+Z shows it as heard)"
+      : "from your voice - read it over, then Enter sends it")
   } catch {
     voiceHint("could not turn that recording into text")
   } finally {
@@ -5394,6 +5480,8 @@ window.addEventListener("keydown", (event) => {
   if (!voiceRec || document.querySelector("dialog[open]")) return
   if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); cancelVoice() }
   else if (event.key === "Enter") { event.preventDefault(); event.stopImmediatePropagation(); void finishVoice() }
+  // Ctrl+S would send the live words now, half heard; it waits until the recording is done.
+  else if (event.ctrlKey && event.key.toLowerCase() === "s") { event.preventDefault(); event.stopImmediatePropagation() }
 }, true)
 input.addEventListener("keydown", (event) => {
   if (voiceRec) {

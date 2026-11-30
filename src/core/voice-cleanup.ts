@@ -234,3 +234,42 @@ export function recentText(messages: { role: string; content: unknown }[], limit
   }
   return out
 }
+
+/**
+ * Where speech pauses, as sample offsets: live text turns each stretch that ends in a pause into text once and keeps
+ * it, and redoes only the stretch still open - so a long dictation costs about what a short one does per second,
+ * instead of more and more. A pause is at least `pause` seconds quieter than the speech around it (judged against the
+ * room's own noise, the quietest fifth of the audio); a stretch with no pause is cut anyway at `longest` seconds, at
+ * its quietest moment. app.js does the same in the page (liveCuts), and the two are kept alike.
+ */
+export function pauseSplits(pcm: Int16Array | Float32Array, rate: number, options: { pause?: number; longest?: number; least?: number } = {}): number[] {
+  const frame = Math.round(rate * 0.02)
+  const scale = pcm instanceof Int16Array ? 1 / 32768 : 1
+  const levels: number[] = []
+  for (let at = 0; at + frame <= pcm.length; at += frame) {
+    let sum = 0
+    for (let i = at; i < at + frame; i++) { const x = pcm[i]! * scale; sum += x * x }
+    levels.push(Math.sqrt(sum / frame))
+  }
+  if (!levels.length) return []
+  const floor = [...levels].sort((a, b) => a - b)[Math.floor(levels.length * 0.2)]!
+  const quiet = Math.max(0.004, floor * 2.5)
+  const pauseFrames = Math.round((options.pause ?? 0.4) / 0.02)
+  const longestFrames = Math.round((options.longest ?? 20) / 0.02)
+  const leastFrames = Math.round((options.least ?? 1) / 0.02)
+  const cuts: number[] = []
+  let start = 0, run = 0, voiced = 0
+  for (let f = 0; f < levels.length; f++) {
+    if (levels[f]! < quiet) run++
+    else { run = 0; voiced++ }
+    if (run >= pauseFrames && voiced > 10 && f - start >= leastFrames) {
+      const cut = f - Math.floor(run / 2)
+      cuts.push(cut * frame); start = cut; run = 0; voiced = 0
+    } else if (f - start >= longestFrames) {
+      let best = start + leastFrames
+      for (let g = best; g <= f; g++) if (levels[g]! < levels[best]!) best = g
+      cuts.push(best * frame); start = best; run = 0; voiced = 0
+    }
+  }
+  return cuts
+}

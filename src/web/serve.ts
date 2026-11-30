@@ -1075,16 +1075,21 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
       const wav = new Uint8Array(await request.arrayBuffer())
       if (wav.byteLength > 20_000_000) return json({ message: "That recording is too long; ten minutes is the limit." }, 413)
       const settings = await settingsStore.load()
-      const heard = await voice.transcribe(wav, url.searchParams.get("language") || settings.voiceLanguage, request.signal)
-      // While you talk the page asks often and shows the words as heard; the last time (final=1) they are tidied with
-      // the conversation's own words and the project's file names (voice-cleanup.ts). "heard" lets Ctrl+Z go back.
-      if (url.searchParams.get("final") !== "1" || !heard) return json({ text: heard })
-      const session = url.searchParams.get("session") ? await sessions.load(url.searchParams.get("session")!).catch(() => undefined) : undefined
-      const terms = contextTerms(recentText(session?.messages ?? []), await projectFiles().catch(() => []))
-      return json({ text: tidyDictation(heard, terms), heard })
+      return json({ text: await voice.transcribe(wav, url.searchParams.get("language") || settings.voiceLanguage, request.signal) })
     } catch (error) {
       return json({ message: error instanceof Error ? error.message : "could not transcribe that" }, 400)
     }
+  }
+
+  // The page's last step with a recording: the words it heard, put together from the stretches between your pauses,
+  // tidied with the conversation's own words and the project's file names (voice-cleanup.ts). Text in, text out.
+  if (url.pathname === "/api/voice/tidy" && request.method === "POST") {
+    const body = (await request.json().catch(() => ({}))) as { heard?: unknown; session?: unknown }
+    const heard = typeof body.heard === "string" ? body.heard.slice(0, 20_000) : ""
+    if (!heard.trim()) return json({ text: "" })
+    const session = typeof body.session === "string" && body.session ? await sessions.load(body.session).catch(() => undefined) : undefined
+    const terms = contextTerms(recentText(session?.messages ?? []), await projectFiles().catch(() => []))
+    return json({ text: tidyDictation(heard, terms) })
   }
 
   // What is remembered for this project, as a list the Settings page can draw and forget from.
