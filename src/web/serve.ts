@@ -76,6 +76,7 @@ import { isDirectory, recentProjects, rememberProject, sameFolder } from "../cor
 import { createWorktree, currentBranch, listWorktrees, localBranches, removeWorktree, repoRoot, switchBranch } from "../core/worktrees"
 import { markRecent, pickerRows, toggleFavourite } from "../core/favourites"
 import * as voice from "../core/voice"
+import { contextTerms, recentText, tidyDictation } from "../core/voice-cleanup"
 import * as jobs from "../core/jobs"
 import { redactSecrets } from "../core/tools"
 import { storedSecrets } from "../core/auth"
@@ -1074,7 +1075,13 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
       const wav = new Uint8Array(await request.arrayBuffer())
       if (wav.byteLength > 20_000_000) return json({ message: "That recording is too long; ten minutes is the limit." }, 413)
       const settings = await settingsStore.load()
-      return json({ text: await voice.transcribe(wav, url.searchParams.get("language") || settings.voiceLanguage, request.signal) })
+      const heard = await voice.transcribe(wav, url.searchParams.get("language") || settings.voiceLanguage, request.signal)
+      // While you talk the page asks often and shows the words as heard; the last time (final=1) they are tidied with
+      // the conversation's own words and the project's file names (voice-cleanup.ts). "heard" lets Ctrl+Z go back.
+      if (url.searchParams.get("final") !== "1" || !heard) return json({ text: heard })
+      const session = url.searchParams.get("session") ? await sessions.load(url.searchParams.get("session")!).catch(() => undefined) : undefined
+      const terms = contextTerms(recentText(session?.messages ?? []), await projectFiles().catch(() => []))
+      return json({ text: tidyDictation(heard, terms), heard })
     } catch (error) {
       return json({ message: error instanceof Error ? error.message : "could not transcribe that" }, 400)
     }

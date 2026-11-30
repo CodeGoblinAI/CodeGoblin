@@ -791,6 +791,8 @@
   .row.session:has(.confirm) .actions { display: flex; }
   .row.session:has(.confirm) :is(.when, .state) { display: none; }
   #sessions-toggle { position: relative; }
+  /* Words heard while you are still talking are provisional: a shade quieter until you stop. */
+  .box textarea.dictating { color: var(--muted); caret-color: transparent; }
 
   /* The buttons that open and shut the side panels stay where they are, as Claude's does: on a wide screen they sit
      in the window's top corners - over a panel while it is open, over the conversation's header while it is not -

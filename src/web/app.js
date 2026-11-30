@@ -5151,15 +5151,6 @@ async function toWav(blob) {
   return out.buffer
 }
 
-function insertSpoken(text) {
-  const start = input.selectionStart ?? input.value.length
-  const before = input.value.slice(0, start)
-  const piece = (before && !/\s$/.test(before) ? " " : "") + text
-  input.setRangeText(piece, start, input.selectionEnd ?? start, "end")
-  input.dispatchEvent(new Event("input", { bubbles: true }))
-  input.focus()
-}
-
 /**
  * How loud the microphone is hearing you, 0 to 1, as --level on the button: its halo swells as you speak, so
  * you can see it is listening before any words come back. Rises at once, falls away gently.
@@ -5191,8 +5182,10 @@ function stopVoiceMeter(meter) {
 }
 
 function endVoiceUi() {
-  if (voiceRec) { clearInterval(voiceRec.ticker); stopVoiceMeter(voiceRec.meter); voiceRec.stream.getTracks().forEach((track) => track.stop()) }
+  if (voiceRec) { clearInterval(voiceRec.ticker); clearTimeout(voiceRec.live.timer); stopVoiceMeter(voiceRec.meter); voiceRec.stream.getTracks().forEach((track) => track.stop()) }
   voiceRec = null
+  input.readOnly = false
+  input.classList.remove("dictating")
   micBtn.classList.remove("listening")
   micBtn.setAttribute("aria-pressed", "false")
   micTime.hidden = true
@@ -5219,8 +5212,17 @@ async function openVoice(hold) {
   const chunks = []
   recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data) }
   const startedAt = Date.now()
-  voiceRec = { stream, recorder, chunks, startedAt, hold, ticker: setInterval(() => { micTime.textContent = Math.floor((Date.now() - startedAt) / 1000) + "s" }, 250) }
-  recorder.start()
+  // Where the words go: at the caret, after a space if needed. While you talk they are written there as heard, and
+  // replaced each time more is heard (the box is read-only meanwhile, so nothing typed shifts them).
+  const at = input.selectionStart ?? input.value.length
+  const before = input.value.slice(0, at)
+  const live = { start: at, length: 0, lead: before && !/\s$/.test(before) ? " " : "", timer: 0, asking: false }
+  voiceRec = { stream, recorder, chunks, startedAt, hold, live, ticker: setInterval(() => { micTime.textContent = Math.floor((Date.now() - startedAt) / 1000) + "s" }, 250) }
+  // A slice a second, so what has been said so far can be turned into text while you are still talking.
+  recorder.start(1000)
+  input.readOnly = true
+  input.classList.add("dictating")
+  scheduleLiveText(voiceRec)
   voiceRec.meter = motionOn() ? startVoiceMeter(stream) : null
   micBtn.classList.add("listening")
   micBtn.setAttribute("aria-pressed", "true")
@@ -5228,35 +5230,94 @@ async function openVoice(hold) {
   voiceHint(hold ? "listening - let go of Space to finish" : "listening - click the microphone or press Enter to finish, Esc to discard")
 }
 
+/** The words heard so far, written where they will go, as provisional text. */
+function showLiveText(rec, text) {
+  const { live } = rec
+  const piece = text ? live.lead + text : ""
+  input.setRangeText(piece, live.start, live.start + live.length, "end")
+  live.length = piece.length
+  updateSendButton()
+}
+/**
+ * Live text, as Gemini does it: every second or so what has been said so far is turned into text and shown, so the
+ * words keep up with you and stopping only waits for the last few. Each pass costs a fraction of the speech so far
+ * (about 0.05 s per second of it), and passes never overlap; a long dictation is looked at less often.
+ */
+function scheduleLiveText(rec, wait = 1100) {
+  rec.live.timer = setTimeout(async () => {
+    if (voiceRec !== rec || voiceBusy) return
+    if (!rec.chunks.length) return scheduleLiveText(rec)
+    const begun = performance.now()
+    try {
+      const wav = await toWav(new Blob(rec.chunks, { type: rec.recorder.mimeType || "audio/webm" }))
+      const result = await fetch("/api/voice/transcribe", { method: "POST", headers: { "content-type": "audio/wav" }, body: wav }).then((r) => r.json())
+      if (voiceRec === rec && !voiceBusy && typeof result.text === "string") showLiveText(rec, result.text)
+    } catch {}
+    if (voiceRec === rec && !voiceBusy) scheduleLiveText(rec, Math.max(1100, (performance.now() - begun) * 2))
+  }, wait)
+}
+
 function cancelVoice() {
   if (!voiceRec) return
   const { recorder } = voiceRec
   recorder.onstop = null
   try { recorder.stop() } catch {}
+  showLiveText(voiceRec, "")
   endVoiceUi()
   voiceHint("recording discarded")
 }
 
+/**
+ * Puts the final words where the live ones were, as an edit the box can undo: the words as heard go in first, then the tidied
+ * ones over them, so Ctrl+Z gives back exactly what was heard (and once more, the box as it was before).
+ */
+function settleSpoken(live, heard, tidied) {
+  input.readOnly = false
+  input.focus()
+  const put = (text) => {
+    const piece = text ? live.lead + text : ""
+    input.setSelectionRange(live.start, live.start + live.length)
+    // insertText goes on the box's own undo list; setRangeText (the fallback) does not.
+    if (!document.execCommand("insertText", false, piece)) input.setRangeText(piece, live.start, live.start + live.length, "end")
+    live.length = piece.length
+  }
+  put(heard)
+  if (tidied && tidied !== heard) put(tidied)
+  input.dispatchEvent(new Event("input", { bubbles: true }))
+}
+
 async function finishVoice() {
   if (!voiceRec || voiceBusy) return
-  const { recorder, chunks } = voiceRec
+  const { recorder, chunks, live } = voiceRec
   voiceBusy = true
   micBtn.classList.add("busy")
   const stopped = new Promise((resolve) => { recorder.onstop = resolve })
   try { recorder.stop() } catch {}
   await stopped
   endVoiceUi()
+  // Still locked until the final words are in: typed meanwhile, they would be written over.
+  input.readOnly = true
+  input.classList.add("dictating")
   voiceHint("turning speech into text…")
   try {
     const wav = await toWav(new Blob(chunks, { type: recorder.mimeType || "audio/webm" }))
-    const result = await fetch("/api/voice/transcribe", { method: "POST", headers: { "content-type": "audio/wav" }, body: wav }).then((r) => r.json())
-    if (result.message) voiceHint(result.message)
-    else if (!result.text) voiceHint("heard nothing - is the microphone on?")
-    else { insertSpoken(result.text); voiceHint("from your voice - read it over, then Enter sends it") }
+    const query = "?final=1" + (sessionId ? "&session=" + encodeURIComponent(sessionId) : "")
+    const result = await fetch("/api/voice/transcribe" + query, { method: "POST", headers: { "content-type": "audio/wav" }, body: wav }).then((r) => r.json())
+    if (result.message || !result.text) {
+      settleSpoken(live, "", "")
+      voiceHint(result.message || "heard nothing - is the microphone on?")
+    } else {
+      settleSpoken(live, result.heard || result.text, result.text)
+      voiceHint(result.heard && result.heard !== result.text
+        ? "from your voice - read it over, then Enter sends it (tidied: Ctrl+Z shows it as heard)"
+        : "from your voice - read it over, then Enter sends it")
+    }
   } catch {
     voiceHint("could not turn that recording into text")
   } finally {
     voiceBusy = false
+    input.readOnly = false
+    input.classList.remove("dictating")
     micBtn.classList.remove("busy")
   }
 }
@@ -5327,11 +5388,16 @@ micBtn.addEventListener("click", () => { if (voiceRec) void finishVoice(); else 
 // Holding Space in an empty prompt records; letting go finishes. A browser does say when a key is released,
 // and marks the repeats of a held key, so a tap of the bar is still just a space.
 let spaceRepeats = 0
+// While recording, Enter finishes and Esc discards wherever the focus is - after a click on the microphone it is on
+// the microphone, and these keys did nothing there although the hint offered them. (A dialog keeps its own keys.)
+window.addEventListener("keydown", (event) => {
+  if (!voiceRec || document.querySelector("dialog[open]")) return
+  if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); cancelVoice() }
+  else if (event.key === "Enter") { event.preventDefault(); event.stopImmediatePropagation(); void finishVoice() }
+}, true)
 input.addEventListener("keydown", (event) => {
   if (voiceRec) {
-    if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); cancelVoice() }
-    else if (event.key === "Enter") { event.preventDefault(); event.stopImmediatePropagation(); void finishVoice() }
-    else if (event.key === " ") event.preventDefault()
+    if (event.key === " ") event.preventDefault()
     return
   }
   if (event.key !== " " || !event.repeat) { spaceRepeats = 0; return }

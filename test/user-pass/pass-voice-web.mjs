@@ -65,7 +65,8 @@ try {
   check("holding space in an empty prompt starts listening", /let go of Space to finish/.test(await hint(w)), await hint(w))
   await w.page.waitForTimeout(3200)
   await w.page.keyboard.up("Space")
-  await w.page.waitForFunction(() => /files in this folder/i.test(document.querySelector("textarea")?.value ?? ""), null, { timeout: 30000 }).catch(() => {})
+  // The final words, not the live ones shown while talking: the box is unlocked once they are in.
+  await w.page.waitForFunction(() => { const t = document.querySelector("textarea"); return /files in this folder/i.test(t?.value ?? "") && !t.readOnly }, null, { timeout: 30000 }).catch(() => {})
   check("letting go puts the words in the box, with no stray spaces before them", /^\S.*files in this folder/i.test(await w.box.inputValue()), JSON.stringify(await w.box.inputValue()))
   // A tap of the bar in the middle of a sentence is a space.
   await w.box.fill(""); await w.box.pressSequentially("two words", { delay: 30 })

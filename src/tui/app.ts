@@ -69,6 +69,7 @@ import { openCodexLogin, openCursorLogin } from "../core/open-browser"
 import * as Dialogs from "./dialog"
 import { VOICE_LANGUAGES, VOICE_NEEDS, cancelVoiceSetup, prepareVoice, stopVoice, transcribe, voiceProblem, voiceState, warmVoice } from "../core/voice"
 import { canRecord, record, stopRecorder, warmRecorder, type Recording } from "../core/voice-record"
+import { contextTerms, recentText, tidyDictation } from "../core/voice-cleanup"
 import { changesIn, summarise, countsOf, statusLetter, type Changes } from "../core/changes"
 import {
   caretInComposer,
@@ -4337,7 +4338,8 @@ async function finishListening() {
   status = "turning speech into text…"
   render()
   try {
-    const text = await transcribe(await mine.recording.stop(), settings.voiceLanguage)
+    // Tidied as the web app does: filler out, the conversation's names spelled as written (voice-cleanup.ts).
+    const text = tidyDictation(await transcribe(await mine.recording.stop(), settings.voiceLanguage), contextTerms(recentText(messages)))
     if (!text) status = "heard nothing - is the microphone on? " + (mine.hold ? "hold space, wait for the red dot, then speak" : "/voice tries again")
     else {
       const state = composerState()
