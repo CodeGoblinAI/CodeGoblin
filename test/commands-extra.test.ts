@@ -99,6 +99,7 @@ describe("settings", () => {
       diagnostics: true,
       animations: true,
       diffWrap: false,
+      enterWhileWorking: "queue",
       favourites: [],
       recents: [],
       voiceHold: true,

@@ -1362,6 +1362,16 @@ function expirePermissions() {
   }
 }
 
+/** "Enter while it works" in settings: Enter hands what is typed to the running answer, and Ctrl+S queues it. */
+const enterSendsNow = () => webSettings.enterWhileWorking === "now"
+/** What Enter does, said under the box. */
+function composerHint(working = busy) {
+  if (!working) return "Enter to send · Shift+Enter for a new line"
+  return enterSendsNow()
+    ? "Enter sends now, without stopping · Ctrl+S queues for after · Shift+Enter for a new line"
+    : "Enter to queue for after · ↑ or Ctrl+S sends now, without stopping · Shift+Enter for a new line"
+}
+
 function setBusy(state) {
   if (state && !busy) busySince = Date.now()
   const changed = busy !== state
@@ -1378,9 +1388,7 @@ function setBusy(state) {
   updateSendButton()
   stopBtn.hidden = true
   input.placeholder = state ? "goblin is working…" : "Ask the goblin…  / for commands, @ for context"
-  document.getElementById("composer-hint").textContent = state
-    ? "Enter to queue for after · ↑ or Ctrl+S sends now, without stopping · Shift+Enter for a new line"
-    : "Enter to send · Shift+Enter for a new line"
+  document.getElementById("composer-hint").textContent = composerHint(state)
   try { activityBusy(state) } catch { /* panel not built yet during startup */ }
   // Sent now but not taken before the answer ended (or was stopped): they go as messages of their own, first.
   if (!state) requeueSteering()
@@ -1535,9 +1543,27 @@ async function refreshSessions() {
     deleteBtn.title = "Delete"
     deleteBtn.setAttribute("aria-label", "Delete conversation: " + s.title)
     deleteBtn.appendChild(icon("x"))
+    // Two clicks, as Forget all: the first only asks, in place, and lapses after a few seconds. (It was the
+    // browser's confirm box, which stops the whole page and looks like nothing else here.)
+    const unsure = () => {
+      delete deleteBtn.dataset.sure
+      deleteBtn.classList.remove("confirm")
+      deleteBtn.replaceChildren(icon("x"))
+      deleteBtn.title = "Delete"
+      deleteBtn.setAttribute("aria-label", "Delete conversation: " + s.title)
+    }
     deleteBtn.onclick = async (e) => {
       e.stopPropagation()
-      if (!confirm("Delete \"" + s.title + "\"?")) return
+      if (!deleteBtn.dataset.sure) {
+        deleteBtn.dataset.sure = "1"
+        deleteBtn.classList.add("confirm")
+        deleteBtn.replaceChildren("Delete?")
+        deleteBtn.title = "Click again to delete it for good"
+        deleteBtn.setAttribute("aria-label", "Really delete conversation: " + s.title + "? It cannot be undone")
+        setTimeout(() => { if (deleteBtn.isConnected && deleteBtn.dataset.sure && !deleteBtn.disabled) unsure() }, 3500)
+        return
+      }
+      deleteBtn.disabled = true
       await fetch("/api/session?id=" + encodeURIComponent(s.id), { method: "DELETE" })
       if (s.id === sessionId) { sessionId = null; emptyState() }
       refreshSessions()
@@ -1805,6 +1831,10 @@ function openSettingsDialog(startSection = "General") {
   entries.length = 0
   action("General", "Agent profile", "The instructions and tools the goblin works with in this conversation.", currentAgent || "default", () => { modal.close(); void openAgentsDialog() })
   toggle("General", "Show thinking", "Show the model's reasoning above its answer, when it shares any.", !!webSettings.thinking, (thinking) => saveSettings({ thinking }))
+  choice("General", "Enter while it works", "What Enter does with what you type while an answer runs. Ctrl+S does the other.", [["queue", "Queue it for after"], ["now", "Send it now"]], webSettings.enterWhileWorking || "queue", async (enterWhileWorking) => {
+    await saveSettings({ enterWhileWorking })
+    document.getElementById("composer-hint").textContent = composerHint()
+  })
   toggle("General", "Paste summary", "Fold a long paste into [Pasted ~N lines] in the box. The model still gets every line.", webSettings.pasteSummary !== false, (pasteSummary) => saveSettings({ pasteSummary }))
   toggle("General", "Wrap long diff lines", "In Review diff, wrap long lines instead of scrolling sideways.", !!webSettings.diffWrap, (diffWrap) => saveSettings({ diffWrap }))
   toggle("General", "Error checks", "After the model writes or edits a file, it is told the type and syntax errors in it, so it fixes them in the same turn. Uses the project's own TypeScript, or a language server you have installed (pyright, gopls, rust-analyzer, clangd); nothing is downloaded.", webSettings.diagnostics !== false, (diagnostics) => saveSettings({ diagnostics }))
@@ -3808,7 +3838,7 @@ input.onkeydown = (e) => {
   const onLastLine = !input.value.slice(input.selectionEnd).includes("\n")
   if (plainKey && e.key === "ArrowUp" && (recallAt >= 0 ? onFirstLine : input.selectionStart === 0 && input.selectionEnd === 0) && recall(1)) { e.preventDefault(); return }
   if (plainKey && e.key === "ArrowDown" && recallAt >= 0 && onLastLine && recall(-1)) { e.preventDefault(); return }
-  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit() }
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (busy && enterSendsNow() && input.value.trim()) void steerNow(); else submit() }
 }
 document.getElementById("new-session").onclick = () => {
   if (!deferUntilIdle(() => runCommand("/clear"), "new conversation")) void runCommand("/clear")
@@ -4519,12 +4549,13 @@ input.addEventListener("click", refreshPalette)
 const PALETTE_KEYS = ["ArrowDown", "ArrowUp", "Escape", "Tab", "Enter"]
 
 input.addEventListener("keydown", (event) => {
-  // Ctrl+S sends the draft now instead of queueing it: the running answer takes it at its next step, as the send
-  // button does then (and the browser's save dialog, never what Enter's neighbour meant here, is swallowed).
+  // Ctrl+S does what Enter does not (settings, "Enter while it works"): by default it sends the draft now instead of
+  // queueing it - the running answer takes it at its next step, as the send button does then - and with Enter set
+  // to send now, it queues. (The browser's save dialog, never what Enter's neighbour meant here, is swallowed.)
   if (event.ctrlKey && event.key.toLowerCase() === "s") {
     event.preventDefault()
     // To the running answer now, without stopping it - what the send button does then (steerNow).
-    if (busy && (input.value.trim() || attachments.length)) void steerNow()
+    if (busy && (input.value.trim() || attachments.length)) { if (enterSendsNow()) submit(); else void steerNow() }
     return
   }
   if (event.key === "Enter" && event.shiftKey) return

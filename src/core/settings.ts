@@ -50,6 +50,9 @@ export type Settings = {
   animations: boolean
   /** Long lines in the diff viewer wrap rather than being cut at the edge. */
   diffWrap: boolean
+  /** What Enter does with words typed while an answer runs: queue them for after it, or hand them to it now. Ctrl+S
+   *  does the other. */
+  enterWhileWorking: "queue" | "now"
   /** Models pinned to the top of the picker, "provider/model", in the order they were added. */
   favourites: string[]
   /** Models most recently switched to, newest first. */
@@ -100,6 +103,7 @@ export const defaults = (): Settings => ({
   diagnostics: true,
   animations: true,
   diffWrap: false,
+  enterWhileWorking: "queue",
   favourites: [],
   recents: [],
   voiceHold: true,
@@ -126,6 +130,7 @@ export function normalise(raw: unknown): Settings {
     diagnostics: typeof value.diagnostics === "boolean" ? value.diagnostics : base.diagnostics,
     animations: typeof value.animations === "boolean" ? value.animations : base.animations,
     diffWrap: typeof value.diffWrap === "boolean" ? value.diffWrap : base.diffWrap,
+    enterWhileWorking: value.enterWhileWorking === "now" ? "now" : base.enterWhileWorking,
     favourites: modelList(value.favourites),
     recents: modelList(value.recents),
     voiceHold: typeof value.voiceHold === "boolean" ? value.voiceHold : base.voiceHold,

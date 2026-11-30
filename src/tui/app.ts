@@ -1443,7 +1443,7 @@ function draw() {
     : asking && !pending
     ? asking.typing ? "enter answers \u00b7 esc back to the choices" : compactHints ? "number or enter \u00b7 esc" : "up/down \u00b7 number or enter picks \u00b7 esc dismiss"
     : streaming
-    ? (queued ? (compactHints ? "ctrl+s now · up edit" : "ctrl+s sends now · up takes it back · esc stops") : compactHints ? "enter queue · esc stop" : "enter queue · ctrl+s now · esc stops")
+    ? (queued ? (compactHints ? "ctrl+s now · up edit" : "ctrl+s sends now · up takes it back · esc stops") : settings.enterWhileWorking === "now" ? (compactHints ? "enter now · esc stop" : "enter sends now · ctrl+s queues · esc stops") : compactHints ? "enter queue · esc stop" : "enter queue · ctrl+s now · esc stops")
     : renaming
     ? compactHints ? "enter save · esc" : "enter saves the name · esc cancels"
     : secret
@@ -2191,6 +2191,7 @@ function settingsRows(): Dialogs.DialogRow[] {
     { label: "Paste summary", hint: settings.pasteSummary ? "on - long pastes fold to [Pasted ~N lines]" : "off - pastes go in whole", value: "ui:pasteSummary" },
     { label: "Animations", hint: settings.animations ? "on" : "off - a still marker while working", value: "ui:animations" },
     { label: "Diff wrapping", hint: settings.diffWrap ? "on - long lines wrap" : "off - long lines are cut at the edge", value: "ui:diffWrap" },
+    { label: "Enter while it works", hint: settings.enterWhileWorking === "now" ? "sends now - Ctrl+S queues for after" : "queues for after - Ctrl+S sends now", value: "ui:enterWhileWorking" },
     { label: "Model's plan", hint: settings.planOpen ? "every step above the prompt box" : "one line - the step it is on (click it to open)", value: "ui:planOpen" },
     { label: "Reasoning effort", hint: currentEffort() + (currentEffort() === "auto" && selection.model.defaultEffort ? " (" + selection.model.defaultEffort + ")" : ""), value: "ui:effort" },
     { label: "Approvals", hint: permissions.mode, value: "ui:approvals" },
@@ -2743,6 +2744,11 @@ async function chooseInDialog() {
         settings = { ...settings, [action]: !settings[action] }
         void settingsStore.save(settings)
         if (action === "mouse") applyMouse()
+        openSettings(row.value)
+      }
+      if (action === "enterWhileWorking") {
+        settings = { ...settings, enterWhileWorking: settings.enterWhileWorking === "now" ? "queue" : "now" }
+        void settingsStore.save(settings)
         openSettings(row.value)
       }
       if (action === "appearance") {
@@ -4605,6 +4611,17 @@ process.stdin.on("data", (chunk) => {
       backgroundNow()
       render(); continue
     }
+    // "Enter while it works" set to send now (settings): Enter and Ctrl+S trade places while an answer runs. Enter
+    // hands the words to it (a command or a !line still queues), and Ctrl+S with words typed queues them; with the
+    // box empty, Ctrl+S still sends the waiting message now.
+    const enterNow = streaming && settings.enterWhileWorking === "now" && !secret && !dialog && !palette
+    if (enterNow && pressed.type === "enter" && input.trim() && !isCommand(input) && !/^\s*!/.test(input)) {
+      const sending = input
+      input = ""; cursor = 0; palette = undefined
+      void steerNow(sending)
+      render(); continue
+    }
+    if (enterNow && pressed.type === "ctrl" && pressed.value === "s" && input.trim()) { void send(); return }
     if (pressed.type === "ctrl" && pressed.value === "s") {
       // Words typed (or the message waiting, with nothing typed) go to the running answer, which reads them at its
       // next step and carries on. A command or a !line is not for the model: for those the answer is stopped and
