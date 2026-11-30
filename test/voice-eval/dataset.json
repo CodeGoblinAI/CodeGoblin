@@ -43,6 +43,9 @@
     { "cat": "mixed", "say": "Uh, render it with Seedance at 720p, no, 1080p.", "expect": "Render it with Seedance at 1080p." },
     { "cat": "command", "say": "Add a test for the guard. New paragraph. Then update the docs.", "expect": "Add a test for the guard.\n\nThen update the docs." },
     { "cat": "command", "say": "Fix the header. Scratch that. Fix the footer.", "expect": "Fix the footer." },
-    { "cat": "command", "say": "Call it max steps, correct max steps to step limit.", "expect": "Call it step limit." }
+    { "cat": "command", "say": "Call it max steps, correct max steps to step limit.", "expect": "Call it step limit." },
+    { "cat": "seen", "say": "The Riemann hypothesis is famous. Anthropic did not solve the Riemann hypothesis.", "expect": "The Riemann hypothesis is famous. Anthropic did not solve the Riemann hypothesis." },
+    { "cat": "seen", "say": "Install Kubernetes first, then Kubernetes runs the tests.", "expect": "Install Kubernetes first, then Kubernetes runs the tests." },
+    { "cat": "seen", "say": "Use Zustand for state. Zustand keeps it small.", "expect": "Use Zustand for state. Zustand keeps it small." }
   ]
 }
