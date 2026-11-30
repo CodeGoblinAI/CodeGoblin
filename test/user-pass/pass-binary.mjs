@@ -43,7 +43,7 @@ try {
   const base = /http:\/\/localhost:\d+/.exec(log)?.[0]
   check("`web` starts the web app", Boolean(base), log)
   if (base) {
-    for (const [route, type, least] of [["/", "text/html", 5000], ["/app.js", "javascript", 50000], ["/logo.png", "image/png", 500], ["/vendor/xterm.js", "javascript", 50000], ["/vendor/xterm.css", "text/css", 500], ["/vendor/addon-fit.js", "javascript", 500], ["/vendor/model-viewer.js", "javascript", 500000]]) {
+    for (const [route, type, least] of [["/", "text/html", 5000], ["/app.js", "javascript", 50000], ["/voice-capture.js", "javascript", 500], ["/logo.png", "image/png", 500], ["/vendor/xterm.js", "javascript", 50000], ["/vendor/xterm.css", "text/css", 500], ["/vendor/addon-fit.js", "javascript", 500], ["/vendor/model-viewer.js", "javascript", 500000]]) {
       const response = await fetch(base + route)
       const size = (await response.arrayBuffer()).byteLength
       check(`${route} is served from inside the program`, response.status === 200 && (response.headers.get("content-type") ?? "").includes(type) && size >= least, response.status + " " + response.headers.get("content-type") + " " + size)

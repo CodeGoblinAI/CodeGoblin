@@ -78,13 +78,61 @@ function afterDid(word: string): string | undefined {
   return undefined
 }
 
+// ---------------------------------------------------------------- agreement
+// "The buttons is". LanguageTool, the open checker with the most of these rules, holds them to where a clause starts
+// and ships the wider ones switched off; that is what is done here: after the start, every noun could be something else's.
+/** Third person back to the plain verb: works, fixes, tries. */
+const S_PLAIN: Record<string, string> = { has: "have", does: "do", goes: "go", gets: "get", makes: "make", takes: "take", runs: "run", comes: "come", says: "say", thinks: "think", knows: "know", sees: "see", needs: "need", keeps: "keep", feels: "feel", finds: "find", gives: "give", leaves: "leave", sends: "send", shuts: "shut", starts: "start", writes: "write", reads: "read", breaks: "break", builds: "build", loses: "lose", holds: "hold", becomes: "become", speaks: "speak", understands: "understand", wins: "win", sits: "sit" }
+function plainVerb(word: string): string | undefined {
+  const w = word.toLowerCase()
+  if (S_PLAIN[w]) return S_PLAIN[w]
+  if (!w.endsWith("s") || w.endsWith("ss")) return undefined
+  const known = (stem: string) => ADDS_ED.has(stem) || ENDS_IN_E.has(stem) || DOUBLES.has(stem)
+  if (known(w.slice(0, -1))) return w.slice(0, -1)
+  if (w.endsWith("es") && /(?:s|x|z|ch|sh|o)$/.test(w.slice(0, -2)) && known(w.slice(0, -2))) return w.slice(0, -2)
+  if (w.endsWith("ies") && /^(?:try|copy|apply|reply|carry|worry|hurry|marry|study|deny|rely|verify|modify|notify|specify|identify|clarify)$/.test(w.slice(0, -3) + "y")) return w.slice(0, -3) + "y"
+  return undefined
+}
+/** Nouns in -s that are one thing, or that are counted as one ("the two weeks is free"). */
+const ONE_THING = /^(?:news|series|means|lens|gas|bus|yes|maths?|works|species|headquarters|crossroads|chaos|corps|always|perhaps|sometimes|besides|towards|this|us|as|is|was|has|its|his|hers|ours|yours|theirs|days?|weeks?|months?|years?|hours?|minutes?|seconds?|moments?|dollars|cents|bucks|miles|inches|feet|meters|pounds|times|percents?|gigs?|gigabytes|megabytes|lots|pros|cons|odds|sales|less|plus|thus|alias|canvas|bias|atlas|texas|kansas|dallas|paris)$/
+/** A plural and nothing else: lower case, its singular an ordinary word. */
+function plural(word: string): boolean {
+  if (!/^[a-z]{4,}$/.test(word) || ONE_THING.test(word) || !/s$/.test(word) || /(?:ss|us|is|ics|ous)$/.test(word) || !ordinary(word)) return false
+  return ordinary(word.slice(0, -1)) || (word.endsWith("es") && ordinary(word.slice(0, -2))) || (word.endsWith("ies") && ordinary(word.slice(0, -3) + "y"))
+}
+const MANY: Record<string, string> = { is: "are", was: "were", has: "have", "isn't": "aren't", "wasn't": "weren't", "hasn't": "haven't", "doesn't": "don't" }
+const VERB_ONE = "(is|was|has|isn't|wasn't|hasn't|doesn't)"
+/** Words that can only describe the noun after them, so that noun is still the subject ("the model Rust uses is" is not). */
+const ADJECTIVE = "(?:new|old|same|other|only|main|two|three|four|five|first|last|small|big|large|little|local|current|missing|extra|wrong|right|left|top|bottom|red|green|blue|gray|grey|black|white|different|recent|previous|next|long|short|empty|broken|hidden|existing|failing|unread|free|smaller|bigger|older|newer)"
+const SUBJECT_START = "((?:^|[.?!]\\s+|[,;]\\s+)(?:(?:and|but|so|because|then)\\s+)?|\\b(?:if|when|because|since|while|although|unless|until|whether|but)\\s+|\\bI (?:think|thought|guess|believe|hope|mean)(?: that)?\\s+)"
+const PLURAL_SUBJECT = new RegExp(SUBJECT_START + "((?:the|these|those|my|our|your|their|his|all the|all of the|some of the|both) (?:" + ADJECTIVE + " )?)([a-z]+) " + VERB_ONE + "(?=\\s+[a-z])", "gi")
+const PRONOUN = "I|you|he|she|it|we|they"
+
+function agreement(text: string): string {
+  return text
+    // The buttons is, if the files was
+    .replace(PLURAL_SUBJECT, (all, lead: string, before: string, noun: string, verb: string) => (plural(noun) && MANY[verb.toLowerCase()] && verb === verb.toLowerCase() ? lead + before + noun + " " + MANY[verb] : all))
+    // They has, we isn't
+    .replace(new RegExp(CLAUSE + "(we|they|you) (is|has|isn't|hasn't|doesn't|wasn't)(?=\\s+[a-z])", "gi"), (all, lead: string, who: string, verb: string) => (MANY[verb] ? lead + who + " " + MANY[verb] : all))
+    // People is, people doesn't
+    .replace(new RegExp("((?:^|[.?!]\\s+)|\\b(?:if|when|because|but|and) )(people) " + VERB_ONE + "(?=\\s+[a-z])", "gi"), (all, lead: string, who: string, verb: string) => (MANY[verb] ? lead + who + " " + MANY[verb] : all))
+    // Is there any issues, there is two files
+    .replace(/(^|[.?!]\s+)(Is|Was|Isn't) there ((?:any|many|some) )([a-z]+)(?=[\s,.?!])/g, (all, lead: string, verb: string, some: string, noun: string) => (plural(noun) ? lead + ({ Is: "Are", Was: "Were", "Isn't": "Aren't" } as Record<string, string>)[verb] + " there " + some + noun : all))
+    .replace(/(^|[.?!]\s+)(There) (is|was) ((?:two|three|four|five|six|seven|eight|nine|ten|a few|some|too many|so many) )([a-z]+)(?=[\s,.?!])/g, (all, lead: string, there: string, verb: string, some: string, noun: string) => (plural(noun) ? lead + there + " " + MANY[verb] + " " + some + noun : all))
+    // does it works, it doesn't works, it should works
+    .replace(new RegExp("\\b((?:do|does|did)(?:n't| not)?(?: (?:" + PRONOUN + "))|(?:do|does|did)(?:n't| not)|(?:" + PRONOUN + ") (?:should|would|could|must|can|will|might)(?:n't| not)?|(?:" + PRONOUN + ") (?:can't|won't))( )([a-z]+)\\b(?!['-])(?=\\s|[.,?!]|$)", "gi"), (all, aux: string, gap: string, verb: string) => {
+      const now = verb === verb.toLowerCase() ? plainVerb(verb) : undefined
+      return now ? aux + gap + now : all
+    })
+}
+
 const DAY = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|september|october|november|december)(?=s?\b)/g
 /** Names everyone writes one way, that are no other word. */
 const NAMES = new Map("GitHub GitLab JavaScript TypeScript YouTube Linux Ubuntu macOS iPhone PowerShell PostgreSQL MySQL SQLite OpenAI ChatGPT DeepSeek Kubernetes".split(" ").map((n) => [n.toLowerCase(), n]))
 
 export function fixGrammar(text: string): string {
   if (!/[a-z]/i.test(text)) return text
-  return text
+  return agreement(text)
     // a hour, an button
     .replace(/(?<![\w'./\\-])(an?)(\s+)([A-Za-z][\w'-]*)(?![\w/\\]|\.\w)/gi, (all, a: string, gap: string, word: string, at: number, whole: string) =>
       // A capital A in the middle of a sentence is a letter, not the article.

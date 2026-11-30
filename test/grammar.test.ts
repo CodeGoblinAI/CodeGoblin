@@ -31,6 +31,25 @@ describe("grammar with one right answer", () => {
   })
 })
 
+describe("agreement, where a clause starts", () => {
+  const fix = [
+    ["The buttons is too small.", "The buttons are too small."], ["The files is missing.", "The files are missing."], ["My tests was failing.", "My tests were failing."], ["The new icons has no color.", "The new icons have no color."],
+    ["If the files is there, skip it.", "If the files are there, skip it."], ["I think the colors is wrong.", "I think the colors are wrong."], ["These changes doesn't work.", "These changes don't work."], ["The messages isn't sent.", "The messages aren't sent."],
+    ["All the rows was empty.", "All the rows were empty."], ["But the settings wasn't saved.", "But the settings weren't saved."], ["People doesn't like it.", "People don't like it."], ["Is there any issues with it?", "Are there any issues with it?"],
+    ["There is two bugs here.", "There are two bugs here."], ["There was some problems with it.", "There were some problems with it."], ["Does it works now?", "Does it work now?"], ["It doesn't works.", "It doesn't work."], ["Did it crashes again?", "Did it crash again?"],
+    ["It should works now.", "It should work now."], ["You can uses that one.", "You can use that one."], ["It won't fixes itself.", "It won't fix itself."], ["Why does he needs it?", "Why does he need it?"], ["Does it has a name?", "Does it have a name?"],
+    ["Our users has asked for this.", "Our users have asked for this."], ["Some of the words is cut off.", "Some of the words are cut off."], ["When the pages is loaded, stop.", "When the pages are loaded, stop."], ["Those boxes is too wide.", "Those boxes are too wide."],
+    ["Your keys is safe.", "Your keys are safe."], ["The other windows was closed.", "The other windows were closed."], ["Both models is slow.", "Both models are slow."], ["They has a point.", "They have a point."], ["The last two weeks was good, but the numbers is down.", "The last two weeks was good, but the numbers are down."],
+  ]
+  const keep = ["The status is fine.", "The process is running.", "The list of files is long.", "One of the files is broken.", "Changing the settings is easy.", "To see the files is helpful.", "The model Rust uses is fast.", "The bug it causes is bad.", "The series is over.", "The news was bad.", "The means is not the end.",
+    "The bus is late.", "The class has a name.", "The canvas is blank.", "The analysis was wrong.", "The last three days was rough.", "What the file contains is text.", "Reading the docs is enough.", "The JS is fine.", "Each of the files has a name.", "The rest is fine.", "My boss is here.", "The gas is off.", "The lens is dirty.", "The physics is wrong.",
+    "Does it matter?", "Does it focus the box?", "Do you guys like it?", "Do it yes or no.", "It should pass.", "You can access it.", "It will process the files.", "Did you miss it?", "He can discuss it.", "Is there any news?", "Is there any progress?", "There is some gas left.", "There is some process for it.", "If the class is there, use it.", "The address is wrong.",
+    "Your access is gone.", "The bias is clear.", "The basics is what we need.", "The graphics is good.", "It does needs work in the sense of chores.", "The United States is large.", "The Settings is open.", "All of this is fine.", "His is better.", "Both is fine.", "The cause is known.", "The pass is free.", "The focus was lost.", "The bonus is paid.", "The virus was removed.", "The corpus is small.", "The glass is half full.", "The success was brief.", "The loss is small.", "The crisis is over.",
+    "The sales is up.", "The works is done.", "Building the tests is slow.", "The apparatus is fine.", "The specs sheet is here.", "The users table is empty.", "The settings page has a bug.", "The downloads folder is full.", "The results view was blank.", "You will as always be right.", "Do as you like.", "Does this works for you?"]
+  test("a plural and its verb, and the plain verb after do and should", () => { for (const [said, want] of fix) expect(fixGrammar(said!)).toBe(want!) })
+  test("what is right, or not surely wrong, stays", () => { for (const said of [...keep, ...fix.map(([, want]) => want!)]) expect(fixGrammar(said)).toBe(said) })
+})
+
 describe("tidying never loses a word", () => {
   const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").split(/\s+/).filter(Boolean).join(" ")
   test("the words the old matching swallowed", () => {
