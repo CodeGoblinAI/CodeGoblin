@@ -110,6 +110,29 @@ try {
   const arrows = await page.evaluate(() => ["#send .i-send", "#jump-bottom .i", "#bp-back .i", "#bp-forward .i", "#bp-window .i"].map((q) => document.querySelector(q + " use")?.getAttribute("href")))
   check("send, jump to bottom, back, forward and open-in-a-window are one arrow, turned", arrows.every((h) => h === "#i-arrow"), JSON.stringify(arrows))
 
+  // The panel buttons stay put (as Claude's): a real mouse clicks the same spot twice and the panel shuts and opens
+  // again; nothing on screen sits under a button, panel open or shut.
+  const covered = () => page.evaluate(() => {
+    const hits = []
+    const buttons = ["sessions-toggle", "browser-toggle", "activity-toggle"].map((id) => document.getElementById(id).getBoundingClientRect())
+    for (const el of document.querySelectorAll(".brand img, .brand span, #new-session, #session-title, #usage-readout, .act-head > *, .bp-tabs > *")) {
+      const r = el.getBoundingClientRect()
+      if (!r.width || !el.getClientRects().length || getComputedStyle(el).visibility === "hidden") continue
+      if (buttons.some((b) => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top)) hits.push(el.id || el.className || el.tagName)
+    }
+    return hits
+  })
+  for (const id of ["sessions-toggle", "activity-toggle"]) {
+    const at = await page.locator("#" + id).boundingBox()
+    const was = await page.getAttribute("#" + id, "aria-expanded")
+    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2); await delay(450)
+    const middle = { state: await page.getAttribute("#" + id, "aria-expanded"), box: await page.locator("#" + id).boundingBox(), covered: await covered() }
+    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2); await delay(450)
+    check(`the ${id === "sessions-toggle" ? "conversation list" : "activity"} button stays put: the same spot clicked twice shuts and reopens it, nothing under it`,
+      middle.state !== was && (await page.getAttribute("#" + id, "aria-expanded")) === was && Math.abs(middle.box.x - at.x) < 1 && Math.abs(middle.box.y - at.y) < 1 && middle.covered.length === 0 && (await covered()).length === 0,
+      JSON.stringify({ was, middle }))
+  }
+
   // 3. Answered while you were in another tab.
   await hide(page)
   plan.push({ wait: 1200, reply: { text: "All three pass." } })

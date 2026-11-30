@@ -791,6 +791,22 @@
   .row.session:has(.confirm) .actions { display: flex; }
   .row.session:has(.confirm) :is(.when, .state) { display: none; }
   #sessions-toggle { position: relative; }
+
+  /* The buttons that open and shut the side panels stay where they are, as Claude's does: on a wide screen they sit
+     in the window's top corners - over a panel while it is open, over the conversation's header while it is not -
+     so a second click lands where the first did. (They used to ride the panel's edge and slide out from under the
+     pointer.) On a phone the panels are drawers below the header, so there they stay in the header. */
+  @media (min-width: 651px) {
+    #sessions-toggle, #browser-toggle, #activity-toggle { position: fixed; top: 7px; z-index: 31; }
+    #sessions-toggle { left: 10px; }
+    #activity-toggle { right: 10px; }
+    #browser-toggle { right: 44px; }
+    aside .brand { padding-left: 48px; }
+    body.hide-sessions .layout-controls { padding-left: 50px; }
+    body.hide-activity:not(:has(> section.browser:not([hidden]))) .layout-controls { padding-right: 84px; }
+    body.hide-activity .bp-tabs { padding-right: 84px; }
+    .act-head { padding-right: 72px; }
+  }
   body.hide-sessions #sessions-toggle.unread::after { content: ""; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--goblin); box-shadow: 0 0 0 2px var(--bg); }
 
   @media (prefers-reduced-motion: reduce) {
