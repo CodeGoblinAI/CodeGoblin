@@ -77,6 +77,8 @@ try {
   for (let i = 0; i < 6; i++) { await w.page.locator("#mic").click(); await delay(60 + i * 40); await w.page.locator("#mic").click(); await delay(120) }
   await w.page.waitForFunction(() => !document.getElementById("input").readOnly, null, { timeout: 15000 }).catch(() => {})
   await delay(800)
+  // A start asked for while the last recording is being turned into text is done after it.
+  await w.page.waitForFunction(() => !voiceRec && !voiceBusy && !voiceStarting, null, { timeout: 15000 }).catch(() => {})
   check("started and stopped six times at once: no microphone left open, the box unlocked", (await open()) === 0 && !(await box(w)).readOnly, JSON.stringify({ open: await open(), box: await box(w) }))
   await w.box.fill("")
   await w.page.locator("#mic").click()

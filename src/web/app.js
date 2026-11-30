@@ -2791,8 +2791,10 @@ async function runCommand(text) {
       void saveSettings({ voiceHold: webSettings.voiceHold === false }).then((r) => {
         if (r) note(r.settings.voiceHold ? "Hold Space to talk: on" : "Hold Space to talk: off - click the microphone or /voice to record")
       })
+    } else if (verb === "retry") {
+      void retryVoice()
     } else if (verb) {
-      note("Use /voice to record, or /voice setup, /voice hold, /voice cancel.")
+      note("Use /voice to record, or /voice setup, /voice hold, /voice retry, /voice cancel.")
     } else if (voiceRec) void finishVoice()
     else void startVoice(false)
     return true
@@ -5180,10 +5182,20 @@ const micTime = document.getElementById("mic-time")
 let voiceRec = null // { stream, startedAt, hold, live, pcm, length, levels, capture, meter, ticker } (openVoice)
 let voiceBusy = false
 
-function voiceHint(text) {
+function voiceHint(text, label, action) {
   const hint = document.getElementById("hint")
-  if (hint) hint.textContent = text
+  if (!hint) return
+  hint.textContent = text
+  if (!label) return
+  const button = document.createElement("button")
+  button.type = "button"
+  button.className = "hint-action"
+  button.textContent = label
+  button.onclick = action
+  hint.append(" ", button)
 }
+/** A recording that could not be turned into text (all of it, or from some point on), kept to try again. */
+let voiceKept = null
 
 /** `samples` (16 kHz, -1 to 1) as 16-bit mono WAV, which is what the speech model reads. */
 function wavOf(samples) {
@@ -5198,20 +5210,29 @@ function wavOf(samples) {
 
 /**
  * The microphone, kept as 16 kHz samples as it arrives, with how loud each 20 ms of it was. (It was recorded as
- * compressed audio and decoded whole for every look, which grew with every second spoken.)
+ * compressed audio and decoded whole for every look, which grew with every second spoken.) It is taken on the audio
+ * thread (voice-capture.js), where a page or computer that is busy cannot spoil it.
  */
-function startCapture(stream, rec) {
+async function openCapture(stream) {
   const Ctx = window.AudioContext || window.webkitAudioContext
   const ctx = new Ctx()
-  const source = ctx.createMediaStreamSource(stream)
-  const tap = ctx.createScriptProcessor(4096, 1, 1)
+  try {
+    await ctx.audioWorklet.addModule("/voice-capture.js")
+    const source = ctx.createMediaStreamSource(stream)
+    const tap = new AudioWorkletNode(ctx, "cg-capture", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: "explicit" })
+    return { ctx, source, tap }
+  } catch (error) {
+    void ctx.close().catch(() => {})
+    throw error
+  }
+}
+function startCapture(capture, rec) {
+  const { ctx, source, tap } = capture
   const mute = ctx.createGain()
   mute.gain.value = 0
-  source.connect(tap); tap.connect(mute); mute.connect(ctx.destination)
   const ratio = ctx.sampleRate / 16000
   let rest = new Float32Array(0)
-  tap.onaudioprocess = (event) => {
-    const fresh = event.inputBuffer.getChannelData(0)
+  const take = (fresh) => {
     const all = new Float32Array(rest.length + fresh.length)
     all.set(rest); all.set(fresh, rest.length)
     // Down to 16 kHz by averaging each output sample's span of input (a plain pick would alias).
@@ -5232,14 +5253,22 @@ function startCapture(stream, rec) {
       rec.levels.push(Math.sqrt(sum / 320))
     }
   }
-  rec.capture = { ctx, source, tap }
+  // Resolved once the last of the sound has arrived: what the audio thread had not handed over yet is the last syllable.
+  rec.ended = new Promise((done) => { tap.port.onmessage = (event) => event.data === "end" ? done() : take(event.data) })
+  source.connect(tap); tap.connect(mute); mute.connect(ctx.destination)
+  rec.capture = capture
 }
 function stopCapture(rec) {
   if (!rec?.capture) return
-  rec.capture.tap.onaudioprocess = null
-  try { rec.capture.source.disconnect() } catch {}
-  void rec.capture.ctx.close().catch(() => {})
+  const { ctx, source, tap } = rec.capture
   rec.capture = null
+  tap.port.postMessage("stop")
+  rec.ended = Promise.race([rec.ended, new Promise((late) => setTimeout(late, 500))])
+  void rec.ended.then(() => {
+    tap.port.onmessage = null
+    try { source.disconnect() } catch {}
+    void ctx.close().catch(() => {})
+  })
 }
 
 /**
@@ -5313,9 +5342,14 @@ function endVoiceUi() {
 // A second click, or Space still held, in that moment opened it a second time, and the first stream was never
 // closed: the browser kept showing it recording after a discard.
 let voiceStarting = false
+// Said in that moment: not after all (a click again, Space let go, Esc). It was ignored, and the microphone came on.
+let voiceDropped = false
+// A click while the last recording is still being turned into text: record again straight after.
+let voiceNext = false
 async function startVoice(hold = false) {
   if (voiceRec || voiceBusy || voiceStarting) return
   voiceStarting = true
+  voiceDropped = false
   try { await openVoice(hold) } finally { voiceStarting = false }
 }
 async function openVoice(hold) {
@@ -5326,6 +5360,14 @@ async function openVoice(hold) {
   let stream
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }) }
   catch { voiceHint("the microphone is blocked - allow it for this page, then try again"); return }
+  let capture
+  try { capture = await openCapture(stream) } catch { stream.getTracks().forEach((track) => track.stop()); voiceHint("this browser cannot record audio"); return }
+  if (voiceDropped) {
+    stream.getTracks().forEach((track) => track.stop())
+    void capture.ctx.close().catch(() => {})
+    voiceHint(hold ? "that was too short - hold Space while you speak" : "recording discarded")
+    return
+  }
   const startedAt = Date.now()
   // Where the words go: at the caret, after a space if needed. While you talk they are written there as heard (the
   // box is read-only meanwhile, so nothing typed shifts them). parts: the stretches before a pause, heard for good;
@@ -5335,16 +5377,22 @@ async function openVoice(hold) {
   const live = { start: at, length: 0, lead: before && !/\s$/.test(before) ? " " : "", timer: 0, step: null, parts: [], tail: "", closed: 0, problem: "" }
   voiceRec = { stream, startedAt, hold, live, pcm: new Float32Array(16000 * 30), length: 0, levels: [], capture: null,
     ticker: setInterval(() => { micTime.textContent = Math.floor((Date.now() - startedAt) / 1000) + "s" }, 250) }
-  try { startCapture(stream, voiceRec) } catch { stream.getTracks().forEach((track) => track.stop()); voiceRec = null; voiceHint("this browser cannot record audio"); return }
+  startCapture(capture, voiceRec)
+  // The microphone was unplugged, or another program took it: what was said until then is still worth having.
+  const rec = voiceRec
+  stream.getAudioTracks()[0].onended = () => { if (voiceRec === rec) { live.unplugged = true; void finishVoice() } }
   input.readOnly = true
   input.classList.add("dictating")
+  // The model loads while you talk, so the first words come sooner.
+  void fetch("/api/voice/warm", { method: "POST" }).catch(() => {})
   scheduleLiveText(voiceRec)
   voiceRec.meter = motionOn() ? startVoiceMeter(stream) : null
   micBtn.classList.add("listening")
   micBtn.setAttribute("aria-pressed", "true")
   micTime.textContent = "0s"; micTime.hidden = false
-  voiceHint(hold ? "listening - let go of Space to finish" : "listening - click the microphone or press Enter to finish, Esc to discard")
+  voiceHint(listeningHint(hold))
 }
+const listeningHint = (hold) => hold ? "listening - let go of Space to finish" : "listening - click the microphone or press Enter to finish, Esc to discard"
 
 /** The words heard so far, written where they will go, as provisional text. */
 function showLiveText(rec, text) {
@@ -5356,13 +5404,14 @@ function showLiveText(rec, text) {
 }
 const liveWords = (live) => [...live.parts, live.tail].filter(Boolean).join(" ")
 
-/** A stretch of the recording turned into text ("" if nothing was heard; a problem is kept to say at the end). */
+/** A stretch of the recording turned into text: "" if nothing was said in it, null if it could not be done (and why is kept). */
 async function hear(rec, from, to) {
   try {
     const result = await fetch("/api/voice/transcribe", { method: "POST", headers: { "content-type": "audio/wav" }, body: wavOf(rec.pcm.subarray(from, to)) }).then((r) => r.json())
-    if (result.message) rec.live.problem = result.message
-    return typeof result.text === "string" ? result.text.trim() : ""
-  } catch { return "" }
+    if (typeof result.text === "string") return result.text.trim()
+    rec.live.problem = result.message || "That could not be turned into text."
+  } catch { rec.live.problem = "CodeGoblin is not answering." }
+  return null
 }
 
 /**
@@ -5370,17 +5419,25 @@ async function hear(rec, from, to) {
  * kept, then the open tail is turned into text again and everything is shown. A look costs about the same however long
  * you have been talking (test/voice-eval/live-bench.ts: a steady ~0.4 of one core, against two cores and climbing
  * when the whole recording was redone each time), and stopping waits only for the tail. Looks never overlap.
+ * A stretch that fails (no memory for the model, the server away) ends the look where it is, and the next look starts
+ * there again: passed over, it was a hole in what you said that nothing mentioned.
  */
 function liveStep(rec, last = false) {
   const { live } = rec
   const run = async () => {
+    live.failed = false
     for (const cut of liveCuts(rec, live.closed)) {
       if (cut <= live.closed) continue
       const words = await hear(rec, live.closed, cut)
+      if (words === null) { live.failed = true; live.tail = ""; return }
       live.parts.push(words); live.closed = cut; live.tail = ""
     }
     const end = rec.length
-    if (end - live.closed > 16000 * (last ? 0.1 : 0.3)) live.tail = await hear(rec, live.closed, end)
+    if (end - live.closed > 16000 * (last ? 0.1 : 0.3)) {
+      const words = await hear(rec, live.closed, end)
+      if (words === null) { live.failed = true; if (last) live.tail = ""; return }
+      live.tail = words
+    }
     if (!last && voiceRec === rec) showLiveText(rec, liveWords(live))
   }
   live.step = (live.step ?? Promise.resolve()).then(run, run)
@@ -5389,8 +5446,15 @@ function liveStep(rec, last = false) {
 function scheduleLiveText(rec, wait = 1100) {
   rec.live.timer = setTimeout(async () => {
     if (voiceRec !== rec || voiceBusy) return
+    const started = performance.now()
     await liveStep(rec)
-    if (voiceRec === rec && !voiceBusy) scheduleLiveText(rec)
+    if (voiceRec !== rec || voiceBusy) return
+    if (rec.live.failed !== Boolean(rec.live.told)) {
+      rec.live.told = rec.live.failed
+      voiceHint(rec.live.failed ? "still listening, and nothing is lost - the text is held up: " + rec.live.problem : listeningHint(rec.hold))
+    }
+    // On a busy computer a look takes longer, and is taken less often: never more than half the time.
+    scheduleLiveText(rec, rec.live.failed ? 4000 : Math.max(1100, Math.min(8000, performance.now() - started)))
   }, wait)
 }
 
@@ -5424,22 +5488,44 @@ function settleSpoken(live, heard, tidied) {
 async function finishVoice() {
   if (!voiceRec || voiceBusy) return
   const rec = voiceRec
+  stopCapture(rec)
+  endVoiceUi()
+  await settleVoice(rec)
+}
+
+/** The recording that was kept, tried again: what it had not got to goes in at the caret. */
+async function retryVoice() {
+  const rec = voiceKept
+  if (voiceRec || voiceBusy) return
+  if (!rec) { voiceHint("there is no recording to try again"); return }
+  voiceKept = null
+  const at = input.selectionStart ?? input.value.length
+  const before = input.value.slice(0, at)
+  Object.assign(rec.live, { start: at, length: 0, lead: before && !/\s$/.test(before) ? " " : "", parts: [], tail: "", problem: "", step: null })
+  await settleVoice(rec)
+}
+
+async function settleVoice(rec) {
   const { live } = rec
   voiceBusy = true
   micBtn.classList.add("busy")
-  stopCapture(rec)
-  endVoiceUi()
   // Still locked until the final words are in: typed meanwhile, they would be written over.
   input.readOnly = true
   input.classList.add("dictating")
   voiceHint("turning speech into text…")
+  const slow = setTimeout(() => voiceHint("still turning speech into text - the computer is busy; your recording is safe"), 6000)
   try {
     // The last look: stretches ended since the one before, then the tail to the very end.
+    await rec.ended
     await liveStep(rec, true)
+    clearTimeout(slow)
     const heard = liveWords(live)
+    if (live.failed) voiceKept = rec
+    const keep = () => voiceHint((heard ? "that is as far as it got: " : "") + live.problem + " Your recording is kept.", "Try again", () => void retryVoice())
     if (!heard) {
       settleSpoken(live, "", "")
-      voiceHint(live.problem || "heard nothing - is the microphone on?")
+      if (live.failed) keep()
+      else voiceHint(live.unplugged ? "the microphone was disconnected before anything was heard" : "heard nothing - is the microphone on?")
       return
     }
     // Tidied with the conversation's own words and the project's file names (voice-cleanup.ts on the server).
@@ -5447,16 +5533,20 @@ async function finishVoice() {
       .then((r) => r.json()).catch(() => ({ text: heard }))
     const tidied = typeof result.text === "string" && result.text ? result.text : heard
     settleSpoken(live, heard, tidied)
-    voiceHint(tidied !== heard
+    if (live.failed) keep()
+    else voiceHint(live.unplugged ? "the microphone was disconnected - this is what was heard until then" : tidied !== heard
       ? "from your voice - read it over, then Enter sends it (tidied: Ctrl+Z shows it as heard)"
       : "from your voice - read it over, then Enter sends it")
   } catch {
-    voiceHint("could not turn that recording into text")
+    voiceKept = rec
+    voiceHint("could not turn that recording into text. It is kept.", "Try again", () => void retryVoice())
   } finally {
+    clearTimeout(slow)
     voiceBusy = false
     input.readOnly = false
     input.classList.remove("dictating")
     micBtn.classList.remove("busy")
+    if (voiceNext) { voiceNext = false; void startVoice(false) }
   }
 }
 
@@ -5521,14 +5611,20 @@ function openVoiceSetup(state) {
   if (state.preparing) poll = setInterval(refresh, 1000)
 }
 
-micBtn.addEventListener("click", () => { if (voiceRec) void finishVoice(); else void startVoice(false) })
+micBtn.addEventListener("click", () => {
+  if (voiceRec) void finishVoice()
+  else if (voiceStarting) voiceDropped = !voiceDropped
+  else if (voiceBusy) voiceNext = !voiceNext
+  else void startVoice(false)
+})
 
 // Holding Space in an empty prompt records; letting go finishes. A browser does say when a key is released,
 // and marks the repeats of a held key, so a tap of the bar is still just a space.
-let spaceRepeats = 0
+let spaceRepeats = 0, voiceHeld = false
 // While recording, Enter finishes and Esc discards wherever the focus is - after a click on the microphone it is on
 // the microphone, and these keys did nothing there although the hint offered them. (A dialog keeps its own keys.)
 window.addEventListener("keydown", (event) => {
+  if (voiceStarting && event.key === "Escape") voiceDropped = true
   if (!voiceRec || document.querySelector("dialog[open]")) return
   if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); cancelVoice() }
   else if (event.key === "Enter") { event.preventDefault(); event.stopImmediatePropagation(); void finishVoice() }
@@ -5543,12 +5639,15 @@ input.addEventListener("keydown", (event) => {
   if (event.key !== " " || !event.repeat) { spaceRepeats = 0; return }
   if (input.value.trim()) return
   event.preventDefault()
-  if (++spaceRepeats === 3) { input.value = ""; input.dispatchEvent(new Event("input", { bubbles: true })); void startVoice(true) }
+  if (++spaceRepeats === 3) { input.value = ""; input.dispatchEvent(new Event("input", { bubbles: true })); voiceHeld = true; void startVoice(true) }
 }, true)
 input.addEventListener("keyup", (event) => {
   if (event.key !== " ") return
   spaceRepeats = 0
+  const held = voiceHeld
+  voiceHeld = false
   if (voiceRec && voiceRec.hold) void finishVoice()
+  else if (voiceStarting && held) voiceDropped = true
 }, true)
 
 // --- background jobs ------------------------------------------------------------------------------------

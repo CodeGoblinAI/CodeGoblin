@@ -6,6 +6,8 @@ import { randomBytes } from "node:crypto"
 import type { ChildProcess } from "node:child_process"
 import { spawn } from "../platform/process"
 import { Global } from "../platform/paths"
+import { contextBytes, ggufSettings } from "./gguf"
+import { amount, freeMemory, graphicsMemory, memoryExit, OUT_OF_MEMORY } from "./machine"
 
 /**
  * CG-Next's own llama.cpp runtime.
@@ -38,7 +40,8 @@ export type ModelFile = {
 
 export type Engine = { path: string; source: "owned" | "configured" | "shared"; gpu: boolean }
 
-export type ModelPrefs = { tools?: boolean; context?: number }
+/** keep: minutes it stays loaded unused; 0 is until CG-Next exits. */
+export type ModelPrefs = { tools?: boolean; context?: number; keep?: number }
 
 const exe = (platform: NodeJS.Platform = process.platform) => platform === "win32" ? "llama-server.exe" : "llama-server"
 const sharedRuntime = () => path.join(Global.Path.home, ".local", "share", "codegoblin", "runtime")
@@ -185,14 +188,29 @@ export function contextFor(model: Pick<ModelFile, "id">, prefs = readPrefs()): n
  */
 const BONSAI_ARGS = ["--cache-type-k", "q4_0", "--cache-type-v", "q4_0", "-fa", "on", "--temp", "1.0", "--top-p", "0.95", "--top-k", "20"]
 
-export function serverArgs(input: { model: ModelFile; port: number; context: number; gpu: boolean }): string[] {
+/** Minutes a model stays loaded with nothing asked of it. It can be most of a graphics card, held from everything else. */
+export const DEFAULT_KEEP = 15
+export function keepFor(model: Pick<ModelFile, "id">, prefs = readPrefs()): number {
+  const chosen = prefs[model.id]?.keep
+  return typeof chosen === "number" && chosen >= 0 ? chosen : DEFAULT_KEEP
+}
+
+/**
+ * `fit`: this llama.cpp can work out for itself how many layers the graphics card has room for now, and does as long as
+ * no number is given; the value is the megabytes of the card to leave alone. "99" was always given, which beside other
+ * work on the card never finished an answer and halved the other work's speed.
+ *
+ * How much is left alone matters as much (Qwen3-8B, 8 GB card, nothing else on it): all layers given 42 tokens/s; fitted
+ * with llama.cpp's own 1 GB left 17; with 128 MB left 43.
+ */
+export function serverArgs(input: { model: ModelFile; port: number; context: number; gpu: boolean; fit?: number }): string[] {
   return [
     "--model", input.model.path,
     "--alias", input.model.id,
     "--host", "127.0.0.1",
     "--port", String(input.port),
     "--ctx-size", String(input.context),
-    "--n-gpu-layers", input.gpu ? "99" : "0",
+    ...(input.gpu && input.fit !== undefined ? ["--fit", "on", "--fit-target", String(input.fit)] : ["--n-gpu-layers", input.gpu ? "99" : "0"]),
     // One slot: follow-up turns reuse its prompt cache instead of re-reading
     // the whole conversation, and a summary waits rather than fighting for VRAM.
     "--parallel", "1",
@@ -208,6 +226,55 @@ export function logTail(lines = 6): string {
     return raw.slice(-4000).trimEnd().split(/\r?\n/).filter((line) => line.trim()).slice(-lines).join("\n")
   } catch { return "" }
 }
+
+const fits = new Map<string, boolean>()
+/** Whether this engine can fit a model to the graphics memory that is free (llama.cpp since December 2025). Asked of it once. */
+export async function engineFits(engine: string): Promise<boolean> {
+  let key: string
+  try { key = engine + ":" + fs.statSync(engine).mtimeMs } catch { return false }
+  const known = fits.get(key)
+  if (known !== undefined) return known
+  let can = false
+  try {
+    const proc = Bun.spawn([engine, "--help"], { cwd: path.dirname(engine), stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true })
+    const slow = setTimeout(() => proc.kill(), 15_000)
+    can = /--fit\b/.test(await new Response(proc.stdout).text().finally(() => clearTimeout(slow)))
+  } catch {}
+  fits.set(key, can)
+  return can
+}
+
+/**
+ * Megabytes of the card left alone. Next to nothing when the card is the model's; a gigabyte when something else is
+ * working on it - more of it taken than a desktop and a browser take - and will want more as it goes.
+ */
+const marginFor = (graphics: { free: number; total: number } | undefined) => !graphics ? 256 : graphics.total - graphics.free > 2 * 1024 ** 3 ? 1024 : 128
+const SPARE_MEMORY = 1024 ** 3
+/** What llama.cpp works in, beside the weights and the context. */
+const WORKSPACE = 300 * 1024 ** 2
+
+/** Room for a model now, on the card and in memory together; undefined when it cannot be told. */
+async function roomFor(gpu: boolean, graphics = gpu ? graphicsMemory() : Promise.resolve(undefined)): Promise<{ bytes: number; said: string; graphics?: { free: number; total: number } } | undefined> {
+  const memory = freeMemory()
+  const card = await graphics
+  // A card that cannot be asked (AMD, Intel): the engine sees to it.
+  if (memory === undefined || (gpu && !card)) return undefined
+  return {
+    graphics: card,
+    bytes: (card ? Math.max(0, card.free - marginFor(card) * 1024 ** 2) : 0) + Math.max(0, memory - SPARE_MEMORY),
+    said: (card ? `${amount(card.free)} of graphics memory and ` : "") + `${amount(memory)} of memory ${card ? "are" : "is"} free`,
+  }
+}
+
+/** What a model takes at this much context; its weights alone where its header does not say. */
+export function needsOf(model: ModelFile, context: number): { bytes: number; context?: number } {
+  const taken = contextBytes(ggufSettings(model.path), context, isBonsai(model.id) ? 0.5625 : 2)
+  return taken === undefined ? { bytes: model.sizeBytes } : { bytes: model.sizeBytes + taken + WORKSPACE, context: taken }
+}
+
+/** Why a load or an answer ended, in a sentence, where it was for want of memory; what follows it is the engine's own log. */
+const memoryTrouble = (code: number | null, tail: string) => memoryExit(code) || OUT_OF_MEMORY.test(tail)
+const WHAT_HELPS = "Closing something frees some; a smaller model or less context (/local context 8192) needs less."
 
 const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM" } }
 
@@ -247,13 +314,15 @@ export type Lease = { baseUrl: string; key: string; model: ModelFile; tools: boo
 
 type Running = {
   child: ChildProcess; model: ModelFile; port: number; key: string; context: number; gpu: boolean
-  startedAt: number; ready: boolean; leases: number; stopping: boolean
+  startedAt: number; ready: boolean; leases: number; stopping: boolean; idle?: ReturnType<typeof setTimeout>
 }
 
 export type RuntimeDeps = {
   spawn: (command: string[], options: Parameters<typeof spawn>[1]) => ChildProcess
   env: Env
   readyTimeoutMs: number
+  /** Milliseconds in a "minute" of keeping a model loaded; a test makes them short. */
+  minuteMs?: number
 }
 
 export class LocalRuntime {
@@ -263,6 +332,7 @@ export class LocalRuntime {
   private reclaimedOnce = false
   private reclaimed: string[] = []
   private exitHooked = false
+  private allowed = new Set<string>()
 
   constructor(private deps: RuntimeDeps = { spawn, env: process.env, readyTimeoutMs: 180_000 }) {}
 
@@ -273,6 +343,15 @@ export class LocalRuntime {
       state: run.ready ? "ready" : "loading", model: run.model.id, port: run.port, pid: run.child.pid ?? 0,
       context: run.context, gpu: run.gpu, since: run.startedAt, busy: run.leases, reclaimed: this.reclaimed,
     }
+  }
+
+  /** Load this model at its next prompt whatever room there is for it. */
+  allow(modelId: string) { this.allowed.add(modelId) }
+
+  /** What the server died of, if it has; its end can arrive a moment after its connection's. */
+  async whyStopped(): Promise<string | undefined> {
+    for (let waited = 0; this.running && waited < 1000; waited += 50) await sleep(50)
+    return this.running ? undefined : this.lastError
   }
 
   /** True when this model is already loaded and answering - nothing to wait for. */
@@ -305,22 +384,79 @@ export class LocalRuntime {
       run = undefined
     }
     if (!run) run = await this.start(model, signal)
+    clearTimeout(run.idle)
     run.leases++
     let released = false
     const held = run
     return {
       baseUrl: `http://127.0.0.1:${run.port}/v1`, key: run.key, model: run.model, tools: toolsFor(run.model).on,
-      release: () => { if (!released) { released = true; held.leases = Math.max(0, held.leases - 1) } },
+      release: () => {
+        if (released) return
+        released = true
+        held.leases = Math.max(0, held.leases - 1)
+        if (!held.leases) this.rest(held)
+      },
     }
   }
 
-  private async start(model: ModelFile, signal?: AbortSignal): Promise<Running> {
-    const engine = findEngine(this.deps.env, process.platform, model.id)
+  /** Unloads a model nothing has been asked of for a while: what it holds is most of a graphics card. */
+  private rest(run: Running) {
+    clearTimeout(run.idle)
+    const keep = keepFor(run.model)
+    if (!keep) return
+    run.idle = setTimeout(() => {
+      // In the queue, so it cannot meet a prompt that is just being answered.
+      const next = this.chain.catch(() => {}).then(() => this.running === run && !run.leases ? this.stopNow() : false)
+      this.chain = next
+    }, keep * (this.deps.minuteMs ?? 60_000))
+    run.idle.unref?.()
+  }
+
+  /** Refuses a model there is plainly no room for: loading it anyway starves whatever else is running, a render among them. */
+  private async checkRoom(model: ModelFile, gpu: boolean, graphics: Promise<{ free: number; total: number } | undefined>) {
+    if (this.allowed.delete(model.id)) return
+    const room = await roomFor(gpu, graphics)
+    if (!room) return
+    const context = contextFor(model)
+    const needs = needsOf(model, context)
+    if (needs.bytes <= room.bytes) return
+    const count = (value: number) => value.toLocaleString("en-US")
+    const less = [8192, 4096].find((tokens) => tokens < context && needs.context !== undefined && needsOf(model, tokens).bytes <= room.bytes)
+    const smaller = less ? undefined : installedModels({ env: this.deps.env === process.env ? undefined : this.deps.env })
+      .filter((each) => each.id !== model.id && needsOf(each, contextFor(each)).bytes <= room.bytes).sort((a, b) => b.sizeBytes - a.sizeBytes)[0]
+    const others = this.otherServers()
+    throw new Error(`${model.id} was not loaded: it needs ${needs.context === undefined ? "at least" : "about"} ${amount(needs.bytes)}` +
+      (needs.context === undefined ? "" : ` (${amount(needs.context)} of it for ${count(context)} tokens of context)`) +
+      `, and ${room.said}, some of which is left for what else is running.` +
+      (others.length ? ` Another CodeGoblin window has ${others.join(" and ")} loaded; /local stop there frees it.` : "") +
+      (less ? ` /local context ${less} makes it fit.` : smaller ? ` ${smaller.id} would fit.` : " Closing something frees some.") +
+      ` /local anyway loads it regardless.`)
+  }
+
+  /** Models other CG-Next windows on this computer are serving now. */
+  private otherServers(): string[] {
+    try {
+      return fs.readdirSync(serversDir()).filter((name) => name.endsWith(".json")).flatMap((name) => {
+        try {
+          const record = JSON.parse(fs.readFileSync(path.join(serversDir(), name), "utf8")) as OwnerRecord
+          return record.ownerPid !== process.pid && alive(record.ownerPid) && alive(record.pid) ? [record.model] : []
+        } catch { return [] }
+      })
+    } catch { return [] }
+  }
+
+  private async start(model: ModelFile, signal?: AbortSignal, onCpu = false): Promise<Running> {
+    const found = findEngine(this.deps.env, process.platform, model.id)
+    const engine = found && { ...found, gpu: found.gpu && !onCpu }
     if (!engine) {
       throw new Error(this.deps.env.CODEGOBLIN_LOCAL_ENGINE?.trim()
         ? `CODEGOBLIN_LOCAL_ENGINE points at ${this.deps.env.CODEGOBLIN_LOCAL_ENGINE}, which does not exist.`
         : `No llama.cpp engine yet. /local engine install sets one up (about 36 MB), or put a llama-server in ${ownedEngineDir()}.`)
     }
+    const graphics = engine.gpu ? graphicsMemory() : Promise.resolve(undefined)
+    if (!onCpu) await this.checkRoom(model, engine.gpu, graphics)
+    const fit = engine.gpu && await engineFits(engine.path) ? marginFor(await graphics) : undefined
+    signal?.throwIfAborted()
     const context = contextFor(model)
     const key = randomBytes(24).toString("hex")
     const port = await freePort()
@@ -328,7 +464,7 @@ export class LocalRuntime {
     const log = fs.openSync(logPath(), "w")
     let child: ChildProcess
     try {
-      child = this.deps.spawn([engine.path, ...serverArgs({ model, port, context, gpu: engine.gpu })], {
+      child = this.deps.spawn([engine.path, ...serverArgs({ model, port, context, gpu: engine.gpu, fit })], {
         cwd: path.dirname(engine.path),
         stdio: ["ignore", log, log],
         // The key travels in the environment so it is not on the command line.
@@ -347,7 +483,9 @@ export class LocalRuntime {
     child.once("exit", (code) => {
       if (this.running === run) {
         this.running = undefined
-        if (!run.stopping) this.lastError = `llama-server stopped unexpectedly (exit ${code ?? "signal"}) serving ${model.id}.` + (logTail() ? "\n" + logTail() : "")
+        clearTimeout(run.idle)
+        if (!run.stopping) this.lastError = (memoryTrouble(code, logTail(40)) ? `There was not enough memory to keep ${model.id} running. ${WHAT_HELPS}\n` : "") +
+          `llama-server stopped unexpectedly (exit ${code ?? "signal"}) serving ${model.id}.` + (logTail() ? "\n" + logTail() : "")
         this.removeRecord()
       }
     })
@@ -358,7 +496,11 @@ export class LocalRuntime {
         signal?.throwIfAborted()
         if (child.exitCode !== null || this.running !== run) {
           const tail = logTail()
-          throw new Error(`llama-server stopped while loading ${model.id}.` + (tail ? "\nLast log lines:\n" + tail : ""))
+          const starved = memoryTrouble(child.exitCode, logTail(40))
+          const error = new Error((starved ? `There was not enough ${engine.gpu ? "graphics memory or memory" : "memory"} to load ${model.id}. ${WHAT_HELPS}\n` : "") +
+            `llama-server stopped while loading ${model.id}.` + (tail ? "\nLast log lines:\n" + tail : ""))
+          if (starved && engine.gpu) throw Object.assign(error, { starvedOnGpu: true })
+          throw error
         }
         try {
           const health = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) })
@@ -369,6 +511,11 @@ export class LocalRuntime {
       }
     } catch (error) {
       await this.stopNow()
+      // The card was too full: the processor runs it instead, slower, if ordinary memory has room.
+      if ((error as { starvedOnGpu?: boolean }).starvedOnGpu && !signal?.aborted) {
+        const free = freeMemory()
+        if (free === undefined || model.sizeBytes <= free - SPARE_MEMORY) return this.start(model, signal, true)
+      }
       if (!signal?.aborted) this.lastError = error instanceof Error ? error.message : String(error)
       throw error
     }
@@ -387,6 +534,7 @@ export class LocalRuntime {
     const run = this.running
     if (!run) return false
     run.stopping = true
+    clearTimeout(run.idle)
     const exited = run.child.exitCode !== null ? Promise.resolve() : new Promise<void>((resolve) => run.child.once("exit", () => resolve()))
     run.child.kill()
     await Promise.race([exited, sleep(5000)])

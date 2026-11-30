@@ -6,6 +6,8 @@
  */
 import page from "./index.html" with { type: "file" }
 import appJs from "./app.js" with { type: "file" }
+// The microphone's audio-thread half: a worklet can only be loaded from a file of its own.
+import voiceCapture from "./voice-capture.js" with { type: "file" }
 import logo from "./logo.png" with { type: "file" }
 import xtermJs from "../../node_modules/@xterm/xterm/lib/xterm.js" with { type: "file" }
 import xtermCss from "../../node_modules/@xterm/xterm/css/xterm.css" with { type: "file" }
@@ -19,7 +21,7 @@ import dracoWasm from "../../node_modules/three/examples/jsm/libs/draco/gltf/dra
 import basisJs from "../../node_modules/three/examples/jsm/libs/basis/basis_transcoder.js" with { type: "file" }
 import basisWasm from "../../node_modules/three/examples/jsm/libs/basis/basis_transcoder.wasm" with { type: "file" }
 
-export const ASSETS = { page, appJs, logo, xtermJs, xtermCss, addonFit, modelViewer, dracoWrapper, dracoWasm, basisJs, basisWasm } as unknown as Record<
-  "page" | "appJs" | "logo" | "xtermJs" | "xtermCss" | "addonFit" | "modelViewer" | "dracoWrapper" | "dracoWasm" | "basisJs" | "basisWasm",
+export const ASSETS = { page, appJs, voiceCapture, logo, xtermJs, xtermCss, addonFit, modelViewer, dracoWrapper, dracoWasm, basisJs, basisWasm } as unknown as Record<
+  "page" | "appJs" | "voiceCapture" | "logo" | "xtermJs" | "xtermCss" | "addonFit" | "modelViewer" | "dracoWrapper" | "dracoWasm" | "basisJs" | "basisWasm",
   string
 >

@@ -1,8 +1,8 @@
 /**
  * The speech engine, in a process of its own (see voice.ts).
  *
- * One request per line on stdin: { id, language, wav } with the WAV as base64, or { id, words } for the punctuation
- * model. One answer per line on stdout: { id, text } or { id, error }. A model loads on its first request and stays
+ * One request per line on stdin: { id, language, wav } with the WAV as base64, { id, words } for the punctuation
+ * model, or { id, warm } to load the speech model ahead of them. One answer per line on stdout: { id, text } or { id, error }. A model loads on its first request and stays
  * loaded until the process ends.
  */
 import path from "node:path"
@@ -102,9 +102,9 @@ export async function serve() {
       if (!line.trim()) continue
       let id: number | undefined
       try {
-        const request = JSON.parse(line) as { id: number; language?: string; wav: string; words?: string }
+        const request = JSON.parse(line) as { id: number; language?: string; wav: string; words?: string; warm?: boolean }
         id = request.id
-        const text = typeof request.words === "string" ? punctuate(request.words) : recognise(new Uint8Array(Buffer.from(request.wav, "base64")), request.language || "auto")
+        const text = request.warm ? (engine(request.language || "auto"), "") : typeof request.words === "string" ? punctuate(request.words) : recognise(new Uint8Array(Buffer.from(request.wav, "base64")), request.language || "auto")
         process.stdout.write(JSON.stringify({ id, text }) + "\n")
       } catch (error) {
         process.stdout.write(JSON.stringify({ id, error: error instanceof Error ? error.message : String(error) }) + "\n")

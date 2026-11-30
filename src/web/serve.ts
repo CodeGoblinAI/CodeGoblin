@@ -1085,6 +1085,10 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
   if (url.pathname === "/api/voice/cancel" && request.method === "POST") {
     return json({ cancelled: voice.cancelVoiceSetup() })
   }
+  if (url.pathname === "/api/voice/warm" && request.method === "POST") {
+    voice.warmVoice()
+    return json({ warming: true })
+  }
   if (url.pathname === "/api/voice/transcribe" && request.method === "POST") {
     const why = voice.voiceProblem()
     if (why) return json({ message: why }, 409)
@@ -1702,8 +1706,8 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     })
   }
 
-  if (url.pathname === "/app.js") {
-    return new Response(file(ASSETS.appJs), {
+  if (url.pathname === "/app.js" || url.pathname === "/voice-capture.js") {
+    return new Response(file(url.pathname === "/app.js" ? ASSETS.appJs : ASSETS.voiceCapture), {
       headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
     })
   }

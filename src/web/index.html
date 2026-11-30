@@ -190,6 +190,8 @@
   .mic.busy { color: var(--gold); cursor: progress; }
   .mic.busy svg { animation: breathe .8s ease-in-out infinite alternate; }
   .mic-time { font-variant-numeric: tabular-nums; transition: opacity .2s; }
+  .hint-action { font: inherit; color: inherit; background: none; border: 1px solid currentColor; border-radius: 6px; padding: 0 7px; margin-left: 4px; cursor: pointer; }
+  .hint-action:hover, .hint-action:focus-visible { background: color-mix(in srgb, currentColor 14%, transparent); }
   @keyframes mic-on { from { scale: .8; } }
   @keyframes breathe { from { opacity: .3; } }
   .voice-setup { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); color: var(--text); padding: 20px 22px; width: min(460px, calc(100vw - 32px)); }

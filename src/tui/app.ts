@@ -4348,13 +4348,33 @@ async function finishListening() {
   transcribing = true
   status = "turning speech into text…"
   render()
+  let wav: Uint8Array | undefined
+  try {
+    wav = await mine.recording.stop()
+  } catch (error) {
+    status = "voice: " + (error instanceof Error ? error.message : "could not save that recording")
+  }
+  transcribing = false
+  render()
+  if (wav) await intoPrompt(wav, mine.hold)
+}
+
+/** A recording that could not be turned into text, kept in memory for /voice retry. */
+let keptRecording: Uint8Array | undefined
+
+/** What was said, at the cursor. A recording that cannot be turned into text is kept: saying it all again was the only way. */
+async function intoPrompt(wav: Uint8Array, hold: boolean) {
+  transcribing = true
+  status = "turning speech into text…"
+  render()
   try {
     // Tidied as the web app does: filler out, the conversation's names spelled as written (voice-cleanup.ts).
-    const heard = await transcribe(await mine.recording.stop(), settings.voiceLanguage)
+    const heard = await transcribe(wav, settings.voiceLanguage)
+    if (keptRecording === wav) keptRecording = undefined
     const saved = await settingsStore.load()
     const tidied = tidyDictation(heard, contextTerms(recentText(messages)), saved.vocabulary)
     const text = saved.voiceCommas ? await addMissingCommas(tidied) : tidied
-    if (!text) status = "heard nothing - is the microphone on? " + (mine.hold ? "hold space, wait for the red dot, then speak" : "/voice tries again")
+    if (!text) status = "heard nothing - is the microphone on? " + (hold ? "hold space, wait for the red dot, then speak" : "/voice tries again")
     else {
       const state = composerState()
       const before = state.text.slice(0, state.cursor)
@@ -4362,7 +4382,9 @@ async function finishListening() {
       status = "from your voice - read it over, then enter sends it"
     }
   } catch (error) {
-    status = "voice: " + (error instanceof Error ? error.message : "could not transcribe that")
+    keptRecording = wav
+    // What to do first: the line is cut at the window's width.
+    status = "recording kept, /voice retry tries it again - " + (error instanceof Error ? error.message : "could not turn it into text")
   } finally {
     transcribing = false
     render()
@@ -4517,7 +4539,12 @@ async function voiceCommand(given: string) {
     status = settings.voiceHold ? "hold space to talk: on" : "hold space to talk: off - /voice still records"
     return
   }
-  if (argument) { status = "/voice records · /voice setup · /voice words · /voice add · /voice hold · /voice cancel"; return }
+  if (argument === "retry") {
+    if (!keptRecording) status = "there is no recording to try again"
+    else if (!listening && !transcribing) await intoPrompt(keptRecording, false)
+    return
+  }
+  if (argument) { status = "/voice records · /voice setup · /voice words · /voice add · /voice hold · /voice retry · /voice cancel"; return }
   if (voiceProblem()) { openVoiceSetup(); return }
   await startListening(false)
 }

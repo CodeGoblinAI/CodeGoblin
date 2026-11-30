@@ -1,4 +1,4 @@
-import { contextFor, findEngine, installedModels, localRuntime, logPath, modelDirs, ownedEngineDir, readPrefs, savePrefs, toolsFor, type LocalRuntime } from "./local-runtime"
+import { contextFor, findEngine, installedModels, keepFor, localRuntime, logPath, modelDirs, ownedEngineDir, readPrefs, savePrefs, toolsFor, type LocalRuntime } from "./local-runtime"
 import { LOCAL_CATALOG, cancelDownload, currentDownload, isInstalled, lastDownload, progressText } from "./local-downloads"
 import { ENGINE_BUILD, buildsFor, engineChoices, engineInstall, installEngine, installedEngine } from "./local-engine"
 
@@ -15,7 +15,7 @@ const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1) + " GB"
 const count = (value: number) => value.toLocaleString("en-US")
 const minutes = (ms: number) => ms < 60_000 ? Math.max(1, Math.round(ms / 1000)) + " s" : Math.round(ms / 60_000) + " min"
 
-export const LOCAL_USAGE = "usage: /local, /local engine [install [vulkan|cuda|cpu|metal]], /local pull, /local cancel, /local stop, /local tools on|off|auto [model], /local context <tokens>|auto [model]"
+export const LOCAL_USAGE = "usage: /local, /local engine [install [vulkan|cuda|cpu|metal]], /local pull, /local cancel, /local stop, /local tools on|off|auto [model], /local context <tokens>|auto [model], /local keep <minutes>|always|auto [model], /local anyway [model]"
 
 export async function localCommand(argument: string, current?: string, runtime: LocalRuntime = localRuntime): Promise<string> {
   const [action = "", value, named] = argument.trim().split(/\s+/).filter(Boolean)
@@ -61,6 +61,21 @@ export async function localCommand(argument: string, current?: string, runtime: 
       await runtime.stop()
       return `Stopped llama-server (${status.model}); its memory is free again. It starts on the next prompt to a Local model.`
     }
+    case "anyway": {
+      const id = value ?? currentId
+      const file = id ? installedModels({ fresh: true }).find((model) => model.id === id) : undefined
+      if (!file) return id ? `${id} is not an installed local model; /local lists them.` : "Name a local model, or pick one under Local first: " + LOCAL_USAGE
+      runtime.allow(file.id)
+      return `${file.id} (${gb(file.sizeBytes)}) loads on its next prompt, whatever room there is. Other programs may slow down or run out of memory.`
+    }
+    case "keep": {
+      const asked = value === "auto" ? undefined : value === "always" ? 0 : Number(value)
+      if (value !== "auto" && value !== "always" && !(Number.isInteger(asked) && asked! >= 1 && asked! <= 1440)) return "A whole number of minutes from 1 to 1440, always, or auto."
+      const found = target()
+      if ("error" in found) return found.error!
+      savePrefs(found.file.id, { keep: asked })
+      return `${found.file.id}: ${keptFor(keepFor(found.file))}${value === "auto" ? " (default)" : ""}, from its next answer.`
+    }
     case "tools": {
       if (value !== "on" && value !== "off" && value !== "auto") return LOCAL_USAGE
       const found = target()
@@ -92,6 +107,8 @@ export async function localCommand(argument: string, current?: string, runtime: 
       return LOCAL_USAGE
   }
 }
+
+const keptFor = (minutesKept: number) => minutesKept ? `unloaded after ${minutesKept} min unused` : "stays loaded until CG-Next exits"
 
 /** Which llama-server runs, and how an install is going. */
 function engineLines(): string[] {
@@ -136,7 +153,7 @@ export function localStatus(runtime: LocalRuntime = localRuntime): string {
     if (status.lastError) lines.push("Last error: " + status.lastError.split(NEWLINE)[0], ...status.lastError.split(NEWLINE).slice(1).map((line) => "  " + line))
   } else {
     lines.push(`Server: ${status.state === "loading" ? "loading" : "serving"} ${status.model} · ${count(status.context)} context · up ${minutes(Date.now() - status.since)}` +
-      (status.busy ? ` · ${status.busy} answer${status.busy === 1 ? "" : "s"} running` : ""))
+      (status.busy ? ` · ${status.busy} answer${status.busy === 1 ? "" : "s"} running` : "") + " · " + keptFor(keepFor({ id: status.model })))
     lines.push(`  127.0.0.1:${status.port} · pid ${status.pid} · owned by this CG-Next; /local stop frees its memory`, "  log " + logPath())
   }
   if (status.reclaimed.length) lines.push("Cleaned up servers an earlier CG-Next run left behind: " + status.reclaimed.join(", "))
@@ -157,6 +174,6 @@ export function localStatus(runtime: LocalRuntime = localRuntime): string {
     }
   }
   lines.push("Looked in:", ...modelDirs().map((entry) => "  " + entry.dir + (entry.source === "owned" ? " (CG-Next's own)" : "")))
-  lines.push("", "/local engine · /local pull · /local stop · /local tools on|off|auto [model] · /local context <tokens>|auto [model]")
+  lines.push("", "/local engine · /local pull · /local stop · /local tools on|off|auto [model] · /local context <tokens>|auto [model] · /local keep <minutes>|always|auto [model]")
   return lines.join(NEWLINE)
 }

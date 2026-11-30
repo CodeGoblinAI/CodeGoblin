@@ -8,6 +8,7 @@ import { Global } from "../platform/paths"
 import { downloadModel, cancelDownload, type CatalogEntry, type Progress } from "./local-downloads"
 import { withCommas } from "./grammar"
 import { engineBytes, engineEntry, engineFetchable, installEngine } from "./voice-engine"
+import { amount, freeMemory, memoryExit, memoryTight, OUT_OF_MEMORY, TIGHT } from "./machine"
 
 /**
  * Voice input: speech turned into text on this machine, for the prompt box.
@@ -34,7 +35,7 @@ export const VOICE_LANGUAGES = ["auto", "en", "zh", "yue", "ja", "ko"] as const
 export const VOICE_NEEDS = {
   /** The model, plus the engine when this copy has to fetch that too (the built program, the first time). */
   get download() { return engineEntry() ? "229 MB" : "about 240 MB" },
-  disk: "about 250 MB", memory: "about 1 GB while it is listening or has just been used", time: "a few minutes (about four on a typical connection)" }
+  disk: "about 250 MB", memory: "about 0.5 GB while it is listening and for a few minutes after (less long when memory is short)", time: "a few minutes (about four on a typical connection)" }
 
 /** Where the model is kept. CG_VOICE_MODEL_DIR points at an existing copy instead (it is not verified). */
 export const voiceDir = () => process.env.CG_VOICE_MODEL_DIR || path.join(Global.Path.data, "voice", "sensevoice")
@@ -227,23 +228,27 @@ export function cancelVoiceSetup(): boolean {
 // --- recognition, in its own process ---------------------------------------------------------------------
 
 type Pending = { resolve: (text: string) => void; reject: (error: Error) => void }
-let worker: { proc: ReturnType<typeof Bun.spawn>; pending: Map<number, Pending>; idle?: ReturnType<typeof setTimeout> } | undefined
+type Worker = { proc: ReturnType<typeof Bun.spawn>; pending: Map<number, Pending>; idle?: ReturnType<typeof setTimeout> }
+let worker: Worker | undefined
 let nextId = 1
 /** The engine is let go after this long unused; the model stays on disk and loads again in about a second. */
 const IDLE_MS = 5 * 60_000
+/** How often an unused engine looks whether the computer needs its memory back sooner. */
+const lookMs = () => Number(process.env.CG_VOICE_LOOK_MS) || 30_000
+/** Loading and recognising take a second or two, and tens of them on a computer that is swapping. Past this it is stuck: out of memory, the engine can hang rather than fail. */
+const stuckMs = (seconds: number) => Number(process.env.CG_VOICE_STUCK_MS) || 45_000 + seconds * 4_000
+/** After the process dies, it is started without the comma model for a while: whatever ended it, that is one thing less. */
+let leanUntil = 0
 
-function startWorker() {
-  const proc = Bun.spawn(workerCommand("voice", new URL("./voice-worker.ts", import.meta.url)), {
+const script = () => process.env.CG_VOICE_WORKER ? [process.execPath, process.env.CG_VOICE_WORKER] : workerCommand("voice", new URL("./voice-worker.ts", import.meta.url))
+
+function startWorker(): Worker {
+  const proc = Bun.spawn(script(), {
     stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true,
-    env: { ...process.env, CG_VOICE_DIR: voiceDir(), CG_VOICE_ENGINE: engineEntry() ?? "", CG_VOICE_COMMAS: commasReady() ? commaDir() : "" },
+    env: { ...process.env, CG_VOICE_DIR: voiceDir(), CG_VOICE_ENGINE: engineEntry() ?? "", CG_VOICE_COMMAS: commasReady() && Date.now() >= leanUntil ? commaDir() : "" },
   })
   const pending = new Map<number, Pending>()
-  const mine = { proc, pending } as NonNullable<typeof worker>
-  const fail = (reason: string) => {
-    for (const each of pending.values()) each.reject(new Error(reason))
-    pending.clear()
-    if (worker === mine) worker = undefined
-  }
+  const mine: Worker = { proc, pending }
   void (async () => {
     let buffer = ""
     const decoder = new TextDecoder()
@@ -263,19 +268,26 @@ function startWorker() {
         }
       }
     } catch {}
-    fail("the speech engine stopped unexpectedly")
+    const code = await Promise.race([proc.exited, new Promise<undefined>((done) => setTimeout(done, 1000))])
+    // Not one of ours (stopVoice forgets it first): it died.
+    if (worker === mine) { worker = undefined; leanUntil = Date.now() + IDLE_MS }
+    for (const each of pending.values()) each.reject(new Error("the speech engine stopped unexpectedly" + (memoryExit(code) ? " (out of memory)" : "")))
+    pending.clear()
   })()
   return mine
 }
 
-/** Loads the speech engine ahead of the first recording, so that one is not kept waiting. */
+/** Loads the speech model ahead of the first recording, so that one is not kept waiting. */
 export function warmVoice() {
-  if (!worker && voiceState().ready) worker = startWorker()
+  if (worker || !voiceState().ready) return
+  void ask({ warm: true }, { limit: stuckMs(0) }).catch(() => {})
+  if (commasReady()) void ask({ words: "ready" }).catch(() => {})
 }
 
 /**
  * Text for a recording: 16 kHz, mono, 16-bit PCM WAV. The audio is handed to the engine in memory and
- * is not written anywhere.
+ * is not written anywhere. A process that fails is replaced once, without anyone being told: short of memory, the
+ * second start often works. Whoever calls keeps the recording until this has answered.
  */
 export async function transcribe(wav: Uint8Array, language: string = "auto", signal?: AbortSignal): Promise<string> {
   const why = voiceProblem()
@@ -283,43 +295,90 @@ export async function transcribe(wav: Uint8Array, language: string = "auto", sig
   const seconds = wavSeconds(wav)
   // Silence is not sent to the model: handed a quiet recording it invents a word ("Okay.").
   if (seconds < 0.3 || !heardSomething(wav)) return ""
-  const fresh = !worker
-  const answer = ask({ language: (VOICE_LANGUAGES as readonly string[]).includes(language) ? language : "auto", wav: Buffer.from(wav).toString("base64") }, signal)
-  // The comma model is loaded behind the first stretch (0.2 s), so that stopping never waits for it.
-  if (fresh && commasReady()) void ask({ words: "ready" }).catch(() => {})
-  return tidy(await answer)
+  const request = { language: (VOICE_LANGUAGES as readonly string[]).includes(language) ? language : "auto", wav: Buffer.from(wav).toString("base64") }
+  for (let again = false; ; again = true) {
+    const fresh = !worker
+    try {
+      const answer = ask(request, { signal, limit: stuckMs(seconds) })
+      // The comma model is loaded behind the first stretch (0.2 s), so that stopping never waits for it.
+      if (fresh && commasReady()) void ask({ words: "ready" }).catch(() => {})
+      return tidy(await answer)
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      if (signal?.aborted || reason === CANCELLED) throw error
+      if (again || reason === STUCK) throw new Error(voiceFailure(reason))
+      await new Promise((resolve) => setTimeout(resolve, 400))
+    }
+  }
+}
+
+const CANCELLED = "cancelled", STUCK = "took too long"
+
+/** Why speech could not be turned into text, as a sentence somebody can act on. */
+export function voiceFailure(reason: string, free = freeMemory()): string {
+  const have = free === undefined ? "" : amount(free) + " is free"
+  if (reason === STUCK) return "Turning speech into text took too long and was stopped" + (free !== undefined && free < TIGHT ? ": the computer is out of memory (" + have + ")." : ".")
+  if (free !== undefined && free < TIGHT / 2) return "There is not enough memory to turn speech into text: " + have + ", and the speech model needs about 0.5 GB. Closing something frees some."
+  // A model that does not fit is reported by the engine as a bad configuration; its files were checked when they were downloaded.
+  if (OUT_OF_MEMORY.test(reason) || /check your config/i.test(reason)) return "The speech model did not load, which is nearly always a lack of memory (it needs about 0.5 GB" + (have ? "; " + have : "") + "). Closing something frees some."
+  return "The speech engine failed: " + reason + "."
 }
 
 /** `text` with the commas it is missing, if the comma model is here; as it was if not, or if it takes over a second. */
 export async function addMissingCommas(text: string): Promise<string> {
-  if (!commasReady() || !engineEntry() || !text.trim()) return text
+  if (!commasReady() || !engineEntry() || !text.trim() || Date.now() < leanUntil) return text
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<string>((resolve) => { timer = setTimeout(() => resolve(text), 1500) })
   try { return await Promise.race([withCommas(text, (words) => ask({ words })), late]) } catch { return text } finally { clearTimeout(timer) }
 }
 
 /** One question to the speech process, started if need be. */
-async function ask(request: { language: string; wav: string } | { words: string }, signal?: AbortSignal): Promise<string> {
-  worker ??= startWorker()
-  const using = worker
+async function ask(request: { language: string; wav: string } | { words: string } | { warm: true }, { signal, limit }: { signal?: AbortSignal; limit?: number } = {}): Promise<string> {
+  signal?.throwIfAborted()
+  const using = (worker ??= startWorker())
   if (using.idle) clearTimeout(using.idle)
   const id = nextId++
-  const text = await new Promise<string>((resolve, reject) => {
-    using.pending.set(id, { resolve, reject })
-    const stop = () => { using.pending.delete(id); reject(new Error("cancelled")) }
-    signal?.addEventListener("abort", stop, { once: true })
-    try {
-      const stdin = using.proc.stdin as { write: (text: string) => void; flush?: () => void }
-      stdin.write(JSON.stringify({ id, ...request }) + "\n")
-      stdin.flush?.()
-    } catch (error) {
-      using.pending.delete(id)
-      reject(error instanceof Error ? error : new Error(String(error)))
-    }
-  })
-  if (worker === using && !using.pending.size) using.idle = setTimeout(stopVoice, IDLE_MS)
-  return text
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let stop: (() => void) | undefined
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      using.pending.set(id, { resolve, reject })
+      stop = () => reject(new Error(CANCELLED))
+      signal?.addEventListener("abort", stop, { once: true })
+      if (limit) timer = setTimeout(() => { reject(new Error(STUCK)); if (worker === using) stopVoice() }, limit)
+      const stdin = using.proc.stdin as { write: (text: string) => unknown; flush?: () => unknown }
+      // A process that has just died refuses the writing later, as a rejection nothing would catch.
+      const refused = (error: unknown) => reject(error instanceof Error ? error : new Error(String(error)))
+      Promise.resolve(stdin.write(JSON.stringify({ id, ...request }) + "\n")).catch(refused)
+      Promise.resolve(stdin.flush?.()).catch(refused)
+    })
+  } catch (error) {
+    // Whatever state it is in, the next try starts clean - but only this process goes, never one started since.
+    if ("wav" in request && worker === using && !signal?.aborted) stopVoice()
+    throw error
+  } finally {
+    clearTimeout(timer)
+    if (stop) signal?.removeEventListener("abort", stop)
+    using.pending.delete(id)
+    // However it ended. Only after an answer, a recording that was cancelled or failed left the model loaded for good.
+    if (worker === using && !using.pending.size) rest(using)
+  }
 }
+
+/** Lets an unused engine go: after five minutes, or at the next look once the computer is short of memory. */
+function rest(using: Worker) {
+  const since = Date.now()
+  const look = () => {
+    if (worker !== using || using.pending.size) return
+    if (Date.now() - since >= IDLE_MS || memoryTight()) stopVoice()
+    else using.idle = setTimeout(look, lookMs())
+  }
+  clearTimeout(using.idle)
+  using.idle = setTimeout(look, lookMs())
+}
+
+/** Whether the speech process is running now (its memory is in use). */
+export const voiceLoaded = () => Boolean(worker)
 
 /** Ends the speech engine's process; the next recording starts it again. */
 export function stopVoice() {

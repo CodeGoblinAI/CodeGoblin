@@ -1,3 +1,4 @@
+import { exitSaid } from "./machine"
 import path from "node:path"
 import type { ChildProcess } from "node:child_process"
 import { shellCommand, spawn } from "../platform/process"
@@ -175,11 +176,11 @@ export function ago(ms: number): string {
 
 function state(job: Job): string {
   if (running(job) && job.exitedAt !== undefined) {
-    const code = job.exitCode0 === 0 ? "" : ` with exit code ${job.exitCode0 ?? "unknown"}`
+    const code = job.exitCode0 === 0 ? "" : ` with exit code ${exitSaid(job.exitCode0)}`
     return `the command ended${code} after ${ago(job.exitedAt - job.startedAt)}; ${describeLeft(job.left ?? [])} that it started ${leftVerb(job.left ?? [])} still running`
   }
   if (running(job)) return "running for " + ago(Date.now() - job.startedAt)
-  const how = job.stopped ? "stopped" : job.exitCode === 0 ? "finished, exit code 0" : "ended with exit code " + (job.exitCode ?? "unknown")
+  const how = job.stopped ? "stopped" : job.exitCode === 0 ? "finished, exit code 0" : "ended with exit code " + exitSaid(job.exitCode)
   return how + " after " + ago(job.endedAt! - job.startedAt)
 }
 
@@ -357,7 +358,7 @@ export async function runForeground(
         wake(job)
         if (job.id) { forget(); announce(job) }
       }
-      finish((whole.trim() || "(no output)") + (code === 0 ? "" : NEWLINE + `exit code ${code ?? "unknown"}`))
+      finish((whole.trim() || "(no output)") + (code === 0 ? "" : NEWLINE + `exit code ${exitSaid(code)}`))
     }
 
     /** Stops waiting and leaves it running as a job: when the wait runs out, or when the person says so. */
@@ -399,7 +400,7 @@ export async function runForeground(
       const left = child.pid ? await leftBehind(child.pid, job.startedAt) : []
       if (settled || !running(job)) return
       holdLeft(job, left)
-      const ended = (whole.trim() || "(no output)") + (code === 0 ? "" : NEWLINE + `exit code ${code ?? "unknown"}`) + NEWLINE
+      const ended = (whole.trim() || "(no output)") + (code === 0 ? "" : NEWLINE + `exit code ${exitSaid(code)}`) + NEWLINE
       const what = describeLeft(left) + " that it started " + leftVerb(left)
       if (runningJobs() >= MAX_RUNNING) {
         finish(ended + `(the command has ended, but ${what} still running; it is not kept as a job, because ${MAX_RUNNING} are already running)`)

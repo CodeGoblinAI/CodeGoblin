@@ -616,9 +616,9 @@ async function* runTurns(input: {
         ...(input.effort ? { reasoning_effort: input.effort } : {}),
       }),
       signal,
-    }).catch((error: unknown) => {
+    }).catch(async (error: unknown) => {
       if (!input.provider.local || input.signal?.aborted) throw error
-      if (input.provider.runtime) throw new Error(localRuntime.status().lastError ?? `CG-Next's local model server stopped answering; /local shows its state.`, { cause: error })
+      if (input.provider.runtime) throw new Error(await localRuntime.whyStopped() ?? `CG-Next's local model server stopped answering; /local shows its state.`, { cause: error })
       throw new Error(`Cannot reach the local model server at ${input.provider.baseUrl}. Start the server, wait until it is ready, and try again. CG-Next starts servers only for installed models under Local.`, { cause: error })
     })
 
@@ -671,6 +671,9 @@ async function* runTurns(input: {
         // The connection dropped mid-answer. Bun's own words ("The socket connection was closed unexpectedly.
         // For more information, pass `verbose: true`...") meant nothing to the person reading them.
         if (input.signal?.aborted || !/socket|connection|ECONNRESET|closed|reset|network|terminated/i.test(String((error as Error)?.message ?? error))) throw error
+        // Our own server went with it: what it died of (out of memory, mostly) is the thing to say.
+        const died = input.provider.runtime ? await localRuntime.whyStopped() : undefined
+        if (died) throw new Error(died, { cause: error })
         throw new Error(`The connection to ${input.provider.label} dropped part way through the answer${text.trim() ? "; what arrived is above" : ""}. Ask again, or say "continue".`, { cause: error })
       }
       const { done, value } = read
