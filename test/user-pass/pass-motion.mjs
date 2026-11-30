@@ -89,7 +89,7 @@ try {
   check("the composer glides from the home page to the foot of the conversation", (await moving(".composer")) > 0)
   check("your message rises into place", (await moving("#thread > .turn.user")) > 0)
   await delay(500)
-  check("while it works, three dots pulse at the foot of the conversation", (await style("#thread", "visibility", "::after")) === "visible" && (await style("#thread", "animation-name", "::after")) === "working")
+  check("while it works, the working mark (four dots, the lit one going round) is at the foot of the conversation", (await style("#thread", "visibility", "::after")) === "visible" && (await style("#thread", "animation-name", "::after")) === "work")
   check("and the send button has turned into stop", await page.evaluate(() => document.getElementById("send").classList.contains("stopping")))
   await page.waitForFunction(() => /guard is in/.test(document.getElementById("thread").innerText), null, { timeout: 8000 })
   await delay(300)

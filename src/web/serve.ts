@@ -861,7 +861,8 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
 
   if (url.pathname === "/api/sessions") {
     const all = await sessions.list(30, root)
-    return json({ sessions: all.map(({ id, title, updated }) => ({ id, title, updated })) })
+    // running: an answer is going on in it now, from this page or any other.
+    return json({ sessions: all.map(({ id, title, updated }) => ({ id, title, updated, running: activeTurns.has(id) })) })
   }
 
   if (url.pathname === "/api/session" && request.method === "GET") {

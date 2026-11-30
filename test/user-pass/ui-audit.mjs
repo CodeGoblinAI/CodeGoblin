@@ -8,7 +8,10 @@ const label = process.argv[2] ?? "now"
 const out = path.join(import.meta.dirname, "../../output/ui-audit", label); fs.mkdirSync(out, { recursive: true })
 const reply = "Here is what I found.\n\n## Plan\n\n1. Read `src/core/agent.ts`\n2. Add the guard\n\n```ts\nexport function guard(n: number) {\n  return n > 0\n}\n```\n\n| File | Change |\n| --- | --- |\n| agent.ts | guard added |\n\nDone: **1 file** changed."
 let n = 0, slow = false
+// Replies to give first, one per model request (a tool call that needs asking, say).
+const queue = []
 const model = await fakeModel(async () => {
+  if (queue.length) return queue.shift()
   n++
   if (slow) { await delay(6000); return { text: "Still on it - done now." } }
   return n % 2 === 1 ? { tool: "glob", args: { pattern: "*.md" } } : { text: reply, usage: { prompt_tokens: 4300, completion_tokens: 120 } }
@@ -49,6 +52,28 @@ try {
   await w.send("/settings", 700); await shot("09-settings")
   await page.locator("dialog .set-close").click(); await page.waitForTimeout(200)
   await page.locator("#activity-toggle").click(); await page.waitForTimeout(300); await shot("10-activity"); await page.locator("#activity-toggle").click()
+  // The rest of the furniture: a conversation's own buttons, dropdowns, the + dialog, a permission, the terminal,
+  // the browser, and a conversation that answered while you were in another tab.
+  await page.locator("#session-list .row.session").first().hover(); await page.waitForTimeout(300)
+  await page.locator("aside").screenshot({ path: path.join(out, "15-row-hover.png") })
+  await page.mouse.move(700, 400)
+  await w.send("/settings", 500); await page.locator("dialog .set-tab", { hasText: "Appearance" }).click(); await page.waitForTimeout(300); await shot("16-settings-appearance")
+  await page.locator("dialog .set-close").click(); await page.waitForTimeout(200)
+  await page.locator("#attach").click(); await page.waitForTimeout(400); await shot("17-attach"); await page.keyboard.press("Escape"); await page.waitForTimeout(300)
+  queue.push({ tool: "shell", args: { command: "echo audit" } })
+  await w.send("Run the check", 1500); await shot("18-permission")
+  await page.locator(".permission .pdeny").first().click(); await page.waitForTimeout(1500)
+  await w.box.focus(); await page.keyboard.press("Control+Backquote"); await page.waitForTimeout(1500); await shot("19-terminal")
+  await page.locator("#terminal-close").click().catch(() => {}); await page.waitForTimeout(300)
+  await page.locator("#browser-toggle").click(); await page.waitForTimeout(5000); await shot("20-browser")
+  await page.locator("#bp-close").click().catch(() => {}); await page.waitForTimeout(500)
+  await page.evaluate(() => Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" }))
+  await w.send("One more", 2500)
+  await page.locator("#sessions-toggle").click(); await page.waitForTimeout(400); await shot("21-unread-list-hidden")
+  await page.locator("#sessions-toggle").click(); await page.waitForTimeout(400); await shot("22-unread")
+  report.push("title while unread: " + await page.title())
+  await page.evaluate(() => { delete document.visibilityState; document.dispatchEvent(new Event("visibilitychange")) }); await page.waitForTimeout(2200)
+  report.push("title after looking: " + await page.title() + " / dots left: " + await page.locator("#session-list .state.unread").count())
   await w.send("/settings", 500)
   await page.evaluate(() => saveSettings({ appearance: "light" })); await page.waitForTimeout(400)
   await page.locator("dialog .set-close").click(); await page.waitForTimeout(200)

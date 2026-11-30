@@ -48,7 +48,7 @@ function renderModelMenu() {
     const star = document.createElement("button")
     star.type = "button"
     star.className = "picker-star" + (option.favourite ? " on" : "")
-    star.textContent = option.favourite ? "\u2605" : "\u2606"
+    star.appendChild(icon("star"))
     star.title = option.favourite ? "Remove from favourites" : "Add to favourites"
     star.setAttribute("aria-label", (option.favourite ? "Unfavourite " : "Favourite ") + option.label)
     star.tabIndex = -1
@@ -429,7 +429,7 @@ function renderAttached() {
     if (image.text !== undefined) {
       // A text file shows as its name: its contents go to the model with the message.
       cell.classList.add("textfile")
-      cell.textContent = "📄 " + image.name
+      cell.append(icon("file"), image.name)
     } else {
       const thumb = document.createElement("img")
       thumb.src = image.dataUrl
@@ -438,8 +438,9 @@ function renderAttached() {
     }
     const drop = document.createElement("button")
     drop.type = "button"
-    drop.textContent = "×"
+    drop.appendChild(icon("x"))
     drop.title = "Remove " + image.name
+    drop.setAttribute("aria-label", "Remove " + image.name)
     drop.onclick = () => { attachments.splice(index, 1); renderAttached() }
     cell.appendChild(drop)
     attachedRow.appendChild(cell)
@@ -1019,6 +1020,18 @@ function toolName(name) {
   return mcp ? mcp[1] + ": " + mcp[2] : String(name || "")
 }
 
+const SVG_NS = "http://www.w3.org/2000/svg"
+/** An icon from the sprite in index.html (one stroke weight everywhere); `turn` is r45/r90/r180/r270. */
+function icon(name, turn = "") {
+  const svg = document.createElementNS(SVG_NS, "svg")
+  svg.setAttribute("class", ("i " + turn).trim())
+  svg.setAttribute("aria-hidden", "true")
+  const use = document.createElementNS(SVG_NS, "use")
+  use.setAttribute("href", "#i-" + name)
+  svg.appendChild(use)
+  return svg
+}
+
 /** A finished tool's tick (or cross) pops into the place its spinner was. */
 function popMark(chip) {
   if (!motionOn()) return
@@ -1351,6 +1364,7 @@ function expirePermissions() {
 
 function setBusy(state) {
   if (state && !busy) busySince = Date.now()
+  const changed = busy !== state
   busy = state
   document.body.classList.toggle("working", state)
   if (!state) expirePermissions()
@@ -1370,6 +1384,12 @@ function setBusy(state) {
   try { activityBusy(state) } catch { /* panel not built yet during startup */ }
   // Sent now but not taken before the answer ended (or was stopped): they go as messages of their own, first.
   if (!state) requeueSteering()
+  // The conversation list's working mark (and, if you were elsewhere when it ended, its dot).
+  try {
+    if (changed && !state) { endedHereAt = Date.now(); runningElsewhere.delete(sessionId) }
+    paintSessionStates()
+    if (changed) otherTabs?.postMessage("busy")
+  } catch { /* the list is not built yet during startup */ }
   if (!state && deferredActions.length) void drainDeferred()
 }
 
@@ -1390,11 +1410,73 @@ function groupOf(ms) {
   return "Older"
 }
 
+// ---- Working, and new since you looked ----
+// An answer runs on in the server whatever this page does - in another tab, another window, or here while you are
+// in another app. The list marks a conversation that is working, and one that finished while you were not looking
+// keeps a dot (and the tab title a "●") until you open it. "Working" is the server's word, and this page's own busy
+// state for the answer it is running; the list is looked at again every few seconds while some other answer runs,
+// so its mark turns into a dot when it ends.
+const sessionRows = new Map()
+let runningElsewhere = new Set()
+let wasWorking = new Set()
+let dotShown = new Set()
+const unread = new Set((() => { try { return JSON.parse(localStorage.getItem("cg-unread") || "[]") } catch { return [] } })())
+const pageTitle = document.title
+let sessionPoll = 0
+// When this page's own answer ended: a look at the list that set out before then still says it is running.
+let endedHereAt = 0
+function paintSessionStates() {
+  const working = new Set(runningElsewhere)
+  if (busy && sessionId) { working.add(sessionId); unread.delete(sessionId) }
+  for (const id of wasWorking) if (!working.has(id) && (id !== sessionId || document.visibilityState !== "visible")) unread.add(id)
+  wasWorking = working
+  for (const [id, row] of sessionRows) {
+    const state = working.has(id) ? "working" : unread.has(id) ? "unread" : ""
+    if ((row.dataset.state ?? "") === state) continue
+    row.querySelector(".state")?.remove()
+    if (!state) { delete row.dataset.state; continue }
+    row.dataset.state = state
+    const mark = document.createElement("span")
+    mark.className = "state " + (state === "working" ? "wk" : "unread")
+    mark.title = state === "working" ? "Working" : "Answered since you last looked"
+    mark.setAttribute("role", "img")
+    mark.setAttribute("aria-label", mark.title)
+    row.querySelector(".when").before(mark)
+    if (state === "unread" && !dotShown.has(id) && motionOn()) mark.animate([{ scale: 0 }, { scale: 1 }], { duration: 320, easing: EASE_POP })
+  }
+  dotShown = new Set(unread)
+  try { localStorage.setItem("cg-unread", JSON.stringify([...unread])) } catch {}
+  document.title = unread.size ? "● " + pageTitle : pageTitle
+  document.getElementById("sessions-toggle").classList.toggle("unread", unread.size > 0)
+  clearTimeout(sessionPoll)
+  if ([...working].some((id) => !(id === sessionId && busy))) sessionPoll = setTimeout(refreshSessions, 3000)
+}
+// Other tabs of this app hear when an answer starts or ends here, and look at the list again - twice, since a new
+// conversation is only known to the server a moment after its answer starts.
+const otherTabs = "BroadcastChannel" in window ? new BroadcastChannel("cg-sessions") : null
+if (otherTabs) otherTabs.onmessage = () => { void refreshSessions(); setTimeout(refreshSessions, 1500) }
+// Back to this tab: what finished meanwhile is shown, and the open conversation's dot goes once you have seen it.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return
+  void refreshSessions()
+  setTimeout(() => { if (document.visibilityState === "visible" && sessionId && unread.delete(sessionId)) paintSessionStates() }, 1500)
+})
+
 // Conversations already listed, so one that has just begun can slide into the list (null until the first draw).
 let listedSessions = null
+// What the list was last drawn from: a look that finds nothing changed only repaints the marks.
+let listDrawn = ""
 async function refreshSessions() {
-  const data = await fetch("/api/sessions").then((r) => r.json()).catch(() => ({ sessions: [] }))
+  const got = await fetch("/api/sessions").then((r) => r.json()).catch(() => null)
+  const data = got ?? { sessions: [] }
+  runningElsewhere = new Set(data.sessions.filter((s) => s.running).map((s) => s.id))
+  if (sessionId && !busy && Date.now() - endedHereAt < 2500) runningElsewhere.delete(sessionId)
+  if (got) for (const id of unread) if (!data.sessions.some((s) => s.id === id)) unread.delete(id)
+  const drawn = JSON.stringify([sessionId, data.sessions.map((s) => [s.id, s.title, groupOf(s.updated), relativeTime(s.updated)])])
+  if (drawn === listDrawn && sessionList.childElementCount) { paintSessionStates(); return }
+  listDrawn = drawn
   sessionList.innerHTML = ""
+  sessionRows.clear()
   // The open conversation's name heads the page; a new name fades in.
   const titleEl = document.getElementById("session-title")
   const title = data.sessions.find((s) => s.id === sessionId)?.title ?? ""
@@ -1435,7 +1517,7 @@ async function refreshSessions() {
     renameBtn.className = "icon"
     renameBtn.title = "Rename"
     renameBtn.setAttribute("aria-label", "Rename conversation: " + s.title)
-    renameBtn.textContent = "✎"
+    renameBtn.appendChild(icon("pencil"))
     renameBtn.onclick = async (e) => {
       e.stopPropagation()
       const next = prompt("Rename session", s.title)
@@ -1452,7 +1534,7 @@ async function refreshSessions() {
     deleteBtn.className = "icon danger"
     deleteBtn.title = "Delete"
     deleteBtn.setAttribute("aria-label", "Delete conversation: " + s.title)
-    deleteBtn.textContent = "×"
+    deleteBtn.appendChild(icon("x"))
     deleteBtn.onclick = async (e) => {
       e.stopPropagation()
       if (!confirm("Delete \"" + s.title + "\"?")) return
@@ -1465,6 +1547,7 @@ async function refreshSessions() {
     row.append(label, when, actions)
     row.onclick = () => openSession(s.id)
     sessionList.appendChild(row)
+    sessionRows.set(s.id, row)
     if (fresh.has(s.id) && motionOn()) row.animate([{ opacity: 0, translate: "-10px 0" }, { opacity: 1, translate: "0 0" }], { duration: 280, easing: EASE_OUT })
   }
 
@@ -1474,6 +1557,7 @@ async function refreshSessions() {
     none.textContent = "No sessions yet"
     sessionList.appendChild(none)
   }
+  paintSessionStates()
 }
 
 /** Says what is not drawn and where the whole conversation is. Shared wording with the TUI. */
@@ -1496,6 +1580,7 @@ async function openSession(id) {
     if (data.selection && !modelOptions.some((option) => option.value === data.selection)) await loadProviders()
     if (!sessionNavigation.current(request)) return
     sessionId = id
+    unread.delete(id)
     currentAgent = data.session.agent || ""
     const restored = data.selection && setModel(data.selection)
     if (!restored) {
@@ -1659,7 +1744,7 @@ function openSettingsDialog(startSection = "General") {
   nav.appendChild(el("h2", "", "Settings"))
   const pane = el("div", "set-pane")
   const heading = el("h3", "", startSection)
-  const close = el("button", "icon set-close", "×")
+  const close = el("button", "icon set-close", "")
   close.type = "button"; close.title = "Close"; close.setAttribute("aria-label", "Close")
   close.onclick = () => modal.close()
   const search = el("input", "")
@@ -3278,6 +3363,9 @@ async function submit() {
         try { event = JSON.parse(line.slice(5).trim()) } catch { continue }
 
         if (event.type === "session") {
+          // A conversation just begun is in the list at once (the server saves it as its answer starts), with the
+          // working mark on it, rather than appearing only when the answer is done.
+          if (sessionId !== event.id) setTimeout(refreshSessions, 400)
           sessionId = event.id
           currentAgent = event.agent || ""
           if (event.model && event.model !== currentModel) setModel(event.model)
@@ -4084,7 +4172,8 @@ function renderProjectPanel() {
         const remove = document.createElement("button")
         remove.type = "button"
         remove.className = "pp-remove"
-        remove.textContent = "×"
+        remove.appendChild(icon("x"))
+        remove.setAttribute("aria-label", "Remove this worktree")
         remove.title = "Remove this worktree (only with no uncommitted changes; the folder goes to the Recycle Bin)"
         remove.setAttribute("aria-label", "Remove worktree " + tree.path)
         remove.onclick = async (event) => {
@@ -4510,13 +4599,15 @@ document.getElementById("plan-toggle").addEventListener("click", async () => {
 /** Calls that were refused, so their tool_end cannot mark them done. */
 const deniedCalls = new Set()
 
-const MARK = { pending: "\u25cb", in_progress: "\u25b8", completed: "\u2713" }
+// The step in hand shows the working mark (a dot grid, drawn by the style), like everything else that is working.
+const MARK = { pending: "\u25cb", in_progress: "wk", completed: "\u2713" }
 
 function row(mark, text, cls) {
   const el = document.createElement("div")
   el.className = "act-row " + (cls || "")
   el.innerHTML = '<span class="mark"></span><span class="txt"></span>'
-  el.querySelector(".mark").textContent = mark
+  if (mark === "wk") el.querySelector(".mark").classList.add("wk")
+  else el.querySelector(".mark").textContent = mark
   el.querySelector(".txt").textContent = text
   el.querySelector(".txt").title = text
   return el
@@ -4544,7 +4635,7 @@ function renderActivity() {
 
   panel().running.box.hidden = !runningTools.length
   panel().running.list.innerHTML = ""
-  for (const name of runningTools) panel().running.list.appendChild(row("\u25b8", name, "active"))
+  for (const name of runningTools) panel().running.list.appendChild(row("wk", name, "active"))
 
   // Newest first: the last thing that happened is what you are looking for.
   panel().feed.box.hidden = !feedItems.length
@@ -4693,7 +4784,7 @@ function bpRender() {
     const label = document.createElement("span")
     label.textContent = tab.title || "New tab"
     const close = document.createElement("b")
-    close.textContent = "×"
+    close.appendChild(icon("x"))
     close.title = "Close this tab"
     close.onclick = (event) => { event.stopPropagation(); bpSend({ t: "closeTab", id: tab.id }) }
     button.append(label, close)
@@ -4704,7 +4795,7 @@ function bpRender() {
     const add = document.createElement("button")
     add.type = "button"
     add.className = "bp-new"
-    add.textContent = "+"
+    add.appendChild(icon("plus"))
     add.title = "New tab"
     add.onclick = () => bpSend({ t: "newTab" })
     bp.tabs.appendChild(add)

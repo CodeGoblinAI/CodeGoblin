@@ -62,6 +62,7 @@ function navigation(fetcher: (url: string) => Promise<unknown>, catalog = async 
     const deferUntilIdle = () => false, closeMobilePanels = () => {}, updateSessionNavigation = () => {}
     const setModel = () => true, showUsage = () => {}, turn = () => {}, emptyState = () => {}
     const activityReset = () => {}, refreshSessions = () => {}, note = text => notices.push(text)
+    const unread = new Set()
     ${openSource}
     return { openSession, cancel: () => sessionNavigation.cancel(), state: () => ({
       sessionId, transcript: thread.innerHTML, draft: input.value, pending: sessionNavigation.pending(), notices

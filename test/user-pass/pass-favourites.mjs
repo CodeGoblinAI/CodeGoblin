@@ -41,7 +41,8 @@ try {
   await w.page.click("#provider-btn"); await w.page.waitForTimeout(500)
   const firstSection = await w.page.locator("#provider-menu .picker-section").first().innerText()
   const firstRow = await w.page.locator("#provider-menu .picker-item").first().innerText()
-  check("web: the terminal's favourite is first, under Favourites, starred", /favourites/i.test(firstSection) && /\u2605/.test(firstRow) && /5\.3 Flash/.test(firstRow), firstSection + " | " + firstRow)
+  const firstStarred = (await w.page.locator("#provider-menu .picker-item").first().locator(".picker-star.on").count()) === 1
+  check("web: the terminal's favourite is first, under Favourites, starred", /favourites/i.test(firstSection) && firstStarred && /5\.3 Flash/.test(firstRow), firstSection + " | " + firstRow)
   // Star the fourth row with its star button; the menu stays open.
   const target = w.page.locator("#provider-menu .picker-item").nth(4)
   const label = (await target.innerText()).replace(/^[\u2605\u2606]\s*/, "").split("\n")[0].trim()
