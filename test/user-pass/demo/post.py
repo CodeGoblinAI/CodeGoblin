@@ -2,8 +2,9 @@
 import glob, json, os, shutil, subprocess, sys
 
 raw_dir, final = sys.argv[1], sys.argv[2]
-webm = os.path.abspath(max(glob.glob(os.path.join(raw_dir, "*.webm")), key=os.path.getmtime))
 meta = json.load(open(os.path.join(raw_dir, "captions.json"), encoding="utf-8"))
+# The recorded page's own video when the script names it (a second tab records one too), else the newest.
+webm = os.path.abspath(meta.get("video") or max(glob.glob(os.path.join(raw_dir, "*.webm")), key=os.path.getmtime))
 W, H, BAR, FPS = 1280, 800, 56, 30
 
 # 1. The first magenta frame (centre pixel), from the first 30 s at a fixed frame rate.
