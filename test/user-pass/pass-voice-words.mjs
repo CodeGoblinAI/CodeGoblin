@@ -17,9 +17,11 @@ const speech = path.join(tempDir("cg-voicewords-wav-"), "say.wav")
 if (spoken) execFileSync("powershell.exe", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Speech; $f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(48000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono); $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile('${speech}', $f); $s.Speak('We should look at the reemon hypothesis now.'); $s.Dispose()`])
 const model = await fakeModel(() => ({ text: "ok" }))
 const profile = tempDir("cg-voicewords-profile-"), project = tempDir("cg-voicewords-project-")
-const w = await web({ model, cwd: project, profile, ...(spoken ? { extraEnv: { CG_VOICE_MODEL_DIR: modelDir }, permissions: ["microphone"],
+const w = await web({ model, cwd: project, profile, ...(spoken ? { extraEnv: { CG_VOICE_MODEL_DIR: modelDir, CG_VOICE_COMMA_DIR: path.join(profile, "comma-model") }, permissions: ["microphone"],
   browserArgs: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--use-file-for-fake-audio-capture=" + speech] } : {}) })
 const { page } = w
+const commaDir = path.join(profile, "comma-model")
+const commaCopy = path.join(import.meta.dirname, "..", "..", "output", "stt-eval", "commas-real")
 const words = () => page.evaluate(() => fetch("/api/voice/words").then((r) => r.json()).then((r) => r.words))
 const tidy = (parts) => page.evaluate((parts) => fetch("/api/voice/tidy", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ parts }) }).then((r) => r.json()).then((r) => r.text), parts)
 const SHOWN = ["Testing that it's working as intended now. Before it was hogging a bunch of ram, presumably now, it will not be doing so.", "Anyways, Reiman hypothesis.", "Now that it's written, presumably, the ran hypothesis can be.", "Easily used."]
@@ -52,6 +54,30 @@ try {
     check("spoken into the microphone, the name is spelled your way", /Riemann hypothesis/.test(said), said)
     await w.box.fill("")
   } else console.log("(no speech model here: the spoken check is skipped)")
+
+  // Missing commas: offered with its size when the comma model is not here; nothing is fetched until asked.
+  if (spoken) {
+    await w.send("/settings", 600)
+    await page.locator(".set-tab", { hasText: /^Voice$/ }).click(); await delay(600)
+    const offer = page.locator("dialog .set-row", { hasText: "Missing commas" })
+    check("Settings > Voice offers the comma model with what it costs, and has not fetched it", /31 MB download/.test(await offer.innerText()) && /Add \(31 MB\)/.test(await offer.innerText()) && !fs.existsSync(path.join(commaDir, "model.int8.onnx")), await offer.innerText())
+    check("without it, dictation is as it was", (await tidy(["If it fails restart the server."])) === "If it fails restart the server.")
+    if (fs.existsSync(path.join(commaCopy, "model.int8.onnx"))) {
+      fs.mkdirSync(commaDir, { recursive: true })
+      for (const f of ["model.int8.onnx", "bpe.vocab"]) fs.copyFileSync(path.join(commaCopy, f), path.join(commaDir, f))
+      await page.locator("dialog .set-close").click(); await w.send("/settings", 600)
+      await page.locator(".set-tab", { hasText: /^Voice$/ }).click(); await delay(600)
+      const on = page.locator("dialog .set-row", { hasText: "Missing commas" }).locator("input")
+      check("once it is here the row is a switch, on", await on.isChecked())
+      // A running speech process predates it: it answers as it was, and quickly, not with an error.
+      const early = await tidy(["If it fails restart the server."])
+      check("a speech process from before it still answers", /^If it fails,? restart the server\.$/.test(early), early)
+      await on.click(); await delay(400)
+      check("switched off, no commas", (await tidy(["If it fails restart the server."])) === "If it fails restart the server.")
+      await on.click(); await delay(400)
+    }
+    await page.locator("dialog .set-close").click(); await delay(200)
+  }
 
   t = await tui({ model, cwd: project, profile })
   await t.type("/voice add SpeakoFlow", 300); await t.type("\r", 900)

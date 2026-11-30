@@ -25,3 +25,9 @@ app, each under its own license (the files keep their license headers):
   Copyright 2017 The Draco Authors) and the Basis Universal KTX2 transcoder
   (https://github.com/BinomialLLC/basis_universal, Apache License 2.0,
   Copyright 2019-2021 Binomial LLC), as shipped in three.js's examples.
+- The word list in src/core/ordinary-words.ts, from the dictionary of Harper
+  (https://github.com/automattic/harper), Apache License 2.0, Copyright
+  Automattic Inc. and Harper contributors; changed: base words only.
+
+Downloaded only when you ask for it, and not part of CodeGoblin: the comma
+model for voice input (frankyoujian/Edge-Punct-Casing, Apache License 2.0).

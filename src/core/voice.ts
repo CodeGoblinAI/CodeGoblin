@@ -6,6 +6,7 @@ import { createHash } from "node:crypto"
 import { workerCommand } from "../platform/self"
 import { Global } from "../platform/paths"
 import { downloadModel, cancelDownload, type CatalogEntry, type Progress } from "./local-downloads"
+import { withCommas } from "./grammar"
 import { engineBytes, engineEntry, engineFetchable, installEngine } from "./voice-engine"
 
 /**
@@ -16,8 +17,7 @@ import { engineBytes, engineEntry, engineFetchable, installEngine } from "./voic
  * the model is pinned to an exact revision, size and SHA-256 like the local chat models, and recognition runs
  * in its own process so loading a 230 MB model never freezes the terminal.
  *
- * What it is not: live captions. A recording is transcribed when it ends, and the text goes into the prompt
- * box to be read before it is sent.
+ * The text goes into the prompt box to be read before it is sent.
  */
 const REPO = "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
 const REVISION = "2365baeacb507f821a0c8120fcee3d484dba7a07"
@@ -54,6 +54,64 @@ const present = (asset: CatalogEntry) => {
     return false
   }
 }
+
+// --- commas: a second, very small model, only if asked for ----------------------------------------------------
+/**
+ * The speech model drops many commas. This one (7.5 MB, Apache-2.0: frankyoujian/Edge-Punct-Casing, as packed by
+ * sherpa-onnx) tags words with the mark after them, on the same engine; grammar.ts takes only the commas a rule
+ * explains. Its archive is fetched from sherpa-onnx's GitHub release, checked, and only the two files used are kept.
+ */
+export const COMMA_ARCHIVE: CatalogEntry = { id: "voice-commas", label: "comma model", repo: "k2-fsa/sherpa-onnx", file: "commas.tar.bz2", bytes: 30_667_839,
+  sha256: "9f5e5a72c7d2829635bd074fce92b6bbd5b78da8a52e7ad8ed1be933f366b99d", about: "missing commas in dictation", done: "comma model is here",
+  url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/punctuation-models/sherpa-onnx-online-punct-en-2024-08-06.tar.bz2" }
+export const COMMA_FILES = [
+  { file: "model.int8.onnx", bytes: 7_490_500, sha256: "9d611f445fe4a46186080fe161be6059d87d72eb88d3a8cb00c1a06e83a6067e" },
+  { file: "bpe.vocab", bytes: 149_430, sha256: "e118b7ad88c54db562517df49e1cffd4836d166c34fb190fd311d7f34eb238f5" },
+]
+const COMMA_FOLDER = "sherpa-onnx-online-punct-en-2024-08-06"
+/** What to tell someone first. */
+export const COMMA_NEEDS = { download: "31 MB", disk: "8 MB", memory: "about 35 MB while you dictate" }
+export const commaDir = () => process.env.CG_VOICE_COMMA_DIR || path.join(Global.Path.data, "voice", "commas-2024-08-06")
+export const commasReady = () => COMMA_FILES.every((each) => { try { return fs.statSync(path.join(commaDir(), each.file)).size === each.bytes } catch { return false } })
+let commaDownload: { received: number; total: number } | undefined
+let commaProblem: string | undefined
+export const commaState = () => ({ ready: commasReady(), needs: COMMA_NEEDS, ...(commaDownload ? { preparing: commaDownload } : {}), ...(commaProblem && !commasReady() ? { problem: commaProblem } : {}) })
+
+/** Gets the comma model: the archive, checked, then its two files, checked again; the archive is not kept. */
+export async function prepareCommas(options: { onProgress?: () => void; signal?: AbortSignal; fetch?: (url: URL, init: RequestInit) => Promise<Response>; archive?: CatalogEntry } = {}): Promise<void> {
+  if (commasReady()) return
+  if (commaDownload) throw new Error("The comma model is already downloading.")
+  const archive = options.archive ?? COMMA_ARCHIVE
+  const dir = commaDir()
+  commaProblem = undefined
+  commaDownload = { received: 0, total: archive.bytes }
+  try {
+    const file = await downloadModel(archive, { dir, headroom: 100 * 1024 ** 2, signal: options.signal, ...(options.fetch ? { fetch: options.fetch } : {}),
+      onProgress: (progress: Progress) => { commaDownload = { received: progress.received, total: archive.bytes }; options.onProgress?.() } })
+    // The system's own tar (Windows has had one since 2018; Git's, first on many PATHs there, reads "C:" as a host).
+    const tar = process.platform === "win32" ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar"
+    const proc = Bun.spawn([tar, "-xjf", file, "-C", dir, ...COMMA_FILES.map((each) => "./" + COMMA_FOLDER + "/" + each.file)], { stdout: "ignore", stderr: "pipe", windowsHide: true })
+    if (await proc.exited) throw new Error("The comma model could not be unpacked: " + (await new Response(proc.stderr).text()).trim().split("\n")[0])
+    for (const each of COMMA_FILES) {
+      const from = path.join(dir, COMMA_FOLDER, each.file)
+      if (fs.statSync(from).size !== each.bytes || (await sha256Of(from)) !== each.sha256) throw new Error("The comma model did not match its pinned SHA-256 and was not used.")
+      replaceFileSync(from, path.join(dir, each.file), { keep: true })
+    }
+    fs.rmSync(file, { force: true })
+    try { fs.rmdirSync(path.join(dir, COMMA_FOLDER)) } catch {}
+    // A speech process already running does not know about it; the next recording starts one that does.
+    if (worker && !worker.pending.size) stopVoice()
+  } catch (error) {
+    commaProblem = error instanceof Error ? error.message.replace(/ ?\/local pull \S+ resumes it\.?| ?\/local cancel stops it\.?/g, "") : String(error)
+    throw new Error(commaProblem)
+  } finally {
+    commaDownload = undefined
+    options.onProgress?.()
+  }
+}
+
+/** Stops the comma model's download; what came is kept and carried on from. */
+export const cancelCommas = () => Boolean(commaDownload) && cancelDownload()
 
 export type VoiceState = {
   /** Ready to transcribe: the engine and the model are both on disk. */
@@ -177,7 +235,7 @@ const IDLE_MS = 5 * 60_000
 function startWorker() {
   const proc = Bun.spawn(workerCommand("voice", new URL("./voice-worker.ts", import.meta.url)), {
     stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true,
-    env: { ...process.env, CG_VOICE_DIR: voiceDir(), CG_VOICE_ENGINE: engineEntry() ?? "" },
+    env: { ...process.env, CG_VOICE_DIR: voiceDir(), CG_VOICE_ENGINE: engineEntry() ?? "", CG_VOICE_COMMAS: commasReady() ? commaDir() : "" },
   })
   const pending = new Map<number, Pending>()
   const mine = { proc, pending } as NonNullable<typeof worker>
@@ -225,6 +283,23 @@ export async function transcribe(wav: Uint8Array, language: string = "auto", sig
   const seconds = wavSeconds(wav)
   // Silence is not sent to the model: handed a quiet recording it invents a word ("Okay.").
   if (seconds < 0.3 || !heardSomething(wav)) return ""
+  const fresh = !worker
+  const answer = ask({ language: (VOICE_LANGUAGES as readonly string[]).includes(language) ? language : "auto", wav: Buffer.from(wav).toString("base64") }, signal)
+  // The comma model is loaded behind the first stretch (0.2 s), so that stopping never waits for it.
+  if (fresh && commasReady()) void ask({ words: "ready" }).catch(() => {})
+  return tidy(await answer)
+}
+
+/** `text` with the commas it is missing, if the comma model is here; as it was if not, or if it takes over a second. */
+export async function addMissingCommas(text: string): Promise<string> {
+  if (!commasReady() || !engineEntry() || !text.trim()) return text
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<string>((resolve) => { timer = setTimeout(() => resolve(text), 1500) })
+  try { return await Promise.race([withCommas(text, (words) => ask({ words })), late]) } catch { return text } finally { clearTimeout(timer) }
+}
+
+/** One question to the speech process, started if need be. */
+async function ask(request: { language: string; wav: string } | { words: string }, signal?: AbortSignal): Promise<string> {
   worker ??= startWorker()
   const using = worker
   if (using.idle) clearTimeout(using.idle)
@@ -235,7 +310,7 @@ export async function transcribe(wav: Uint8Array, language: string = "auto", sig
     signal?.addEventListener("abort", stop, { once: true })
     try {
       const stdin = using.proc.stdin as { write: (text: string) => void; flush?: () => void }
-      stdin.write(JSON.stringify({ id, language: (VOICE_LANGUAGES as readonly string[]).includes(language) ? language : "auto", wav: Buffer.from(wav).toString("base64") }) + "\n")
+      stdin.write(JSON.stringify({ id, ...request }) + "\n")
       stdin.flush?.()
     } catch (error) {
       using.pending.delete(id)
@@ -243,7 +318,7 @@ export async function transcribe(wav: Uint8Array, language: string = "auto", sig
     }
   })
   if (worker === using && !using.pending.size) using.idle = setTimeout(stopVoice, IDLE_MS)
-  return tidy(text)
+  return text
 }
 
 /** Ends the speech engine's process; the next recording starts it again. */

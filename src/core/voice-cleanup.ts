@@ -11,7 +11,8 @@
  * edits are kept only where they can be explained, so it cannot put words in your mouth.
  */
 
-import { ORDINARY } from "./ordinary-words"
+import { fixGrammar } from "./grammar"
+import { ordinary } from "./ordinary-words"
 
 export const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "")
 
@@ -51,69 +52,136 @@ export const COMMON = new Set(("a an the to it in on of for with and or but is a
 
 /** Spoken forms of a written term: "sherpa-onnx" is said "sherpa onnx", "CodeGoblin" "code goblin", "serve.ts" "serve ts". */
 const forms = (term: string) => [...new Set([term, term.replace(/[.\-_/]/g, " "), term.replace(/([a-z])([A-Z])/g, "$1 $2")])]
+const digits = (s: string) => s.replace(/\D/g, "")
+/** A path, a file, a key combination, code: not something the speech model misheard as a name. */
+const CODE = /[/\\+=_@#$<>{}|~`^&*%]|\w\.\w|^-|:\w/
 
-/**
- * Words in `text` that sound like one of `terms` and are spelled close to it, put back as the term is written.
- * Longest spans first (a three-word mishearing of a one-word name), and a span never mixes in an everyday word. One
- * word that is itself ordinary English stays as it is unless it IS the term ("ram" for "RAM"): it was said, not misheard.
- */
-export function respell(text: string, terms: string[]): string {
-  if (!terms.length) return text
-  const known = terms.flatMap((term) => forms(term).map((form) => ({ term, form, key: norm(form), first: sound(form)[0] ?? "" }))).filter((t) => t.key.length >= 3)
-  // Already written as one of the terms: left alone, or "Riemann" inside "Riemann hypothesis" would be doubled up.
-  const exact = new Set(terms)
-  const tokens = text.split(/(\s+)/)
-  const words = tokens.map((t, i) => ({ t, i })).filter((w) => w.t.trim())
-  const used = new Set<number>()
-  const replace: { from: number; to: number; with: string }[] = []
-  for (let n = 3; n >= 1; n--) {
-    for (let s = 0; s + n <= words.length; s++) {
-      const span = words.slice(s, s + n)
-      if (span.some((w) => used.has(w.i) || COMMON.has(norm(w.t)))) continue
-      const raw = span.map((w) => w.t).join(" ")
-      const lead = raw.match(/^["'(]+/)?.[0] ?? ""
-      const trail = raw.match(/[,.?!;:"')]+$/)?.[0] ?? ""
-      const said = raw.slice(lead.length, raw.length - trail.length)
-      const c = norm(said)
-      if (c.length < 3) continue
-      if (exact.has(said)) { for (const w of span) used.add(w.i); continue }
-      const first = sound(said)[0]
-      const ordinary = n === 1 && ORDINARY.has(said.toLowerCase())
-      let best: { term: string; score: number } | undefined
-      for (const t of known) {
-        // Cheap test first: a name that starts with another sound, or is far longer or shorter, is not this word.
-        if (t.first !== first && t.key[0] !== c[0]) continue
-        if (Math.abs(t.key.length - c.length) > Math.max(t.key.length, c.length) / 2) continue
-        if (ordinary && c !== t.key) continue
-        const score = 1 - lev(c, t.key) / Math.max(c.length, t.key.length)
-        if ((score >= 0.8 || (score >= 0.5 && alike(said, t.form))) && (!best || score > best.score)) best = { term: t.term, score }
-      }
-      if (!best || said === best.term) continue
-      replace.push({ from: span[0]!.i, to: span.at(-1)!.i, with: lead + best.term + trail })
-      for (let k = span[0]!.i; k <= span.at(-1)!.i; k++) used.add(k)
+type Known = { term: string; form: string; key: string; sound: string; digits: string; caps: boolean; ending: string }
+function index(terms: string[]): Map<string, Known[]> {
+  const byFirst = new Map<string, Known[]>()
+  for (const term of terms) for (const form of forms(term)) {
+    const known = { term, form, key: norm(form), sound: sound(form), digits: digits(form), caps: /^[A-Z0-9]{2,}s?$/.test(term), ending: norm(term.match(/\.\w{1,5}$/)?.[0] ?? "") }
+    if (known.key.length < 3) continue
+    for (const first of new Set([known.sound[0] ?? "", known.key[0]!])) {
+      const list = byFirst.get(first)
+      if (list) list.push(known); else byFirst.set(first, [known])
     }
   }
-  for (const r of replace.sort((a, b) => b.from - a.from)) tokens.splice(r.from, r.to - r.from + 1, r.with)
+  return byFirst
+}
+
+/**
+ * Names in `text` that were misheard, put back as `terms` write them. Careful first: a wrong change is worse than a
+ * missed one (tidy-fuzz.ts: thousands of correct sentences, none of which may lose a word).
+ *  - what is already written as a term, or as one of `keep`, is left alone, and so is a real English word, code,
+ *    a path, and anything whose digits differ;
+ *  - several words become one name only within one clause; with a real word among them, only if very close;
+ *  - where two matches overlap, the closer one wins ("the JSON has" never loses its "has" to JSON).
+ * `own`: the terms are the person's own, so a real word IS re-spelled when it is exactly one of them ("ram" for "RAM").
+ */
+export function respell(text: string, terms: string[], options: { own?: boolean; keep?: string[] } = {}): string {
+  if (!terms.length) return text
+  const known = index(terms)
+  const exact = new Set([...terms, ...(options.keep ?? [])])
+  const tokens = text.split(/(\s+)/)
+  const words = tokens.map((t, i) => ({ t, i })).filter((w) => w.t.trim()).map((w) => {
+    const lead = w.t.match(/^["'(\[“‘]+/)?.[0] ?? ""
+    const rest = w.t.slice(lead.length)
+    const trail = rest.match(/(?:['’]s)?[,.?!;:"')\]”’…]*$/)?.[0] ?? ""
+    const said = rest.slice(0, rest.length - trail.length)
+    return { i: w.i, lead, trail, said, code: CODE.test(said), real: ordinary(said), common: COMMON.has(norm(said)) }
+  })
+  const used = new Set<number>()
+  const span = (s: number, n: number) => {
+    const part = words.slice(s, s + n)
+    // Inside one clause: nothing between the words but a space.
+    if (part.length < n || part.some((w, k) => used.has(w.i) || !w.said || (k < n - 1 && w.trail) || (k > 0 && w.lead))) return undefined
+    return { part, said: part.map((w) => w.said).join(" ") }
+  }
+  for (let n = 3; n >= 1; n--) for (let s = 0; s + n <= words.length; s++) {
+    const at = span(s, n)
+    if (at && exact.has(at.said)) for (const w of at.part) used.add(w.i)
+  }
+  type Match = { s: number; n: number; term: string; score: number }
+  const found: Match[] = []
+  for (let n = 1; n <= 3; n++) for (let s = 0; s + n <= words.length; s++) {
+    const at = span(s, n)
+    if (!at || (at.part.some((w) => w.common) && !options.own)) continue
+    const c = norm(at.said)
+    if (c.length < 3 || c.length > 48) continue
+    const heard = sound(at.said), d = digits(at.said)
+    const real = at.part.filter((w) => w.real || w.common).length
+    const code = at.part.some((w) => w.code)
+    // The speech model spells letters it heard as letters: "CPU" is not a misheard word.
+    const letters = n === 1 && /^[A-Z0-9]{2,}$/.test(at.said)
+    // Nor is a word it wrote with a capital inside: a name it knows, unless very like a long one.
+    const camel = n === 1 && /[a-z][A-Z]/.test(at.said)
+    let best: Match | undefined
+    const tried = new Set<Known>()
+    for (const first of new Set([heard[0] ?? "", c[0]!])) for (const t of known.get(first) ?? []) {
+      if (tried.has(t) || t.digits !== d) continue
+      tried.add(t)
+      if (Math.abs(t.key.length - c.length) > Math.max(t.key.length, c.length) / 2) continue
+      const same = c === t.key
+      if (same) {
+        // Real words that together spell a term: "sense voice" is SenseVoice, but "open file" is not openFile.
+        if (!options.own && real === n && (n === 1 || !/^[A-Z].*[A-Z]/.test(t.term))) continue
+      } else if (code || letters || (n === 1 && real) || real === n && n > 1 && t.key.length < 6) continue
+      const score = same ? 1 : 1 - lev(c, t.key) / Math.max(c.length, t.key.length)
+      if (!same) {
+        if (at.part.some((w) => w.common)) continue
+        // A file name is meant only when its ending was said too ("serve ts"), not whenever its words come up.
+        if (t.ending && (n === 1 ? score < 0.75 || c + t.ending === t.key : norm(at.part.at(-1)!.said) !== t.ending)) continue
+        const equal = heard === t.sound
+        const near = equal || (heard[0] === t.sound[0] && Math.min(heard.length, t.sound.length) >= 3 && lev(heard, t.sound) <= 1)
+        // "our own code" is not OpenCode: real words need a closer match, unless the name is one you added.
+        const ok = real ? score >= (options.own ? 0.75 : 0.8) && near
+          : camel && !equal && (t.key.length < 9 || t.ending) ? false
+          : t.caps ? score >= 0.8
+          : score >= 0.8 || (near && score >= (equal ? (heard.length >= 3 ? 0.5 : 0.7) : t.key.length >= 9 ? 0.5 : 0.6))
+        if (!ok) continue
+      }
+      if (!best || score > best.score) best = { s, n, term: t.term, score }
+    }
+    if (best && best.term !== at.said) found.push(best)
+  }
+  const replace: Match[] = []
+  for (const m of found.sort((a, b) => b.score - a.score || b.n - a.n)) {
+    const part = words.slice(m.s, m.s + m.n)
+    if (part.some((w) => used.has(w.i))) continue
+    for (const w of part) used.add(w.i)
+    replace.push(m)
+  }
+  for (const m of replace.sort((a, b) => b.s - a.s)) {
+    const from = words[m.s]!, to = words[m.s + m.n - 1]!
+    tokens.splice(from.i, to.i - from.i + 1, from.lead + m.term + to.trail)
+  }
   return tokens.join("")
 }
 
 /** Rare words of a text - a name, a term, an identifier, a file - as candidates for `respell`. */
 export function rareWords(text: string): string[] {
   const found = [...text.matchAll(/(?<=[a-z0-9,;:]\s)[A-Z][\w'-]+|\b[A-Z]{2,}\d*\b|\b\w*(?:[a-z][A-Z]|\d[A-Za-z]|[A-Za-z]\d|[A-Za-z][.\-_][A-Za-z])[\w.\-]*/g)]
-    .map((m) => m[0].replace(/[.,;:!?'"]+$/, ""))
-  return found.filter((w) => w.length >= 3 && w.length <= 40 && !COMMON.has(norm(w)) && !/^\d+$/.test(w) && !/^https?:/i.test(w))
+    .map((m) => m[0].replace(/[.,;:!?'"]+$|['’]s$/, ""))
+  // A name that is also a word ("Cursor", a shouted "NEVER") is no use here: it cannot be told from the word.
+  return found.filter((w) => w.length >= 3 && w.length <= 40 && !COMMON.has(norm(w)) && !/^\d+$/.test(w) && !/^https?:/i.test(w) && !(/^[A-Z]?[a-z'-]+$|^[A-Z-]+$/.test(w) && ordinary(w)))
 }
 
-/** A name said twice and heard two ways is made one: each group of sound-alikes, written the way it was heard most. */
+/** A name said twice and heard two ways is made one: written the way it was heard most, word for word. */
 function sameName(text: string, terms: string[]): string {
   const groups = new Map<string, string[]>()
-  for (const word of rareWords(text)) groups.set(sound(word), [...(groups.get(sound(word)) ?? []), word])
-  const spellings = [...groups.values()].map((group) => {
+  for (const word of rareWords(text)) if (/^[A-Z][a-z]{3,}$/.test(word) && sound(word).length >= 3) groups.set(sound(word), [...(groups.get(sound(word)) ?? []), word])
+  let out = text
+  for (const group of groups.values()) {
     const count = new Map<string, number>()
     for (const w of group) count.set(w, (count.get(w) ?? 0) + 1)
-    return [...count.entries()].sort((a, b) => b[1] - a[1])[0]![0]
-  }).filter((w) => !terms.some((t) => alike(w, t)))
-  return respell(text, spellings)
+    const [first, ...rest] = [...count.entries()].sort((a, b) => b[1] - a[1]).map(([w]) => w)
+    if (!first || terms.some((t) => alike(first, t))) continue
+    // The same name heard without its capital ("ztan" beside "Zustan") counts too, if it is no word of its own.
+    rest.push(...new Set([...out.matchAll(/(?<![\w./\\-])[a-z]{4,}(?![\w/\\-]|\.\w)/g)].map((m) => m[0]).filter((w) => sound(w) === sound(first) && !ordinary(w))))
+    for (const w of rest) if (1 - lev(norm(w), norm(first)) / Math.max(w.length, first.length) >= 0.6) out = out.replace(new RegExp("(?<![\\w./\\\\-])" + w + "(?![\\w/\\\\-]|\\.\\w|:/)", "g"), first)
+  }
+  return out
 }
 
 /**
@@ -125,26 +193,30 @@ export function contextTerms(texts: string[], files: string[] = [], cap = 400): 
   const out: string[] = []
   const add = (w: string) => { const k = norm(w); if (k.length >= 3 && !seen.has(k) && out.length < cap) { seen.add(k); out.push(w) } }
   for (const text of texts) for (const w of rareWords(text)) add(w)
-  for (const file of files) { const name = file.split(/[\\/]/).pop() ?? ""; if (/[A-Za-z]{3}/.test(name)) add(name) }
+  for (const file of files) { const name = file.split(/[\\/]/).pop() ?? ""; if (/[A-Za-z]{3}/.test(name) && name.includes(".")) add(name) }
   return out
 }
 
-/** Filler and stammered repeats - the speech model keeps some of both. */
+/** What people stammer on: the small words a sentence starts and turns on. Never "had had", "that that", "very very", "no no". */
+const STAMMER = new Set(("a an the i i'm i'll we we're you he she they it it's to in on of for with and or but if can could should would will " +
+  "my your our this these is are was let's when how what where there's do does").split(" "))
+/** Filler and stammered repeats - the speech model keeps some of both. Everything else is left exactly as it was. */
 export function dropFiller(text: string): string {
-  // The filler takes a comma with it on one side only: "can you, uh, check" is "can you check".
-  let t = text.replace(/,?\s*\b(?:um+|uh+|erm|hmm+)\b[,.]?/gi, "").replace(/^(?:so|well),?\s+(?:like,\s+)?(?=\w)/i, "").replace(/,\s*like,\s*/gi, ", ")
+  // The filler takes a comma with it on one side only: "can you, uh, check" is "can you check". Not "uh-oh".
+  let t = text.replace(/,?(?:^|(?<=\s)|\s)(?:um+|uh+|erm|hmm+)(?![\w'-])[,.]?/gi, "").replace(/^(?:so|well),? like,?\s+(?=\w)/i, "").replace(/(?<=\w), like, (?=\w)/gi, " ")
   // "we should we should", "the the" - but not "to to do" ("to todo"), where the repeat is meant.
-  t = t.replace(/\b(\w+(?:\s+\w+)?)\s+\1\b(?!\s+do\b)/gi, "$1")
-  t = t.replace(/\s+([,.?!])/g, "$1").replace(/^\s*[,.]\s*/, "").trim()
-  return t ? t.charAt(0).toUpperCase() + t.slice(1) : t
+  t = t.replace(/(?<![\w'-])([A-Za-z']+)((?:\s+[A-Za-z']+)?)\s+\1\2(?![\w'-])(?!\s+do\b)/gi, (all, a: string, b: string) => STAMMER.has(a.toLowerCase()) && (b || !/^(?:is|do|does|was|that)$/i.test(a)) ? a + b : all)
+  t = t.replace(/\s+([,.?!]+)(?=\s|$)/g, "$1").replace(/^\s*[,.]+\s+/, "").replace(/[ \t]{2,}/g, " ").trim()
+  // A capital where the filler that had it is gone.
+  return t && t !== text.trim() && /^[a-z]/.test(t) && /^[A-Z]/.test(text.trim()) ? t.charAt(0).toUpperCase() + t.slice(1) : t
 }
 
 /** Acronyms of this trade, and nothing that is also a word. The speech model writes them as it pleases. */
-const ACRONYMS = new Map(("CPU GPU API JSON HTML CSS HTTP HTTPS URL USB SSD SQL PDF LLM VRAM CUDA DNS SSH TTS STT MCP YAML XML CSV PNG NPM UX UI PR " +
+const ACRONYMS = new Map(("CPU GPU API JSON HTML CSS HTTP HTTPS URL USB SSD SQL PDF LLM VRAM CUDA DNS SSH TTS STT MCP YAML XML CSV PNG UX UI PR " +
   "CPUs GPUs APIs URLs LLMs PDFs PRs").split(" ").map((a) => [a.toLowerCase(), a]))
 export const acronyms = (text: string) => text
   // Not inside a path, a file name, an address or a longer identifier ("api.ts", "/api", "my-api").
-  .replace(/(?<![\w./\\@#-])[A-Za-z]{2,5}(?![\w/\\@-]|\.\w)/g, (word) => ACRONYMS.get(word.toLowerCase()) ?? word)
+  .replace(/(?<![\w./\\@#-])[A-Za-z]{2,5}(?![\w/\\@-]|\.\w|:\/)/g, (word) => ACRONYMS.get(word.toLowerCase()) ?? word)
   // "ram" is also a verb and a sheep: memory only after or before a word that says so.
   .replace(/\b((?:of|more|less|much|enough|free) )ram\b/gi, "$1RAM")
   .replace(/\bram(?= (?:usage|use|sticks?)\b)/gi, "RAM")
@@ -165,7 +237,7 @@ export function joinStretches(parts: string[]): string {
   for (const part of parts.map((p) => p.trim()).filter(Boolean)) {
     if (out && DANGLING.test(out)) {
       const first = part.match(/^[A-Z][a-z']*/)?.[0] ?? ""
-      const plain = first && first !== "I" && !first.startsWith("I'") && (ORDINARY.has(first.toLowerCase()) || COMMON.has(first.toLowerCase()) || /ly$/.test(first))
+      const plain = first && first !== "I" && !first.startsWith("I'") && (ordinary(first) || COMMON.has(first.toLowerCase()) || /ly$/.test(first))
       out = out.slice(0, -1) + " " + (plain ? part[0]!.toLowerCase() + part.slice(1) : part)
     } else out += (out ? " " : "") + part
   }
@@ -174,16 +246,18 @@ export function joinStretches(parts: string[]): string {
 
 /**
  * What the speech model heard, tidied: filler out, names spelled as your own words (`own`) write them and then as the
- * conversation does, one spelling per name, acronyms in capitals, and the commas there is no doubt about.
+ * conversation does, one spelling per name, acronyms in capitals, mistakes
+ * with one right answer put right (grammar.ts), and the commas there is no doubt about.
  */
 export function tidyDictation(heard: string, terms: string[] = [], own: string[] = []): string {
   // Your words win over the conversation's: one of those that sounds like yours is not let near it.
-  const all = [...own, ...terms.filter((t) => !own.some((o) => alike(o, t)))]
-  const named = respell(respell(heard, own), all)
-  const tidied = openingCommas(acronyms(dropFiller(sameName(named, all))))
+  const sounds = own.map(sound)
+  const others = own.length ? terms.filter((t) => { const s = sound(t); return !sounds.some((o) => s === o || (s[0] === o[0] && Math.min(s.length, o.length) >= 3 && lev(s, o) <= 1)) }) : terms
+  const named = respell(respell(heard, own, { own: true }), others, { keep: own })
+  const tidied = openingCommas(acronyms(fixGrammar(dropFiller(sameName(named, [...own, ...others])))))
   // An acronym you wrote another way stays your way.
   const yours = own.filter((o) => ACRONYMS.has(o.toLowerCase()))
-  return yours.length ? respell(tidied, yours) : tidied
+  return yours.length ? respell(tidied, yours, { own: true }) : tidied
 }
 
 // ---------------------------------------------------------------- the guard

@@ -67,7 +67,7 @@ import { startCursorLogin } from "../core/cursor-sdk"
 import { IMPORTERS, type ImportSource } from "../core/conversation-import"
 import { openCodexLogin, openCursorLogin } from "../core/open-browser"
 import * as Dialogs from "./dialog"
-import { VOICE_LANGUAGES, VOICE_NEEDS, cancelVoiceSetup, prepareVoice, stopVoice, transcribe, voiceProblem, voiceState, warmVoice } from "../core/voice"
+import { COMMA_NEEDS, VOICE_LANGUAGES, VOICE_NEEDS, addMissingCommas, commaState, prepareCommas, cancelVoiceSetup, prepareVoice, stopVoice, transcribe, voiceProblem, voiceState, warmVoice } from "../core/voice"
 import { canRecord, record, stopRecorder, warmRecorder, type Recording } from "../core/voice-record"
 import { contextTerms, recentText, tidyDictation } from "../core/voice-cleanup"
 import { changesIn, summarise, countsOf, statusLetter, type Changes } from "../core/changes"
@@ -2792,6 +2792,13 @@ async function chooseInDialog() {
     if (row.value === "record") { closeDialog(); await startListening(false); return }
     if (row.value === "hold") { settings = { ...settings, voiceHold: !settings.voiceHold }; void settingsStore.save(settings); if (settings.voiceHold) warmRecorder(); openVoiceSetup(); render(); return }
     if (row.value === "words") { await openVoiceWords(); return }
+    if (row.value === "commas") {
+      if (commaState().ready) { settings = { ...settings, voiceCommas: !settings.voiceCommas }; void settingsStore.save(settings); openVoiceSetup(); render(); return }
+      closeDialog(); status = "voice: downloading the comma model…"; render()
+      void prepareCommas({ onProgress: () => { const now = commaState().preparing; if (now) { status = "voice: downloading the comma model - " + Math.floor((now.received / now.total) * 100) + "% of " + COMMA_NEEDS.download; render() } } })
+        .then(() => { status = "voice input now puts in missing commas" }, (error: unknown) => { status = "voice: " + (error instanceof Error ? error.message : "could not get the comma model") }).finally(render)
+      return
+    }
     if (row.value === "words-back") { openVoiceSetup(); render(); return }
     if (row.value === "word-add") { closeDialog(); applyComposer({ text: "/voice add ", cursor: 11 }, true); status = "type the word as it should be written, then enter"; render(); return }
     if (row.value?.startsWith("word:")) { await settingsStore.saveVocabulary({ remove: row.value.slice(5) }); await openVoiceWords(); return }
@@ -4343,7 +4350,10 @@ async function finishListening() {
   render()
   try {
     // Tidied as the web app does: filler out, the conversation's names spelled as written (voice-cleanup.ts).
-    const text = tidyDictation(await transcribe(await mine.recording.stop(), settings.voiceLanguage), contextTerms(recentText(messages)), (await settingsStore.load()).vocabulary)
+    const heard = await transcribe(await mine.recording.stop(), settings.voiceLanguage)
+    const saved = await settingsStore.load()
+    const tidied = tidyDictation(heard, contextTerms(recentText(messages)), saved.vocabulary)
+    const text = saved.voiceCommas ? await addMissingCommas(tidied) : tidied
     if (!text) status = "heard nothing - is the microphone on? " + (mine.hold ? "hold space, wait for the red dot, then speak" : "/voice tries again")
     else {
       const state = composerState()
@@ -4434,6 +4444,8 @@ function openVoiceSetup() {
     say("nothing you say is sent anywhere.")
     rows.push({ label: "Hold space to talk", hint: settings.voiceHold ? "on" : "off - /voice still records", value: "hold" })
     rows.push({ label: "Language", hint: settings.voiceLanguage === "auto" ? "auto - the model tells" : settings.voiceLanguage, value: "language" })
+    const commas = commaState()
+    rows.push({ label: "Missing commas", value: "commas", hint: commas.ready ? (settings.voiceCommas ? "put in" : "off") : commas.preparing ? "downloading" : "add a small model: " + COMMA_NEEDS.download + " download, " + COMMA_NEEDS.disk + " kept" })
     rows.push({ label: "Voice words", hint: "names and terms, spelled your way", value: "words" })
     rows.push({ label: "Record now", hint: "enter or space finishes, esc discards", value: "record" })
     say("Model: " + state.dir)

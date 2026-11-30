@@ -61,6 +61,8 @@ export type Settings = {
   voiceHold: boolean
   /** A language hint for voice input; "auto" lets the model tell. */
   voiceLanguage: string
+  /** Voice input puts in the commas a sentence is missing, once the small comma model is here (/voice setup). */
+  voiceCommas: boolean
   /** Your own names and terms for voice input: one that was heard close to a word here is spelled as it is here. */
   vocabulary: string[]
   /** The approval mode the app was last left in, so it opens the same way: ask, approve for me, or full access. */
@@ -111,6 +113,7 @@ export const defaults = (): Settings => ({
   voiceHold: true,
   voiceLanguage: "auto",
   vocabulary: [],
+  voiceCommas: true,
   approvalMode: "ask",
   planOpen: false,
 })
@@ -137,6 +140,7 @@ export function normalise(raw: unknown): Settings {
     favourites: modelList(value.favourites),
     recents: modelList(value.recents),
     vocabulary: wordList(value.vocabulary),
+    voiceCommas: typeof value.voiceCommas === "boolean" ? value.voiceCommas : base.voiceCommas,
     voiceHold: typeof value.voiceHold === "boolean" ? value.voiceHold : base.voiceHold,
     approvalMode: isApprovalMode(value.approvalMode) ? value.approvalMode : base.approvalMode,
     planOpen: typeof value.planOpen === "boolean" ? value.planOpen : base.planOpen,

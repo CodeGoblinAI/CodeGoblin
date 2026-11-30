@@ -907,7 +907,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
   // Preferences live on the server so the TUI and the browser agree about
   // which theme is current rather than each remembering its own.
   if (url.pathname === "/api/settings" && request.method === "POST") {
-    const body = (await request.json()) as { theme?: unknown; thinking?: unknown; effort?: unknown; model?: string; appearance?: unknown; pasteSummary?: unknown; animations?: unknown; diffWrap?: unknown; enterWhileWorking?: unknown; approvalMode?: unknown; planOpen?: unknown; modelMemory?: unknown; diagnostics?: unknown; voiceHold?: unknown }
+    const body = (await request.json()) as { theme?: unknown; thinking?: unknown; effort?: unknown; model?: string; appearance?: unknown; pasteSummary?: unknown; animations?: unknown; diffWrap?: unknown; enterWhileWorking?: unknown; approvalMode?: unknown; planOpen?: unknown; modelMemory?: unknown; diagnostics?: unknown; voiceHold?: unknown; voiceCommas?: unknown }
     const current = await settingsStore.load()
     if (body.approvalMode !== undefined && !settingsStore.isApprovalMode(body.approvalMode)) return json({ message: "Unknown approval mode" }, 400)
     if (body.effort !== undefined && (!settingsStore.isEffort(body.effort) || !exactSelection(body.model || ""))) return json({ message: "Select a valid model and effort level" }, 400)
@@ -931,6 +931,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
       approvalMode: body.approvalMode ?? current.approvalMode,
       planOpen: body.planOpen ?? current.planOpen,
       voiceHold: body.voiceHold ?? current.voiceHold,
+      voiceCommas: body.voiceCommas ?? current.voiceCommas,
     }
     const next = body.effort !== undefined
       ? settingsStore.withModelEffort(settingsStore.normalise(changed), body.model!, body.effort)
@@ -1057,7 +1058,15 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
   // Voice input: whether it is set up, setting it up, and turning one recording into text.
   if (url.pathname === "/api/voice" && request.method === "GET") {
     const settings = await settingsStore.load()
-    return json({ ...voice.voiceState(), needs: voice.VOICE_NEEDS, problem: voice.voiceState().problem ?? null, language: settings.voiceLanguage, languages: voice.VOICE_LANGUAGES })
+    return json({ ...voice.voiceState(), needs: voice.VOICE_NEEDS, problem: voice.voiceState().problem ?? null, language: settings.voiceLanguage, languages: voice.VOICE_LANGUAGES, commas: voice.commaState(), commasOn: settings.voiceCommas })
+  }
+  // The comma model: fetched only when asked for, or its download stopped.
+  if (url.pathname === "/api/voice/commas" && request.method === "POST") {
+    const body = (await request.json().catch(() => ({}))) as { stop?: unknown }
+    if (body.stop === true) return json({ cancelled: voice.commaState().preparing ? voice.cancelCommas() : false })
+    if (!voice.voiceState().ready) return json({ message: "Set up voice input first." }, 409)
+    if (!voice.commaState().ready && !voice.commaState().preparing) void voice.prepareCommas().catch(() => {})
+    return json(voice.commaState())
   }
   // Your own names and terms, which dictation is spelled with: listed, one added, one removed.
   if (url.pathname === "/api/voice/words" && request.method === "GET") return json({ words: (await settingsStore.load()).vocabulary })
@@ -1101,7 +1110,9 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     if (!heard.trim()) return json({ text: "" })
     const session = typeof body.session === "string" && body.session ? await sessions.load(body.session).catch(() => undefined) : undefined
     const terms = contextTerms(recentText(session?.messages ?? []), await projectFiles().catch(() => []))
-    return json({ text: tidyDictation(heard, terms, (await settingsStore.load()).vocabulary) })
+    const settings = await settingsStore.load()
+    const text = tidyDictation(heard, terms, settings.vocabulary)
+    return json({ text: settings.voiceCommas ? await voice.addMissingCommas(text) : text })
   }
 
   // What is remembered for this project, as a list the Settings page can draw and forget from.

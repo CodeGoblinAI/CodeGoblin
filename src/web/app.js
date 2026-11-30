@@ -1812,7 +1812,13 @@ function openSettingsDialog(startSection = "General") {
 
   // Which model's settings each generation section is showing, and what is remembered (loaded once open).
   const shownModel = {}
-  let memories, vocabulary
+  let memories, vocabulary, voiceInfo
+  const refreshVoice = async () => {
+    voiceInfo = await fetch("/api/voice").then((r) => r.json()).catch(() => null)
+    // Not while something in the pane is being typed into: a redraw would take the words away.
+    if (!(modal.contains(document.activeElement) && document.activeElement.matches("input[type=text]") && document.activeElement.value)) rebuild()
+    if (modal.open && voiceInfo && voiceInfo.commas && voiceInfo.commas.preparing) setTimeout(refreshVoice, 1000)
+  }
   const rebuild = () => { if (modal.open) { build(); paint() } }
   const saveMediaFor = async (model, option, value) => {
     const result = await fetch("/api/media-settings", {
@@ -1830,6 +1836,7 @@ function openSettingsDialog(startSection = "General") {
   }
   void fetch("/api/memory").then((r) => r.json()).catch(() => null).then((listed) => { memories = (listed && listed.entries) || []; rebuild() })
 
+  void refreshVoice()
   void fetch("/api/voice/words").then((r) => r.json()).catch(() => null).then((listed) => { vocabulary = (listed && listed.words) || []; rebuild() })
 
   const build = () => {
@@ -1894,6 +1901,18 @@ function openSettingsDialog(startSection = "General") {
 
   // Voice: your own names and terms, spelled your way whenever something close to one is heard.
   {
+    // Missing commas: a small model, fetched only if asked for.
+    const commas = voiceInfo && voiceInfo.ready ? voiceInfo.commas : null
+    if (commas && commas.ready) toggle("Voice", "Missing commas", "Puts in the commas a spoken sentence is missing, on this computer. It can only add commas, never change a word.", voiceInfo.commasOn !== false, async (on) => { voiceInfo.commasOn = on; await saveSettings({ voiceCommas: on }) })
+    else if (commas && commas.preparing) {
+      const stop = el("button", "", "Stop"); stop.type = "button"
+      stop.onclick = () => { stop.disabled = true; void fetch("/api/voice/commas", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ stop: true }) }) }
+      row("Voice", "Missing commas", "Downloading: " + Math.floor((commas.preparing.received / commas.preparing.total) * 100) + "% of " + commas.needs.download, stop, true)
+    } else if (commas) {
+      const get = el("button", "", "Add (" + commas.needs.download + ")"); get.type = "button"
+      get.onclick = async () => { get.disabled = true; await fetch("/api/voice/commas", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => null); void refreshVoice() }
+      row("Voice", "Missing commas", "A small model that puts in the commas a spoken sentence is missing. " + commas.needs.download + " download from GitHub (checked against a fixed SHA-256), " + commas.needs.disk + " kept, " + commas.needs.memory + "." + (commas.problem ? " Last try: " + commas.problem : ""), get, true)
+    }
     const field = el("input")
     field.type = "text"; field.maxLength = 60; field.placeholder = "e.g. Riemann hypothesis"; field.setAttribute("aria-label", "A word for voice input")
     const change = async (body) => {

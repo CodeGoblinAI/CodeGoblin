@@ -1,8 +1,9 @@
 /**
  * The speech engine, in a process of its own (see voice.ts).
  *
- * One request per line on stdin: { id, language, wav } with the WAV as base64. One answer per line on stdout:
- * { id, text } or { id, error }. The model loads on the first request and stays loaded until the process ends.
+ * One request per line on stdin: { id, language, wav } with the WAV as base64, or { id, words } for the punctuation
+ * model. One answer per line on stdout: { id, text } or { id, error }. A model loads on its first request and stays
+ * loaded until the process ends.
  */
 import path from "node:path"
 import { createRequire } from "node:module"
@@ -23,12 +24,23 @@ type Recognizer = {
 let recognizer: Recognizer | undefined
 let config: { featConfig: object; modelConfig: { senseVoice: { model: string; language: string; useInverseTextNormalization: number }; tokens: string; numThreads: number; provider: string; debug: number } }
 
+// The engine's own file, handed over by voice.ts: the installed package from source, a fetched copy in the
+// built program, which has no packages of its own to look in.
+const load = () => { const entry = process.env.CG_VOICE_ENGINE; return entry ? createRequire(entry)(entry) : createRequire(import.meta.url)("sherpa-onnx-node") }
+
+let marker: { addPunct: (words: string) => string } | undefined
+/** Words with the marks and capitals the punctuation model would give them (about 10 ms a sentence, one thread). */
+function punctuate(words: string): string {
+  const commas = process.env.CG_VOICE_COMMAS
+  if (!commas) throw new Error("the comma model is not here")
+  marker ??= new (load() as { OnlinePunctuation: new (config: unknown) => NonNullable<typeof marker> }).OnlinePunctuation({
+    model: { cnnBilstm: path.join(commas, "model.int8.onnx"), bpeVocab: path.join(commas, "bpe.vocab"), numThreads: 1, provider: "cpu", debug: 0 } })
+  return marker.addPunct(words)
+}
+
 function engine(language: string): Recognizer {
   if (!recognizer) {
-    // The engine's own file, handed over by voice.ts: the installed package from source, a fetched copy in the
-    // built program, which has no packages of its own to look in.
-    const entry = process.env.CG_VOICE_ENGINE
-    const sherpa = (entry ? createRequire(entry)(entry) : createRequire(import.meta.url)("sherpa-onnx-node")) as { OfflineRecognizer: new (config: unknown) => Recognizer }
+    const sherpa = load() as { OfflineRecognizer: new (config: unknown) => Recognizer }
     config = {
       featConfig: { sampleRate: RATE, featureDim: 80 },
       modelConfig: {
@@ -90,9 +102,9 @@ export async function serve() {
       if (!line.trim()) continue
       let id: number | undefined
       try {
-        const request = JSON.parse(line) as { id: number; language?: string; wav: string }
+        const request = JSON.parse(line) as { id: number; language?: string; wav: string; words?: string }
         id = request.id
-        const text = recognise(new Uint8Array(Buffer.from(request.wav, "base64")), request.language || "auto")
+        const text = typeof request.words === "string" ? punctuate(request.words) : recognise(new Uint8Array(Buffer.from(request.wav, "base64")), request.language || "auto")
         process.stdout.write(JSON.stringify({ id, text }) + "\n")
       } catch (error) {
         process.stdout.write(JSON.stringify({ id, error: error instanceof Error ? error.message : String(error) }) + "\n")
