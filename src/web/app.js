@@ -2324,6 +2324,9 @@ document.addEventListener("keydown", (event) => {
 narrowLayout.addEventListener("change", restorePanelLayout)
 new ResizeObserver(syncPanelLayout).observe(document.querySelector(".layout-controls"))
 restorePanelLayout()
+// The page itself never scrolls (see body in index.html). Should anything scroll it all the same, it goes straight
+// back: scrolled, the whole app slid off the top and left a blank page with only the corner buttons.
+addEventListener("scroll", () => { if (scrollX || scrollY) scrollTo(0, 0) })
 
 async function saveSettings(change) {
   const result = await fetch("/api/settings", {

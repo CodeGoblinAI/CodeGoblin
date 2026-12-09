@@ -51,7 +51,11 @@
   /* The window never scrolls; the body clips at its edge (clip, not hidden: nothing can scroll it, not even
      find-in-page), so a side panel parked just past the edge adds no width to the page. */
   html { overflow: hidden; }
-  body { margin: 0; height: 100vh; overflow: clip; display: flex; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; }
+  /* The page itself never scrolls; everything scrolls inside it. Positioned, the body holds what is placed
+     absolutely - each message's hidden "you"/"goblin" label used to be placed against the window instead, far below
+     it in a long conversation, and the window became thousands of pixels tall: a jump to a message, or the find
+     bar, then scrolled the whole app off the top and left only the corner buttons on a blank page. */
+  body { position: relative; margin: 0; height: 100vh; overflow: clip; display: flex; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; }
 
   body.light { --side: color-mix(in srgb, var(--step1) 95%, #000); }
   aside { width: var(--aside-w); flex-shrink: 0; border-right: 1px solid var(--line); display: flex; flex-direction: column; background: var(--side); }
@@ -83,7 +87,8 @@
   #terminal-panel .term-title { color: var(--text); }
   #terminal-panel .term-cwd { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #terminal-view { flex: 1; min-height: 0; padding: 4px 0 0 8px; }
-  .thread { flex: 1; overflow-y: auto; padding: 24px max(26px, calc((100% - var(--col)) / 2)); display: flex; flex-direction: column; gap: 16px; }
+  /* Positioned, so a message's hidden label stays with its message and scrolls with it. */
+  .thread { position: relative; flex: 1; overflow-y: auto; padding: 24px max(26px, calc((100% - var(--col)) / 2)); display: flex; flex-direction: column; gap: 16px; }
   .empty-hint { margin: auto; text-align: center; color: var(--muted); }
   .empty-hint h1 { margin: 0; font-size: 23px; font-weight: 500; color: var(--text); }
 
