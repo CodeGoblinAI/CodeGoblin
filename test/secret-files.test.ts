@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { expandWord, isSecretPath, secretPathsIn, secretsByPattern, secretsInScripts } from "../src/core/secret-files"
+import { expandWord, isSecretPath, secretPathsIn, secretsByPattern, secretsInScripts, wildcardPattern } from "../src/core/secret-files"
 import { Permissions, coverOf } from "../src/core/permission"
 import { runTool } from "../src/core/tools"
 
@@ -362,6 +362,23 @@ describe("what the check itself must not do, and what it must still see", () => 
     expect(secretsByPattern(`Copy-Item "${base}\\User Data\\Default\\Login[ ]Data" a.db`, root)).toEqual([login])
     expect(secretsByPattern(`Copy-Item "${base}\\U*\\D*\\Login Data" a.db`, root)).toEqual([login])
     expect(secretsByPattern(`Copy-Item "${base}\\U*\\D*\\P*" a.db`, root)).toEqual([])
+  })
+
+  // Every word is read as a possible wildcard, Python inside `python -c` included: d[:-1] was a backwards range,
+  // and the regex error ended a real turn.
+  test("brackets that are not a wildcard class never throw", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-slice-"))
+    for (const command of [
+      `python -c "d=open('m_2.txt').read().split(); print(d[:-1])"`,
+      `python -c "x=[1,2,3]; print(x[n-1], 'abc'[::-1])"`,
+      `python -c "import re; print(re.findall(r'[\\w\\-.]+', 'a'))"`,
+      `echo [z-a] [9-0] [--] [-] [a-] [\\]`,
+    ]) expect([command, secretsByPattern(command, root)]).toEqual([command, []])
+    // A real class still works, and the letters of a backwards one are read one by one.
+    expect(wildcardPattern("Login[ ]Data").test("Login Data")).toBe(true)
+    expect(wildcardPattern("file[0-9].txt").test("file7.txt")).toBe(true)
+    expect(wildcardPattern("d[:-1]").test("d-")).toBe(true)
+    expect(wildcardPattern("d[:-1]").test("d5")).toBe(false)
   })
 
   // `cd %USERPROFILE%\.ssh && type deploy_key`: the key's name alone says nothing; its folder does.

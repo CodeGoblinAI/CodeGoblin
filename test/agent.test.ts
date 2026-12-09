@@ -288,6 +288,37 @@ describe("several tools in one turn", () => {
     expect(ended[0]!.result).not.toContain("refused")
   })
 
+  // A regex error in the secret-file check (`python -c "...d[:-1]"`) ended a real nine-minute turn with "Error:".
+  test("a safety check that throws refuses that one call, and the turn goes on", async () => {
+    serve(threeReads, () => answers("done"))
+    let seen = 0
+    const events: AgentEvent[] = []
+    for await (const event of runAgent({
+      provider,
+      modelId: "test-model",
+      apiKey: "not-a-real-key",
+      messages: [{ role: "user", content: "go" }],
+      root: process.cwd(),
+      maxTurns: 8,
+      permissions: {
+        mode: "full",
+        decide: async () => {
+          if (++seen === 2) throw new SyntaxError("Invalid regular expression: range out of order in character class")
+          return { allowed: true }
+        },
+      } as never,
+    })) {
+      events.push(event)
+    }
+    expect(events.some((e) => e.type === "error")).toBe(false)
+    const ended = events.filter((e) => e.type === "tool_end") as { id: string; result: string }[]
+    expect(ended.map((e) => e.id)).toEqual(["a", "b", "c"])
+    expect(ended[1]!.result).toContain("safety check for this call failed")
+    expect(ended[1]!.result).toContain("nothing was run")
+    expect(ended[0]!.result).toContain("codegoblin")
+    expect(events.some((e) => e.type === "done" || e.type === "text")).toBe(true)
+  })
+
   test("a command a rule stops tells the model which rule, and never runs", async () => {
     // The real Permissions and a real deny rule, end to end. Telling the model
     // the user refused - when nobody was asked - sends it looking for the wrong

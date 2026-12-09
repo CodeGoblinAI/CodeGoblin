@@ -307,13 +307,35 @@ export function wildcardPattern(base: string): RegExp {
     if (char === "?") { out += "."; continue }
     const close = char === "[" ? body.indexOf("]", i + 1) : -1
     if (close > i + 1) {
-      out += "[" + body.slice(i + 1, close).replace(/[\\\]^]/g, "\\$&") + "]"
+      out += "[" + wildcardClass(body.slice(i + 1, close)) + "]"
       i = close
       continue
     }
     out += char.replace(/[.+^${}()|[\]\\]/g, "\\$&")
   }
   return new RegExp("^" + out + (loose ? "(?:\\..*)?" : "") + "$", "i")
+}
+
+/**
+ * The inside of a [ ] class, every character literal except an in-order a-z range.
+ *
+ * Every shell word is read as a possible wildcard, so Python inside `python -c` lands here too: `d[:-1]` was the
+ * class ":-1", a range from ":" down to "1", and the regex error ended a real nine-minute turn. PowerShell refuses
+ * a backwards range too, so reading its letters one by one only matters for not crashing.
+ */
+function wildcardClass(inner: string): string {
+  const chars = [...inner]
+  const literal = (char: string) => char.replace(/[\\\]\[^-]/g, "\\$&")
+  let out = ""
+  for (let i = 0; i < chars.length; i++) {
+    const from = chars[i]!
+    const to = chars[i + 2]
+    if (chars[i + 1] === "-" && to !== undefined && from.length === 1 && to.length === 1 && from <= to) {
+      out += literal(from) + "-" + literal(to)
+      i += 2
+    } else out += literal(from)
+  }
+  return out
 }
 
 /**

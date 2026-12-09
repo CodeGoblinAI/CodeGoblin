@@ -18,7 +18,7 @@ const REPEAT_NUDGES = [3, 5, 8]
 import { storedSecrets } from "./auth"
 import { checkpointEvery, spendLimitPerPrompt } from "./config"
 import { configuredInstructions } from "./instructions"
-import type { Permissions } from "./permission"
+import type { Permissions, Verdict } from "./permission"
 import { shouldCompact, planCompaction, applyCompaction, boundSummaryInput, SUMMARY_PROMPT, estimateTokens, priceOf, costOf, formatSpend, readUsage, usageSince, type StreamUsage } from "./context"
 import { sessionFacts } from "./session-facts"
 import { parseTodos, type Todo } from "./todo"
@@ -325,6 +325,13 @@ export function closeOpenCalls(messages: Message[]) {
     messages.splice(end, 0, ...missing)
     at = end + missing.length - 1
   }
+}
+
+/** What the model is told when the safety check itself failed: nothing ran, and it is not the call's fault. */
+function checkFailed(error: unknown): string {
+  const why = error instanceof Error ? error.message : String(error)
+  return `error: CodeGoblin's safety check for this call failed (${why.slice(0, 200)}), so nothing was run. ` +
+    "That is a bug in CodeGoblin, not in your call. Do the same thing another way - for example write the code to a file and run the file."
 }
 
 const SUBAGENTS_OFF =
@@ -859,8 +866,18 @@ async function* runTurns(input: {
         decided.push({ call, args, allowed: true, invalid: "error: the memory tool is turned off in Settings > Memory; tell the user what to remember instead" })
         continue
       }
-      const verdict = input.permissions && usable(call.name) ? await input.permissions.decide(call.name, call.args, input.root) : undefined
-      const secrets = call.name === "shell" && input.permissions ? input.permissions.unapprovedSecrets(call.name, call.args, input.root) : undefined
+      // A check that throws refuses this one call rather than ending the turn: a regex error in the secret-file
+      // check (`python -c "...d[:-1]"`) stopped a real nine-minute task dead, with nothing the model could do.
+      let verdict: Verdict | undefined
+      let secrets: string[] | undefined
+      try {
+        verdict = input.permissions && usable(call.name) ? await input.permissions.decide(call.name, call.args, input.root) : undefined
+        secrets = call.name === "shell" && input.permissions ? input.permissions.unapprovedSecrets(call.name, call.args, input.root) : undefined
+      } catch (error) {
+        if (input.signal?.aborted) return
+        decided.push({ call, args, allowed: true, invalid: checkFailed(error) })
+        continue
+      }
       if (!verdict || verdict.allowed) decided.push({ call, args, allowed: true, secrets })
       else decided.push({ call, args, allowed: false, refusal: verdict })
     }
@@ -959,15 +976,20 @@ async function* runTurns(input: {
       // (every call is decided before any runs): write dump.py, then `python dump.py` reached Login Data unasked.
       // Read again now that it does; new ones are asked about, in every mode.
       if (changed && entry.call.name === "shell" && input.permissions) {
-        const now = input.permissions.unapprovedSecrets(entry.call.name, entry.call.args, input.root)
-        if (now.some((key) => !(entry.secrets ?? []).includes(key))) {
-          const again = await input.permissions.decide(entry.call.name, entry.call.args, input.root)
-          if (!again.allowed) {
-            // Reported as a refusal (tool_denied), like one decided before the step ran - not as its output.
-            entry.allowed = false
-            entry.refusal = again
-            continue
-          }
+        let again: Verdict | undefined
+        try {
+          const now = input.permissions.unapprovedSecrets(entry.call.name, entry.call.args, input.root)
+          if (now.some((key) => !(entry.secrets ?? []).includes(key))) again = await input.permissions.decide(entry.call.name, entry.call.args, input.root)
+        } catch (error) {
+          if (input.signal?.aborted) return
+          results.set(entry.call.id, checkFailed(error))
+          continue
+        }
+        if (again && !again.allowed) {
+          // Reported as a refusal (tool_denied), like one decided before the step ran - not as its output.
+          entry.allowed = false
+          entry.refusal = again
+          continue
         }
       }
       results.set(entry.call.id, await run(entry))
