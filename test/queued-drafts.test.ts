@@ -4,7 +4,8 @@ import path from "node:path"
 
 const source = fs.readFileSync(path.join(import.meta.dir, "../src/web/app.js"), "utf8")
 const start = source.indexOf("deferUntilIdle(async () => {", source.indexOf("async function submit()"))
-const end = source.indexOf('}, text || "attached images")', start) + '}, text || "attached images")'.length
+const END = "}, text || pictureLabel(queuedImages), { text, images: queuedImages })"
+const end = source.indexOf(END, start) + END.length
 // Execute the actual handoff, with only the UI/send boundary replaced. The
 // real browser and PTY passes separately exercise asynchronous model changes.
 const handoff = new Function("text", "draft", "images", "completion", `
@@ -17,6 +18,7 @@ const handoff = new Function("text", "draft", "images", "completion", `
   const refreshPalette = () => { refreshed = true }
   const sendText = (text) => { sent = text; input.value = completion; attachments = [] }
   const deferUntilIdle = (action) => action()
+  const pictureLabel = () => "attachments"
   ${source.slice(start, end)}
   return { draft: input.value, images: attachments, sent, refreshed }
 `) as (text: string, draft: string, images: string[], completion: string) => { draft: string; images: string[]; sent: string; refreshed: boolean }
