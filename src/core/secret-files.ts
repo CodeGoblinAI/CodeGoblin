@@ -320,7 +320,7 @@ export function wildcardPattern(base: string): RegExp {
  * The inside of a [ ] class, every character literal except an in-order a-z range.
  *
  * Every shell word is read as a possible wildcard, so Python inside `python -c` lands here too: `d[:-1]` was the
- * class ":-1", a range from ":" down to "1", and the regex error ended a real nine-minute turn. PowerShell refuses
+ * class ":-1", a range from ":" down to "1", and the regex error ended a real turn mid-task. PowerShell refuses
  * a backwards range too, so reading its letters one by one only matters for not crashing.
  */
 function wildcardClass(inner: string): string {

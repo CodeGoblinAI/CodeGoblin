@@ -907,7 +907,7 @@ async function* runTurns(input: {
         continue
       }
       // A check that throws refuses this one call rather than ending the turn: a regex error in the secret-file
-      // check (`python -c "...d[:-1]"`) stopped a real nine-minute task dead, with nothing the model could do.
+      // check (`python -c "...d[:-1]"`) ended a real turn mid-task, with nothing the model could do.
       let verdict: Verdict | undefined
       let secrets: string[] | undefined
       try {

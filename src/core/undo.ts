@@ -149,21 +149,26 @@ function validCheckpoint(root: string, value: unknown): Checkpoint | undefined {
   const raw = value as Partial<Checkpoint> | null
   if (!raw || typeof raw.label !== "string" || !Array.isArray(raw.files) || !raw.files.length || !Array.isArray(raw.dirs) || !Array.isArray(raw.after)) return undefined
   if (raw.after.length !== raw.files.length) return undefined
-  const inside = (relative: unknown) => {
-    if (typeof relative !== "string" || !relative || path.isAbsolute(relative)) return false
-    try { resolveInside(root, relative); return true } catch { return false }
+  // Relative to the project, or undefined. A full path inside it is taken as its relative one: undo history saved
+  // before record() kept paths relative has them, and was thrown away whole on reopening.
+  const inside = (given: unknown): string | undefined => {
+    if (typeof given !== "string" || !given) return undefined
+    try {
+      const relative = path.relative(root, resolveInside(root, given))
+      return relative && !path.isAbsolute(relative) ? relative : undefined
+    } catch { return undefined }
   }
+  const files: Snapshot[] = []
   for (const snapshot of raw.files) {
-    if (!snapshot || !inside(snapshot.path) || (snapshot.before !== null && typeof snapshot.before !== "string")) return undefined
+    const at = snapshot ? inside(snapshot.path) : undefined
+    if (!snapshot || !at || (snapshot.before !== null && typeof snapshot.before !== "string")) return undefined
     if (snapshot.before !== null && Buffer.byteLength(snapshot.before) > SAVED_UNDO_FILE_BYTES) return undefined
+    files.push({ path: at, before: snapshot.before, ...(snapshot.encoding === "base64" || isTextEncoding(snapshot.encoding) ? { encoding: snapshot.encoding } : {}) })
   }
-  if (!raw.dirs.every(inside)) return undefined
+  const dirs = raw.dirs.map(inside)
+  if (!dirs.every(Boolean)) return undefined
   if (!raw.after.every((hash) => hash === null || (typeof hash === "string" && HASH.test(hash)))) return undefined
-  return {
-    label: raw.label.slice(0, 60),
-    files: raw.files.map((snapshot) => ({ path: snapshot.path, before: snapshot.before, ...(snapshot.encoding === "base64" || isTextEncoding(snapshot.encoding) ? { encoding: snapshot.encoding } : {}) })),
-    dirs: [...raw.dirs], after: [...raw.after],
-  }
+  return { label: raw.label.slice(0, 60), files, dirs: dirs as string[], after: [...raw.after] }
 }
 
 export class History {
@@ -193,13 +198,16 @@ export class History {
    * same file three times should undo to how it started, not to the second
    * edit.
    */
-  async record(root: string, relative: string) {
+  async record(root: string, given: string) {
     if (!this.open) return
     // A path that escapes the root is about to be refused by the tool itself,
     // so there is nothing to put back. Capturing it anyway would leave an
     // entry undo could only throw on, abandoning the rest of the restore.
+    // Kept relative, as it is saved: a file written by its full path was kept whole, and the saved undo history
+    // was then refused on reopening as naming a path outside the project ("Saved undo history was invalid").
+    let relative: string
     try {
-      resolveInside(root, relative)
+      relative = path.relative(root, resolveInside(root, given))
     } catch {
       return
     }

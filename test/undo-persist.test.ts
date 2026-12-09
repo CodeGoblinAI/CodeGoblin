@@ -112,3 +112,39 @@ test("only what fits is saved, newest first, and tampered history is not trusted
   second.restoreReview(root, badHash)
   expect(second.canUndo()).toBe(false)
 })
+
+// A real session's model wrote by full path (write_file C:\Users\...\peek.py); the history kept the full path, and
+// on reopening the whole undo history was refused: "Saved undo history was invalid, so /undo starts fresh".
+test("a file written by its full path survives a restart, and older saves with full paths still load", async () => {
+  const root = await workspace()
+  const full = path.join(root, "tools", "peek.py")
+  await fs.mkdir(path.dirname(full), { recursive: true })
+  await fs.writeFile(full, "old\n")
+  const history = new History()
+  history.begin("by full path")
+  await history.record(root, full)
+  await fs.writeFile(full, "new\n")
+  history.commit(root)
+  const saved = history.reviewState(root)
+  expect(saved.checkpoints?.done[0]!.files[0]!.path).toBe(path.join("tools", "peek.py"))
+
+  const restored = await afterRestart(history, root)
+  expect(restored.reviewNotice).toBeUndefined()
+  expect((await restored.undo(root))?.label).toBe("by full path")
+  expect(await read(root, "tools/peek.py")).toBe("old\n")
+
+  // As saved before the fix: the full path in the checkpoint. It loads, as the same file.
+  await fs.writeFile(full, "new\n")
+  const old = { ...saved, checkpoints: { done: [{ ...saved.checkpoints!.done[0]!, files: [{ ...saved.checkpoints!.done[0]!.files[0]!, path: full }] }], undone: [] } }
+  const reopened = new History()
+  reopened.restoreReview(root, old)
+  expect(reopened.reviewNotice).toBeUndefined()
+  expect((await reopened.undo(root))?.label).toBe("by full path")
+  expect(await read(root, "tools/peek.py")).toBe("old\n")
+  // Still refused: a full path outside the project.
+  const outside = { ...saved, checkpoints: { done: [{ ...saved.checkpoints!.done[0]!, files: [{ ...saved.checkpoints!.done[0]!.files[0]!, path: path.join(path.dirname(root), "elsewhere.txt") }] }], undone: [] } }
+  const refused = new History()
+  refused.restoreReview(root, outside)
+  expect(refused.reviewNotice).toContain("undo history was invalid")
+  expect(refused.canUndo()).toBe(false)
+})
