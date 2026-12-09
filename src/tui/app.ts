@@ -126,7 +126,7 @@ import { globFiles } from "../core/search"
 import { CONNECTABLE, KIND_LABEL, defaultSelection, resolveSelection, acceptsImages, effortFor, effortHint, effortLevels, effortProblem, takesEffort, type Selection, kindOf } from "../core/providers"
 import { apiKey, connect, disconnect, connections, storePath, envVariable } from "../core/auth"
 import { compactConversation, localChatMessages, runAgent, type Attachment, type Message } from "../core/agent"
-import { idleCompaction, idleNote } from "../core/idle-compact"
+import { idleCompaction, idleKeepWindow, idleNote } from "../core/idle-compact"
 import type { AskUser, Question } from "../core/question"
 import { COMMANDS, isCommand, runCommand } from "../core/commands"
 import * as sessions from "../core/sessions"
@@ -3598,9 +3598,12 @@ async function send() {
     }
     if (result.kind === "compact") {
       const window = selection.model.contextWindow
-      const plan = planCompaction(messages, window)
-      // Says why: the most recent quarter of the window is always kept word for
-      // word, so a short conversation has nothing older to summarise.
+      // Kept word for word: about the last 30K tokens (a quarter of idleKeepWindow), as the web app's /compact keeps -
+      // a quarter of the whole window left 250K tokens of a 1M model's conversation as it was, saving little.
+      const keepWindow = idleKeepWindow(window)
+      const plan = planCompaction(messages, keepWindow)
+      // Says why: the most recent part is always kept word for word, so a short conversation has nothing older to
+      // summarise.
       if (window <= 0) status = "context window unavailable; history unchanged (CLI transport compaction remains automatic)"
       else if (!plan.summarise.length) status = "nothing to compact yet - the whole conversation still fits in the recent part that is kept as it is"
       else {
@@ -3611,7 +3614,7 @@ async function send() {
         render()
         try {
           for await (const event of compactConversation({
-            provider: selection.provider, modelId: selection.model.id, apiKey: key ?? "", messages, contextWindow: window,
+            provider: selection.provider, modelId: selection.model.id, apiKey: key ?? "", messages, contextWindow: window, keepWindow,
             archive: (replaced) => sessions.appendArchive(session.id, replaced),
           })) {
             if (event.type === "spend") spend = addSpend(spend, { input: event.input, output: event.output, ...(event.cached ? { cached: event.cached } : {}), dollars: costOf(event, selection.model.price) })

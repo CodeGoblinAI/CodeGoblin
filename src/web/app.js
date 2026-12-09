@@ -698,6 +698,16 @@ function renderQueued() {
       row.appendChild(count)
     }
     if (item.kind === "queued") {
+      // Words or pictures (not a command): handed to the running answer now, as Ctrl+Enter or the send button does.
+      if (item.message && busy && !/^[/!]/.test(item.message.text || "")) {
+        const now = document.createElement("button")
+        now.type = "button"
+        now.className = "q-now"
+        now.textContent = "Send now"
+        now.title = "Send it to the running answer now - the model reads it at its next step and keeps working (Ctrl+Enter in the box)"
+        now.onclick = () => sendQueuedNow(item.action)
+        row.appendChild(now)
+      }
       if (item.message) {
         const edit = document.createElement("button")
         edit.type = "button"
@@ -1453,14 +1463,14 @@ function expirePermissions() {
   }
 }
 
-/** "Enter while it works" in settings: Enter hands what is typed to the running answer, and Ctrl+S queues it. */
+/** "Enter while it works" in settings: Enter hands what is typed to the running answer, and Ctrl+Enter queues it. */
 const enterSendsNow = () => webSettings.enterWhileWorking === "now"
 /** What Enter does, said under the box. */
 function composerHint(working = busy) {
   if (!working) return "Enter to send · Shift+Enter for a new line"
   return enterSendsNow()
-    ? "Enter sends now, without stopping · Ctrl+S queues for after · Shift+Enter for a new line"
-    : "Enter to queue for after · ↑ or Ctrl+S sends now, without stopping · Shift+Enter for a new line"
+    ? "Enter sends now, without stopping · Ctrl+Enter queues for after · Shift+Enter for a new line"
+    : "Enter to queue for after · Ctrl+Enter or the ↑ button sends now, without stopping · Shift+Enter for a new line"
 }
 
 function setBusy(state) {
@@ -1753,20 +1763,7 @@ async function openSession(id) {
       renderModelMenu()
     }
     showUsage({ spend: data.session.spend, context: restored ? data.context : undefined })
-    thread.innerHTML = ""
-    // A long conversation opens at its recent end, like the terminal does.
-    if (data.hiddenMessages || data.archived) note(earlierNotice(data.hiddenMessages, data.archived))
-    if (data.idleNote) note(data.idleNote)
-    for (const m of data.session.messages) {
-      if (m.role === "user" && m.typed) typedRow(m.display || m.content, true)
-      else if (m.role === "user" && m.media) {
-        turn("user", m.display || m.content, undefined, m.at)
-        showMedia(m.media.kind, { ok: true, output: m.media.output, model: m.media.model })
-      } else if (m.role === "user") turn("user", m.display || m.content, undefined, m.at)
-      else if (m.role === "assistant" && m.content) turn("agent", m.content, undefined, m.at)
-      if (m.stopped) turn("agent", "_stopped_")
-    }
-    if (!thread.children.length) emptyState()
+    drawSavedMessages(data)
     activityReset()
     if (data.session.activity) {
       planItems = data.session.activity.plan || []
@@ -1784,9 +1781,29 @@ async function openSession(id) {
     else if (!data.session.model) note("This older conversation did not record its exact model; restored the saved provider's default. You can choose a different model.")
     refreshSessions()
     input.focus()
+    // An answer running in it (a reload mid-answer, the other window's) is followed, with Stop, not sat idle beside.
+    if (data.running) setTimeout(() => { if (sessionId === id && !busy) void followTurn(id) }, 0)
   } finally {
     if (sessionNavigation.finish(request)) updateSessionNavigation()
   }
+}
+
+/** A conversation's saved messages drawn into the thread, replacing what was there. */
+function drawSavedMessages(data) {
+  thread.innerHTML = ""
+  // A long conversation opens at its recent end, like the terminal does.
+  if (data.hiddenMessages || data.archived) note(earlierNotice(data.hiddenMessages, data.archived))
+  if (data.idleNote) note(data.idleNote)
+  for (const m of data.session.messages) {
+    if (m.role === "user" && m.typed) typedRow(m.display || m.content, true)
+    else if (m.role === "user" && m.media) {
+      turn("user", m.display || m.content, undefined, m.at)
+      showMedia(m.media.kind, { ok: true, output: m.media.output, model: m.media.model })
+    } else if (m.role === "user") turn("user", m.display || m.content, undefined, m.at)
+    else if (m.role === "assistant" && m.content) turn("agent", m.content, undefined, m.at)
+    if (m.stopped) turn("agent", "_stopped_")
+  }
+  if (!thread.children.length) emptyState()
 }
 
 /**
@@ -1980,7 +1997,7 @@ function openSettingsDialog(startSection = "General") {
   entries.length = 0
   action("General", "Agent profile", "The instructions and tools the goblin works with in this conversation.", currentAgent || "default", () => { modal.close(); void openAgentsDialog() })
   toggle("General", "Show thinking", "Show the model's reasoning above its answer, when it shares any.", !!webSettings.thinking, (thinking) => saveSettings({ thinking }))
-  choice("General", "Enter while it works", "What Enter does with what you type while an answer runs. Ctrl+S does the other.", [["queue", "Queue it for after"], ["now", "Send it now"]], webSettings.enterWhileWorking || "queue", async (enterWhileWorking) => {
+  choice("General", "Enter while it works", "What Enter does with what you type while an answer runs. Ctrl+Enter does the other.", [["queue", "Queue it for after"], ["now", "Send it now"]], webSettings.enterWhileWorking || "queue", async (enterWhileWorking) => {
     await saveSettings({ enterWhileWorking })
     document.getElementById("composer-hint").textContent = composerHint()
   })
@@ -3328,8 +3345,22 @@ async function runCommand(text) {
     return true
   }
 
+  // The older part of the conversation summarised now by its own model, so each step after sends far less. Held
+  // like an answer (busy, Stop reaches it, what is typed meanwhile waits) - a long conversation takes a while.
   if (name === "/compact") {
-    note("compaction runs automatically when the conversation nears the context limit")
+    if (!sessionId) { note("Nothing to compact yet - send a message first."); return true }
+    const id = sessionId
+    const row = note("Compacting - the model is summarising the older part of this conversation…")
+    setBusy(true)
+    const result = await fetch("/api/compact", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sessionId: id }),
+    }).then((r) => r.json()).catch(() => ({ ok: false, message: "Could not reach the CG-Next server; history unchanged." }))
+    row.remove()
+    if (sessionId === id && result.ok) showUsage(result)
+    note(result.message || (result.ok ? "Compacted." : "Could not compact; history unchanged."))
+    setBusy(false)
     return true
   }
 
@@ -3406,6 +3437,7 @@ function note(text) {
   row.appendChild(body)
   thread.appendChild(row)
   if (stick) scrollDown()
+  return row
 }
 
 /** Only an explicit abort is a user stop; losing the server is not cancellation. */
@@ -3564,8 +3596,101 @@ async function submit() {
   pastes = []
   attachments = []
   renderAttached()
-  turn("user", text, sending)
+  const userRow = turn("user", text, sending)
 
+  const request = new AbortController()
+  controller = request
+  const turnStarted = Date.now()
+
+  // The model a message was sent to is the one the app opens on next time.
+  if (currentModel && currentModel !== lastSentModel) { lastSentModel = currentModel; rememberRecent(currentModel) }
+  let response
+  try {
+    response = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text, sessionId, provider: currentModel, agent: currentAgent, images: sending.filter((each) => each.dataUrl), files: sending.filter((each) => each.text !== undefined), mode: currentMode, planning, boost: boost || boostOnce, pastes: sendingPastes }),
+      signal: request.signal,
+    })
+  } catch {
+    const failure = chatFailure(request.signal.aborted || stopRequested, false)
+    const reply = turn("agent", failure.message)
+    if (failure.recover) recoverChatDraft(text, sending, reply)
+    stopRequested = false
+    controller = null
+    setBusy(false)
+    return
+  }
+
+  if (!response.ok || !response.body) {
+    const err = await response.json().catch(() => ({}))
+    // An answer this page had lost track of is still running in this conversation (its live view broke, or it was
+    // started elsewhere). The message waits for it, as one typed during it does, and the page follows it - with Stop -
+    // rather than say "still running" to every message after.
+    if (response.status === 409 && err.running && sessionId && !request.signal.aborted && !stopRequested) {
+      userRow?.closest(".turn")?.remove()
+      controller = null
+      const message = { text, images: sending, pastes: sendingPastes }
+      deferredFront = true
+      deferUntilIdle(sendOwn(message), shortLabel(text || pictureLabel(sending)), message)
+      deferredFront = false
+      await followTurn(sessionId, true)
+      return
+    }
+    const reply = turn("agent", err.error || "request failed")
+    if (!request.signal.aborted && !stopRequested) recoverChatDraft(text, sending, reply)
+    stopRequested = false
+    controller = null
+    setBusy(false)
+    return
+  }
+
+  await readTurn(response, request, turnStarted)
+}
+
+/** The live events of the answer running in a conversation, or null when none is running there. */
+async function followStream(id, signal) {
+  const response = await fetch("/api/follow?session=" + encodeURIComponent(id), { cache: "no-store", signal }).catch(() => null)
+  if (!response?.ok || !response.body || !(response.headers.get("content-type") || "").startsWith("text/event-stream")) return null
+  return response
+}
+
+/**
+ * Follows an answer running in this conversation that this page is not reading: opened while it ran (a reload, the
+ * other window's), or refused a message because of it. It gets the working state and Stop, as if started here.
+ * `held`: the page is already busy for it (submit). Says whether there was one to follow.
+ */
+async function followTurn(id, held = false) {
+  if ((busy && !held) || !id) return false
+  const request = new AbortController()
+  const response = await followStream(id, request.signal)
+  if (!response || sessionId !== id) {
+    // None after all (it ended as the message arrived): a moment for the server to let go of it, then what waits goes.
+    if (held) { await new Promise((resolve) => setTimeout(resolve, 400)); setBusy(false) }
+    return false
+  }
+  if (!held) setBusy(true)
+  controller = request
+  note("An answer is still running in this conversation - following it. Stop works as usual; what it did before shows when it ends.")
+  await readTurn(response, request, Date.now(), true)
+  return true
+}
+
+/** The saved conversation drawn again, as opening it does (after following an answer from partway through). */
+async function redrawSaved(id) {
+  const data = await fetch("/api/session?id=" + encodeURIComponent(id), { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null)
+  if (!data?.session || sessionId !== id) return
+  drawSavedMessages(data)
+  if (data.context || data.session.spend) showUsage({ spend: data.session.spend, context: data.context })
+}
+
+/**
+ * Reads one answer's events as they come and draws them: the answer this page asked for (submit), or one it follows
+ * (followTurn) - opened while it ran, or after this page lost its own stream of it.
+ * `followed`: this page did not see the start, so what it draws is partial; the saved conversation is drawn again
+ * when it ends.
+ */
+async function readTurn(response, request, turnStarted, followed = false) {
   let body = null
   let raw = ""
   // An answer is drawn at most once a frame, four times a second once it is long. Re-rendering the whole
@@ -3594,40 +3719,6 @@ async function submit() {
   // reasoning in the middle of an answer joins it instead of opening a new
   // box under the answer.
   let stepThinking = null
-  const request = new AbortController()
-  controller = request
-  const turnStarted = Date.now()
-
-  // The model a message was sent to is the one the app opens on next time.
-  if (currentModel && currentModel !== lastSentModel) { lastSentModel = currentModel; rememberRecent(currentModel) }
-  let response
-  try {
-    response = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text, sessionId, provider: currentModel, agent: currentAgent, images: sending.filter((each) => each.dataUrl), files: sending.filter((each) => each.text !== undefined), mode: currentMode, planning, boost: boost || boostOnce, pastes: sendingPastes }),
-      signal: request.signal,
-    })
-  } catch {
-    const failure = chatFailure(request.signal.aborted || stopRequested, false)
-    const reply = turn("agent", failure.message)
-    if (failure.recover) recoverChatDraft(text, sending, reply)
-    stopRequested = false
-    controller = null
-    setBusy(false)
-    return
-  }
-
-  if (!response.ok || !response.body) {
-    const err = await response.json().catch(() => ({}))
-    const reply = turn("agent", err.error || "request failed")
-    if (!request.signal.aborted && !stopRequested) recoverChatDraft(text, sending, reply)
-    stopRequested = false
-    controller = null
-    setBusy(false)
-    return
-  }
-
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ""
@@ -3649,6 +3740,7 @@ async function submit() {
         if (!line.startsWith("data:")) continue
         let event
         try { event = JSON.parse(line.slice(5).trim()) } catch { continue }
+        try {
 
         if (event.type === "session") {
           // A conversation just begun is in the list at once (the server saves it as its answer starts), with the
@@ -3867,18 +3959,44 @@ async function submit() {
           // A planned answer ends with the choice of what happens next.
           if (planning && raw.trim()) planPrompt()
         }
+        } catch (error) {
+          // One event that failed to draw is that event lost, not the answer: this ended the read, said "Connection
+          // interrupted" and left the page idle while the server went on working - no Stop, and every message sent
+          // after refused as "an answer is still running".
+          console.error("CG-Next: could not draw a " + (event?.type ?? "") + " event", error)
+        }
       }
     }
   } catch {
     interrupted = true
   }
 
+  // The stream broke but the answer may well be running still: the server works on whether or not a page watches.
+  // Followed again, it keeps its Stop and what is sent meanwhile waits for it, instead of an idle page whose every
+  // message was refused as "an answer is still running".
+  let again = null
   if (!stopRequested && !request.signal.aborted && (interrupted || !finished)) {
-    turn("agent", chatFailure(false, true).message)
+    again = sessionId ? await followStream(sessionId) : null
+    if (!again) turn("agent", chatFailure(false, true).message)
+  }
+  drawNow()
+  foldThinking(stepThinking)
+  if (again) {
+    note("Lost the live view of this answer while it kept running - following it again. What it did meanwhile shows when it ends.")
+    const next = new AbortController()
+    controller = next
+    await readTurn(again, next, turnStarted, true)
+    return
+  }
+  // Followed from partway through: the saved conversation is drawn again, whole, now that it has ended.
+  if (followed && sessionId) {
+    stopRequested = false
+    await redrawSaved(sessionId)
+    refreshSessions()
   }
   // The server can close the stream before the abort lands, so the read loop
   // ends quietly and a stopped answer used to look finished.
-  if (stopRequested) {
+  else if (stopRequested) {
     turn("agent", "_stopped_")
     // A stopped turn never sends "saved", but the server still stores the
     // conversation as its loop unwinds; without this it stayed missing from
@@ -3928,12 +4046,30 @@ async function steerNow() {
   renderPalette()
   updateSendButton()
   rememberSent(text)
+  await steerMessage({ text, images: sending, pastes: sendingPastes })
+}
+
+/** A queued message sent in now instead (its row's Send now): the model reads it at its next step. */
+function sendQueuedNow(action) {
+  const at = deferredActions.indexOf(action)
+  if (at === -1 || !action.message) return
+  deferredActions.splice(at, 1)
+  renderQueued()
+  if (!busy) { deferredActions.unshift(action); void drainDeferred(); return }
+  void steerMessage(action.message)
+}
+
+/** Sends a message to the running answer; one that arrives after the answer ended goes as a message of its own, next. */
+async function steerMessage(message) {
+  sentNowAt = Date.now()
+  const text = message.text || ""
+  const sending = message.images || []
+  const sendingPastes = message.pastes || []
   const answer = await fetch("/api/steer", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ sessionId, text, images: sending.filter((each) => each.dataUrl), files: sending.filter((each) => each.text !== undefined), pastes: sendingPastes }),
   }).then((response) => response.json()).catch(() => ({ ok: false }))
-  const message = { text, images: sending, pastes: sendingPastes }
   if (answer.ok && answer.id) {
     steering.set(answer.id, message)
     renderQueued()
@@ -4825,14 +4961,27 @@ input.addEventListener("input", refreshPalette)
 input.addEventListener("click", refreshPalette)
 const PALETTE_KEYS = ["ArrowDown", "ArrowUp", "Escape", "Tab", "Enter"]
 
+// Ctrl+S sent the draft now until 2026-12-09; anywhere outside the box it opened the browser's "save page" dialog
+// instead, and saving this page is never what is meant here. It does nothing now, and says once, while an answer
+// runs, where sending now went.
+let saveKeyTold = false
+window.addEventListener("keydown", (event) => {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "s") return
+  event.preventDefault()
+  if (!saveKeyTold && busy) { saveKeyTold = true; note("Sending now is Ctrl+Enter (it was Ctrl+S), the send button, or Send now on a queued message.") }
+})
+
 input.addEventListener("keydown", (event) => {
-  // Ctrl+S does what Enter does not (settings, "Enter while it works"): by default it sends the draft now instead of
-  // queueing it - the running answer takes it at its next step, as the send button does then - and with Enter set
-  // to send now, it queues. (The browser's save dialog, never what Enter's neighbour meant here, is swallowed.)
-  if (event.ctrlKey && event.key.toLowerCase() === "s") {
+  // Ctrl+Enter (Cmd+Enter) does what Enter does not (settings, "Enter while it works"): by default it sends the draft
+  // now instead of queueing it - the running answer takes it at its next step, as the send button does then - and
+  // with Enter set to send now, it queues. With no answer running it sends, as Enter does. It was Ctrl+S, which
+  // anywhere outside the box opened the browser's "save page" dialog (Shawn, 2026-12-09).
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !event.shiftKey && !event.altKey) {
     event.preventDefault()
+    event.stopImmediatePropagation()
     // To the running answer now, without stopping it - what the send button does then (steerNow).
     if (busy && (input.value.trim() || attachments.length)) { if (enterSendsNow()) submit(); else void steerNow() }
+    else if (!busy) submit()
     return
   }
   if (event.key === "Enter" && event.shiftKey) return
@@ -5919,9 +6068,8 @@ window.addEventListener("keydown", (event) => {
   if (voiceStarting && event.key === "Escape") voiceDropped = true
   if (!voiceRec || document.querySelector("dialog[open]")) return
   if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); cancelVoice() }
+  // Ctrl+Enter too: it would send the live words now, half heard; it finishes the recording first, as Enter does.
   else if (event.key === "Enter") { event.preventDefault(); event.stopImmediatePropagation(); void finishVoice() }
-  // Ctrl+S would send the live words now, half heard; it waits until the recording is done.
-  else if (event.ctrlKey && event.key.toLowerCase() === "s") { event.preventDefault(); event.stopImmediatePropagation() }
 }, true)
 input.addEventListener("keydown", (event) => {
   if (voiceRec) {

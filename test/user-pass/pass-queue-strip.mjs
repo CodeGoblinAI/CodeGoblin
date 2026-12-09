@@ -1,6 +1,6 @@
 // User pass, web app: a picture sends on its own, with no words; and what is waiting to be sent while an answer
 // runs is listed above the box - queued messages, which can be taken back or dropped, and ones sent in for the
-// model's next step - until each has gone. Shawn: "When I send a prompt, it's not easily visible on the website
+// model's next step, or sent in from its row (Send now) - until each has gone. Shawn: "When I send a prompt, it's not easily visible on the website
 // that it's being queued", and "I can't send just an image. It has to come with some text".
 import fs from "node:fs"
 import path from "node:path"
@@ -63,12 +63,12 @@ try {
   s = await strip()
   check("remove drops it, and the empty list is hidden", s.hidden && s.rows.length === 0, JSON.stringify(s))
 
-  // 4. A picture with no words, sent now (Ctrl+S): listed as for the model's next step.
+  // 4. A picture with no words, sent now (Ctrl+Enter): listed as for the model's next step.
   await w.box.fill("")
   await w.page.setInputFiles("#picker", second)
   await w.page.waitForTimeout(400)
   await w.box.focus()
-  await w.page.keyboard.press("Control+s")
+  await w.page.keyboard.press("Control+Enter")
   await w.page.waitForTimeout(400)
   s = await strip()
   check("a picture sent now with no words is taken, and listed for the next step", !s.hidden && s.rows.some((row) => /next step: sent-now\.png/.test(row)), JSON.stringify(s))
@@ -78,6 +78,20 @@ try {
   check("once everything has gone, the list is hidden", s.hidden, JSON.stringify(s))
   check("the picture sent now reached the model", model.seen.some((body) => JSON.stringify(body.messages).includes("sent-now.png")))
   check("the dropped message never did", !model.seen.some((body) => JSON.stringify(body.messages).includes("second follow-up")))
+
+  // 5. A queued message sent now from its row ("there's nowhere to click to do so"): the running answer takes it at
+  //    its next step.
+  slow = 4000
+  await w.send("long task again", 600)
+  await w.box.fill("third follow-up"); await w.page.keyboard.press("Enter"); await w.page.waitForTimeout(300)
+  const sendNow = w.page.locator("#queued .q-row").first().locator(".q-now")
+  check("a queued message has a Send now button", (await sendNow.count()) === 1 && /Send now/.test(await sendNow.innerText()))
+  await sendNow.click(); await w.page.waitForTimeout(400)
+  s = await strip()
+  check("Send now moves it to the model's next step", s.rows.length === 1 && /next step: third follow-up/.test(s.rows[0]), JSON.stringify(s))
+  for (let i = 0; i < 40 && (await busy() || !(await strip()).hidden); i++) await w.page.waitForTimeout(250)
+  const carried = model.seen.filter((body) => JSON.stringify(body.messages.filter((m) => m.role === "user").at(-1) ?? "").includes("third follow-up"))
+  check("the model got it once, and the list emptied", carried.length === 1 && (await strip()).hidden, String(carried.length))
   check("no console errors", w.errors.length === 0, w.errors.join(" | "))
 } catch (error) { check("queue strip pass", false, error.stack || error.message) } finally { await w.close() }
 model.close()

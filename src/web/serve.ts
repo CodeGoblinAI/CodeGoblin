@@ -10,7 +10,7 @@ import { file } from "bun"
 import path from "node:path"
 import { ASSETS } from "./assets"
 import { compactConversation, localChatMessages, runAgent, type Message } from "../core/agent"
-import { idleCompaction, idleNote } from "../core/idle-compact"
+import { idleCompaction, idleKeepWindow, idleNote } from "../core/idle-compact"
 import { keepPasted } from "../core/pasted"
 import { cliStatuses } from "../core/cli-status"
 import { isLocalChat } from "../core/local-provider"
@@ -24,7 +24,7 @@ import { codexAccount, cachedCodexAccount, accountRows, startCodexLogin } from "
 import { startCursorLogin } from "../core/cursor-sdk"
 import { subscriptionAccount, cachedSubscriptionAccount, subscriptionRows } from "../core/subscription-account"
 import { IMPORTERS, importSource } from "../core/conversation-import"
-import { addSpend, costOf, usage } from "../core/context"
+import { addSpend, conversationTokens, costOf, planCompaction, usage } from "../core/context"
 import {
   PROVIDERS,
   resolveSelection,
@@ -290,7 +290,11 @@ const subagentContexts = new Map<string, SubagentContext>()
  * A turn running in a conversation. `steer`: messages sent while it runs ("send now"), waiting for the model's next
  * step (runAgent's interjections); `over` once it will take no more.
  */
-type ActiveTurn = { controller: AbortController; done: Promise<void>; steer: { id: string; message: Message }[]; over?: boolean }
+type ActiveTurn = {
+  controller: AbortController; done: Promise<void>; steer: { id: string; message: Message }[]; over?: boolean
+  /** Pages following this turn after their own stream was lost, or opened while it ran (/api/follow). */
+  listeners?: Set<(event: unknown) => void>
+}
 const activeTurns = new Map<string, ActiveTurn>()
 
 /** Pictures the page attached (data URLs), up to ten, each kept as a file too so a tool can be pointed at it. */
@@ -884,6 +888,8 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
       selection: selected ? selected.provider.id + "/" + selected.model.id : undefined,
       context: chat ? usage(isLocalChat(chat.provider, chat.model.id) ? localChatMessages(session.messages) : session.messages, chat.model.contextWindow) : undefined,
       reviewNotice: editsFor(session.id, session.review).reviewNotice,
+      // An answer running in it now, which the page follows (/api/follow) rather than sit idle beside.
+      running: (() => { const active = activeTurns.get(session.id); return Boolean(active && !active.over && !active.controller.signal.aborted) })(),
     }) : json({ error: "not found" }, 404)
   }
 
@@ -1414,6 +1420,98 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     return json({ sessionId: session.id, display: run.message?.display ?? "! " + command + "\n\n" + run.output, refused: run.refused })
   }
 
+  // A page following an answer it did not start, or lost: the reload mid-answer, the stream that broke, the other
+  // window. Without it the page sat idle while the server worked on, with no Stop, and every message it sent was
+  // refused as "an answer is still running". What happened before is in the saved conversation; from here on, the
+  // same events the page that started it gets. Ends when the answer does.
+  if (url.pathname === "/api/follow" && request.method === "GET") {
+    const id = url.searchParams.get("session") ?? ""
+    const active = activeTurns.get(id)
+    // One that is ending is waited out, so "not running" means a message sent now is taken, not refused.
+    if (active && (active.over || active.controller.signal.aborted)) await Promise.race([active.done, Bun.sleep(5000)])
+    if (!active || active.over || active.controller.signal.aborted) return json({ running: false })
+    const stream = new ReadableStream({
+      start(controller) {
+        const encoder = new TextEncoder()
+        const push = (event: unknown) => { try { controller.enqueue(encoder.encode("data: " + JSON.stringify(event) + "\n\n")) } catch {} }
+        const beat = setInterval(() => { try { controller.enqueue(encoder.encode(": keepalive\n\n")) } catch { clearInterval(beat) } }, 5000)
+        ;(active.listeners ??= new Set()).add(push)
+        let ended = false
+        const end = () => {
+          if (ended) return
+          ended = true
+          clearInterval(beat)
+          active.listeners?.delete(push)
+          try { controller.close() } catch {}
+        }
+        push({ type: "following", id })
+        void active.done.then(() => setTimeout(end, 20))
+        request.signal.addEventListener("abort", end)
+      },
+    })
+    return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" } })
+  }
+
+  // /compact: the older part of the conversation summarised now, by the conversation's own model. It only said
+  // "compaction runs automatically" - at three quarters of a 1M window, while every step re-read a third of one.
+  // Kept word for word: the recent part an idle compaction keeps (about 30K tokens), not a quarter of the window,
+  // which on a 1M model left almost everything. A summary that fails changes nothing.
+  if (url.pathname === "/api/compact" && request.method === "POST") {
+    const body = (await request.json().catch(() => ({}))) as { sessionId?: unknown }
+    const id = typeof body.sessionId === "string" ? body.sessionId : ""
+    if (activeTurns.has(id)) return json({ ok: false, message: "An answer is running in this conversation; /compact once it ends." }, 409)
+    const session = id ? await sessions.load(id).catch(() => undefined) : undefined
+    if (!session) return json({ ok: false, message: "Nothing to compact yet - send a message first." })
+    const selection = await resolveStartupModel(session.model ? session.provider + "/" + session.model : session.provider).catch(() => undefined)
+    if (!selection || kindOf(selection.model) !== "text") return json({ ok: false, message: "This conversation's model is not available, so it cannot write the summary. Pick a model and try again." })
+    const { provider, model } = selection
+    if (model.contextWindow <= 0) return json({ ok: false, message: "This model's context window is unknown, so there is no telling what to keep; history unchanged." })
+    const key = apiKey(provider.id)
+    if (key === undefined) return json({ ok: false, message: `No API key for ${provider.label}.` })
+    const keepWindow = idleKeepWindow(model.contextWindow)
+    const messages = [...(session.messages as Message[])]
+    if (!planCompaction(messages, keepWindow).summarise.length) return json({ ok: false, message: "Nothing to compact yet - the whole conversation still fits in the recent part that is kept word for word." })
+    // Held like an answer, so a message sent meanwhile waits and Stop reaches it.
+    const stop = new AbortController()
+    let finish!: () => void
+    const running: ActiveTurn = { controller: stop, done: new Promise<void>((resolve) => { finish = resolve }), steer: [], over: true }
+    activeTurns.set(id, running)
+    cancelIdleCompact(id)
+    try {
+      const before = conversationTokens(messages)
+      let spend = session.spend ?? { input: 0, output: 0 }
+      // Undefined once a request has no known price (a local model): no made-up figure is given.
+      let cost: number | undefined = 0
+      for await (const event of compactConversation({
+        provider, modelId: model.id, apiKey: key, messages, contextWindow: model.contextWindow, keepWindow, strict: true, signal: stop.signal,
+        archive: sessions.appendArchive.bind(null, id),
+      })) {
+        if (event.type === "spend") {
+          const dollars = costOf(event, model.price)
+          cost = cost === undefined || dollars === undefined ? undefined : cost + dollars
+          spend = addSpend(spend, { ...event, dollars })
+        }
+      }
+      const now = (await sessions.load(id).catch(() => undefined)) ?? session
+      now.messages = messages
+      now.spend = spend
+      await sessions.save(now)
+      const after = conversationTokens(messages)
+      const DOLLAR = String.fromCharCode(36)
+      return json({
+        ok: true,
+        message: `Compacted: about ${Math.round(before / 1000)}K tokens of conversation to ${Math.round(after / 1000)}K - each step now sends that much less.${cost === undefined ? "" : ` The summary cost about ${DOLLAR}${cost.toFixed(3)}.`} /export still has every word.`,
+        spend, context: usage(messages, model.contextWindow),
+      })
+    } catch (error) {
+      if (stop.signal.aborted) return json({ ok: false, message: "Compaction stopped; history unchanged." })
+      return json({ ok: false, message: "Could not compact: " + (error instanceof Error ? error.message : "the summary failed") + " - history unchanged." })
+    } finally {
+      if (activeTurns.get(id) === running) activeTurns.delete(id)
+      finish()
+    }
+  }
+
   // Sent while an answer runs - the send button or Ctrl+S with words in the box: handed to the model at its next step,
   // the answer carrying on (runAgent's interjections). Refused when no answer is running, and the page sends it as
   // a message of its own instead. Commands and !shell lines are not sent this way: the page queues those.
@@ -1461,7 +1559,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     if (!text && !body.images?.length && !body.files?.length) return json({ error: "empty prompt" }, 400)
     const requestedId = typeof body.sessionId === "string" ? body.sessionId.trim() : ""
     if (requestedId && activeTurns.has(requestedId)) {
-      return json({ error: "An answer is still running in this conversation; wait for it to finish or stop it first." }, 409)
+      return json({ error: "An answer is still running in this conversation; wait for it to finish or stop it first.", running: true }, 409)
     }
 
     const turn = new AbortController()
@@ -1495,7 +1593,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
       activeTurns.delete(requestedId)
     }
     if (activeTurns.has(session.id) && activeTurns.get(session.id)?.controller !== turn) {
-      return json({ error: "An answer is still running in this conversation; wait for it to finish or stop it first." }, 409)
+      return json({ error: "An answer is still running in this conversation; wait for it to finish or stop it first.", running: true }, 409)
     }
     activeTurns.set(session.id, running)
     cancelIdleCompact(session.id)
@@ -1549,6 +1647,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
 
 `))
           } catch {}
+          for (const listen of running.listeners ?? []) listen(event)
         }
 
         const encoderPing = new TextEncoder()

@@ -60,7 +60,7 @@ try {
   check("no page errors", w.errors.length === 0, w.errors.join(" | "))
 } catch (error) { check("live voice pass", false, error.stack ?? String(error)) } finally { await w.close() }
 
-// 5: mashed. Every way a person hurries a recording: start and stop at once, over and over; Send or Ctrl+S while the
+// 5: mashed. Every way a person hurries a recording: start and stop at once, over and over; Ctrl+S or Ctrl+Enter while the
 // words are still arriving; a conversation opened in the middle. Checked by what holds after: no microphone left
 // open, nothing sent half-heard, the box unlocked and holding only finished words, no page errors.
 w = await web({ model, cwd: tempDir("cg-voicelive-mash-"), extraEnv: { CG_VOICE_MODEL_DIR: modelDir }, ...mic(speak("Please list the files in this folder.")) })
@@ -86,11 +86,11 @@ try {
   await w.page.keyboard.press("Control+s"); await delay(300)
   const stillListening = await w.page.evaluate(() => document.getElementById("mic").getAttribute("aria-pressed") === "true")
   const tidy = finalAnswer(w)
-  await w.page.locator("#send").click()
+  await w.page.keyboard.press("Control+Enter")
   const result = await tidy
   await w.page.waitForFunction(() => !document.getElementById("input").readOnly, null, { timeout: 15000 }).catch(() => {})
   await delay(500)
-  check("Ctrl+S while the words are arriving sends nothing; Send finishes the recording instead of sending half of it",
+  check("Ctrl+S while the words are arriving does nothing; Ctrl+Enter finishes the recording, as Enter does, instead of sending half of it",
     stillListening && model.seen.length === asked && (await box(w)).value === result.text && (await open()) === 0, JSON.stringify({ stillListening, sent: model.seen.length - asked, box: await box(w), result }))
   await w.box.fill("")
   await w.page.locator("#mic").click(); await delay(1800)

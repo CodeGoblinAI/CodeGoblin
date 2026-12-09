@@ -50,6 +50,8 @@ test("the actual Send guard stays disabled while switching, but Stop stays avail
 
 // Run the actual browser handler with only its network/DOM boundary replaced.
 const openSource = source.slice(source.indexOf("async function openSession(id)"), source.indexOf("/**", source.indexOf("async function openSession(id)")))
+// What draws the messages, which openSession calls (and redrawSaved, after following an answer).
+const drawSource = source.slice(source.indexOf("function drawSavedMessages(data)"), source.indexOf("/**", source.indexOf("function drawSavedMessages(data)")))
 function navigation(fetcher: (url: string) => Promise<unknown>, catalog = async () => {}) {
   return new Function("fetch", "loadProviders", `
     ${source.slice(source.indexOf("function createSessionNavigation()"), source.indexOf("let sessionId = null"))}
@@ -63,7 +65,9 @@ function navigation(fetcher: (url: string) => Promise<unknown>, catalog = async 
     const setModel = () => true, showUsage = () => {}, turn = () => {}, emptyState = () => {}
     const activityReset = () => {}, refreshSessions = () => {}, note = text => notices.push(text)
     const unread = new Set()
+    const busy = false, followTurn = async () => {}, typedRow = () => {}, showMedia = () => {}, earlierNotice = () => ""
     ${openSource}
+    ${drawSource}
     return { openSession, cancel: () => sessionNavigation.cancel(), state: () => ({
       sessionId, transcript: thread.innerHTML, draft: input.value, pending: sessionNavigation.pending(), notices
     }) }

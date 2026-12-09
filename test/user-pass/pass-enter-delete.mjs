@@ -3,8 +3,8 @@
 // place, twice-click, instead of the browser's confirm box.
 // Whether a message went in now or after is told at the model: one sent now reaches it inside the running answer
 // (no reply given since the prompt), one queued only after that answer is done.
-//   web: queue by default (Enter) and the hint says so; set to send now in settings, Enter sends now and Ctrl+S
-//        queues; delete turns into "Delete?", lapses, and two clicks delete with no browser dialog.
+//   web: queue by default (Enter) and the hint says so; set to send now in settings, Enter sends now and Ctrl+Enter
+//        queues (Ctrl+S until 2026-12-09, when it opened the browser's save dialog outside the box); delete turns into "Delete?", lapses, and two clicks delete with no browser dialog.
 //   terminal, same profile: the setting is shared - its hint says Enter sends now, Enter sends now, Ctrl+S queues.
 import { check, failed, fakeModel, tempDir, web, tui, delay } from "./harness.mjs"
 
@@ -53,12 +53,12 @@ try {
   await w.send("start the second job", 800)
   const nowHint = await hint()
   await w.box.fill("PING-WEB-NOW"); await page.keyboard.press("Enter")
-  check("set to send now, the hint says so", /Enter sends now/.test(nowHint) && /Ctrl\+S queues/.test(nowHint), nowHint)
+  check("set to send now, the hint says so", /Enter sends now/.test(nowHint) && /Ctrl\+Enter queues/.test(nowHint), nowHint)
   check("and Enter hands the words to the running answer", (await arrived("PING-WEB-NOW")) === "during", how("PING-WEB-NOW"))
   await idle(); await delay(500)
   await w.send("start the third job", 800)
-  await w.box.fill("PING-WEB-CTRLS"); await page.keyboard.press("Control+s")
-  check("while Ctrl+S queues instead", (await arrived("PING-WEB-CTRLS")) === "after", how("PING-WEB-CTRLS"))
+  await w.box.fill("PING-WEB-CTRLS"); await page.keyboard.press("Control+Enter")
+  check("while Ctrl+Enter queues instead", (await arrived("PING-WEB-CTRLS")) === "after", how("PING-WEB-CTRLS"))
   await idle(); await delay(800); await idle()
 
   // Delete asks in place.

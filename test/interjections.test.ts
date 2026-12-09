@@ -5,7 +5,7 @@ import path from "node:path"
 import { runAgent, type Message } from "../src/core/agent"
 
 /**
- * "Send now" while an answer runs (the web app's send button with words in the box, Ctrl+S in both apps): the
+ * "Send now" while an answer runs (the web app's send button with words in the box or Ctrl+Enter, Ctrl+S in the terminal): the
  * model reads the message at its next step and carries on - it is not stopped for it, as Shawn asked, after
  * Antigravity, Claude and Codex.
  */
