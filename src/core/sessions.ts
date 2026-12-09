@@ -157,7 +157,8 @@ export function titleFrom(messages: Message[]): string {
   // A `!command` is not what the conversation is about: wait for the first real prompt.
   const found = messages.find((message) => message.role === "user" && !message.typed)
   const first = found?.display ?? found?.content ?? ""
-  const line = first.split(String.fromCharCode(10))[0] ?? ""
+  // A picture sent with no words is named by the picture.
+  const line = first.split(String.fromCharCode(10))[0] || found?.images?.[0]?.name || ""
   return line.length > 48 ? line.slice(0, 48) + "…" : line || "New session"
 }
 

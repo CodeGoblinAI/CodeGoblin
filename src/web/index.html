@@ -155,6 +155,19 @@
   .shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .shot button { position: absolute; top: 2px; right: 2px; width: 17px; height: 17px; line-height: 15px; padding: 0; border: 0; border-radius: var(--r-pill); background: rgba(0,0,0,.72); color: #fff; font-size: 12px; cursor: pointer; }
   .shot.bad { display: flex; align-items: center; justify-content: center; font-size: 10px; color: var(--red); text-align: center; padding: 4px; }
+  /* What is waiting to be sent: a card tucked under the box's top edge, so it reads as part of the composer. */
+  .queued { margin: 0 14px -1px; padding: 6px 8px 7px; background: var(--panel); border: 1px solid var(--edge-strong); border-bottom: 0; border-radius: var(--r-lg) var(--r-lg) 0 0; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+  .queued[hidden] { display: none; }
+  .q-head { color: var(--muted); font-size: 11.5px; padding: 0 2px 2px; }
+  .q-row { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 3px 4px; border-radius: var(--r-sm); }
+  .q-row:hover { background: var(--hover); }
+  .q-tag { flex: none; font-size: 10.5px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; padding: 1px 6px; border-radius: var(--r-pill); color: var(--goblin-bright); background: color-mix(in srgb, var(--goblin) 16%, transparent); }
+  .q-row.q-next .q-tag { color: var(--gold); background: color-mix(in srgb, var(--gold) 16%, transparent); }
+  .q-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .q-count { flex: none; color: var(--muted); font-size: 11.5px; }
+  .q-row .icon { flex: none; width: 22px; height: 22px; padding: 0; }
+  .q-row .icon .i { width: 13px; height: 13px; }
+  .q-row .icon:hover { color: var(--text); background: var(--hover-strong); }
   /* Every control in the composer's row is 32px high and round, its icon drawn (SVG) rather than a text
      character: a character sits on the font's baseline, so ↑ and ■ came out off-centre in their circle. */
   .attach { width: 32px; height: 32px; flex-shrink: 0; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: var(--r-pill); background: none; color: var(--muted); cursor: pointer; }
@@ -431,6 +444,8 @@
     <!-- What is attached, before it is sent. Above the box rather than inside
          it: a thumbnail row that grew the box would move the caret. -->
     <div class="attached" id="attached" hidden></div>
+    <!-- What is waiting to be sent while an answer runs: queued messages and ones sent in for its next step. -->
+    <div class="queued" id="queued" aria-live="polite" hidden></div>
     <div class="box">
       <input type="file" id="picker" multiple hidden />
       <textarea id="input" rows="1" aria-label="Message or slash command" aria-describedby="composer-hint" placeholder="Ask the goblin…  / for commands, @ for context" autocomplete="off" spellcheck="false"></textarea>

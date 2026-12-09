@@ -1421,7 +1421,8 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     const body = (await request.json().catch(() => ({}))) as { sessionId?: string; text?: string; pastes?: unknown; images?: { name?: string; dataUrl?: string }[]; files?: { name?: unknown; text?: unknown }[] }
     const id = typeof body.sessionId === "string" ? body.sessionId : ""
     const text = typeof body.text === "string" ? body.text.trim() : ""
-    if (!text) return json({ ok: false, error: "empty message" }, 400)
+    // A picture or a file with no words is a message: a screenshot on its own often says it all.
+    if (!text && !body.images?.length && !body.files?.length) return json({ ok: false, error: "empty message" }, 400)
     const active = activeTurns.get(id)
     if (!active || active.over || active.controller.signal.aborted) return json({ ok: false, error: "no answer is running" }, 409)
     const whole = sessions.unfoldPastes(text, body.pastes)
@@ -1457,7 +1458,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
       files?: { name?: unknown; text?: unknown }[]
     }
     const text = (body.text ?? "").trim()
-    if (!text) return json({ error: "empty prompt" }, 400)
+    if (!text && !body.images?.length && !body.files?.length) return json({ error: "empty prompt" }, 400)
     const requestedId = typeof body.sessionId === "string" ? body.sessionId.trim() : ""
     if (requestedId && activeTurns.has(requestedId)) {
       return json({ error: "An answer is still running in this conversation; wait for it to finish or stop it first." }, 409)

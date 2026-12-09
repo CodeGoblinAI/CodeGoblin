@@ -632,12 +632,16 @@ let deferredFront = false
 const steering = new Map()
 let sentNowAt = 0
 let draining = false
-function deferUntilIdle(action, label) {
+/** `message`: what was typed, for a queued message - so it can be taken back into the box (renderQueued). */
+function deferUntilIdle(action, label, message) {
   if (!busy) return false
   const ahead = deferredActions.length
+  action.label = label
+  if (message) action.message = message
   if (deferredFront) deferredActions.unshift(action)
   else deferredActions.push(action)
   note(deferredFront || !ahead ? "Queued until this turn finishes: " + label : "Queued behind " + ahead + " other" + (ahead === 1 ? "" : "s") + ": " + label)
+  renderQueued()
   return true
 }
 async function drainDeferred() {
@@ -646,9 +650,96 @@ async function drainDeferred() {
   try {
     await Promise.resolve()
     while (!busy && deferredActions.length) {
-      try { await deferredActions.shift()() } catch { /* one failed action does not hold the rest */ }
+      const next = deferredActions.shift()
+      renderQueued()
+      try { await next() } catch { /* one failed action does not hold the rest */ }
     }
-  } finally { draining = false }
+  } finally { draining = false; renderQueued() }
+}
+
+/**
+ * What is waiting to be sent, above the box until it goes. A queued message was only a line in the thread
+ * ("Queued until this turn finishes"), which scrolled away under the answer: Shawn could not tell anything was
+ * waiting. Sent-now messages the model has not read yet are listed too, marked as such. A queued one can be
+ * taken back into the box to change, or dropped; the server already has a sent-now one, so it has neither.
+ */
+function renderQueued() {
+  const queuedStrip = document.getElementById("queued")
+  if (!queuedStrip) return
+  const waiting = [...steering.values()].map((message) => ({ kind: "next", message, label: message.text || pictureLabel(message.images || []) }))
+    .concat(deferredActions.map((action) => ({ kind: "queued", action, message: action.message, label: action.label || "queued" })))
+  queuedStrip.replaceChildren()
+  queuedStrip.hidden = !waiting.length
+  if (!waiting.length) return
+  const head = document.createElement("div")
+  head.className = "q-head"
+  const queuedCount = deferredActions.length
+  head.textContent = [
+    steering.size ? steering.size + " sent in - the model reads " + (steering.size === 1 ? "it" : "them") + " at its next step" : "",
+    queuedCount ? queuedCount + " queued - sent when this answer finishes" : "",
+  ].filter(Boolean).join(" · ")
+  queuedStrip.appendChild(head)
+  for (const item of waiting) {
+    const row = document.createElement("div")
+    row.className = "q-row q-" + item.kind
+    const tag = document.createElement("span")
+    tag.className = "q-tag"
+    tag.textContent = item.kind === "next" ? "next step" : item.message ? "queued" : "then"
+    const text = document.createElement("span")
+    text.className = "q-text"
+    text.textContent = item.label
+    text.title = item.message?.text || item.label
+    row.append(tag, text)
+    const pictures = (item.message?.images || []).length
+    if (pictures && item.message?.text) {
+      const count = document.createElement("span")
+      count.className = "q-count"
+      count.textContent = "+" + pictures + " attached"
+      row.appendChild(count)
+    }
+    if (item.kind === "queued") {
+      if (item.message) {
+        const edit = document.createElement("button")
+        edit.type = "button"
+        edit.className = "icon q-edit"
+        edit.title = "Take it back into the box to change it"
+        edit.setAttribute("aria-label", "Edit queued message")
+        edit.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-pencil"/></svg>'
+        edit.onclick = () => takeBackQueued(item.action)
+        row.appendChild(edit)
+      }
+      const drop = document.createElement("button")
+      drop.type = "button"
+      drop.className = "icon q-drop"
+      drop.title = "Remove from the queue"
+      drop.setAttribute("aria-label", "Remove from the queue")
+      drop.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-x"/></svg>'
+      drop.onclick = () => {
+        const at = deferredActions.indexOf(item.action)
+        if (at !== -1) deferredActions.splice(at, 1)
+        renderQueued()
+        note("Removed from the queue: " + item.label)
+      }
+      row.appendChild(drop)
+    }
+    queuedStrip.appendChild(row)
+  }
+}
+
+/** A queued message back in the box, ahead of anything typed since, and out of the queue. */
+function takeBackQueued(action) {
+  const at = deferredActions.indexOf(action)
+  if (at === -1) return
+  deferredActions.splice(at, 1)
+  const { text = "", images = [], pastes: kept = [] } = action.message
+  input.value = [text, input.value.trim()].filter(Boolean).join("\n")
+  attachments = [...images, ...attachments].slice(0, MAX_IMAGES)
+  pastes = [...kept, ...pastes]
+  renderAttached()
+  renderQueued()
+  updateSendButton()
+  input.focus()
+  input.setSelectionRange(input.value.length, input.value.length)
 }
 let controller = null
 let stopRequested = false
@@ -3401,7 +3492,7 @@ async function submit() {
         refreshPalette()
       }
       await sent
-    }, text || "attached images")
+    }, text || pictureLabel(queuedImages), { text, images: queuedImages })
     return
   }
 
@@ -3656,6 +3747,7 @@ async function submit() {
             steering.delete(id)
             turn("user", sent?.text ?? String(event.shown?.[index] ?? ""), sent?.images)
           })
+          renderQueued()
         }
         if (event.type === "tool_start") {
           foldThinking(stepThinking)
@@ -3821,7 +3913,8 @@ sendBtn.onclick = (event) => {
  */
 async function steerNow() {
   const text = input.value.trim()
-  if (!busy || !sessionId || !text || /^[/!]/.test(text)) return void submit()
+  // A picture with no words is sent in too: a screenshot on its own is often the whole message.
+  if (!busy || !sessionId || (!text && !attachments.length) || /^[/!]/.test(text)) return void submit()
   sentNowAt = Date.now()
   const sending = attachments
   const sendingPastes = pastes.filter((paste) => text.includes(paste.token))
@@ -3840,7 +3933,8 @@ async function steerNow() {
   const message = { text, images: sending, pastes: sendingPastes }
   if (answer.ok && answer.id) {
     steering.set(answer.id, message)
-    note("Sent - the model reads it at its next step: " + shortLabel(text))
+    renderQueued()
+    note("Sent - the model reads it at its next step: " + shortLabel(text || pictureLabel(sending)))
     // The answer ended while this was on its way: nothing will take it now.
     if (!busy) requeueSteering()
     if (!busy && deferredActions.length) void drainDeferred()
@@ -3848,12 +3942,16 @@ async function steerNow() {
   }
   // No answer running by the time it got there: it goes as a message of its own, next.
   deferredFront = true
-  const waiting = deferUntilIdle(sendOwn(message), shortLabel(text))
+  const waiting = deferUntilIdle(sendOwn(message), shortLabel(text || pictureLabel(sending)), message)
   deferredFront = false
   if (!waiting) void sendOwn(message)()
 }
 
 const shortLabel = (text) => (text.length > 60 ? text.slice(0, 57) + "…" : text)
+/** What a message with no words is called in a note or the queue: its pictures and files. */
+function pictureLabel(attached) {
+  return attached.length === 1 ? attached[0].name || "1 attachment" : attached.length + " attachments"
+}
 
 /** A message sent now that no answer took, sent as one of its own; what is being typed meanwhile stays in the box. */
 function sendOwn(message) {
@@ -3877,7 +3975,13 @@ function sendOwn(message) {
 function requeueSteering() {
   const left = [...steering.values()]
   steering.clear()
-  for (const message of left.reverse()) deferredActions.unshift(sendOwn(message))
+  for (const message of left.reverse()) {
+    const action = sendOwn(message)
+    action.label = shortLabel(message.text || pictureLabel(message.images || []))
+    action.message = message
+    deferredActions.unshift(action)
+  }
+  renderQueued()
 }
 
 // Escape stops a running answer, as in the terminal - once nothing else is open for it to close first. Looked at
