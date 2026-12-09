@@ -1,3 +1,8 @@
+# Every text file is LF in every checkout. A Windows checkout (GitHub's Windows runner, or git with autocrlf)
+# turned them CRLF, and tests that read a function out of src/web/app.js by "\n}\n" failed there only; git stash
+# did the same to a working copy. Git's own detection keeps binary files as they are.
+* text=auto eol=lf
+
 # The launcher starts with "#!/usr/bin/env node". With Windows line endings that line names a program called
 # "node\r", and the command fails on Linux and macOS - so it is LF everywhere, whatever the checkout does.
 npm/*.mjs text eol=lf

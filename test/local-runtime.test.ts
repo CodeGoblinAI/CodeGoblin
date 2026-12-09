@@ -56,7 +56,8 @@ test("installed models: owned first, projectors, later shards and partial downlo
 
 test("an explicit engine is the only candidate; owned beats the fork's; CUDA is read off the build", () => {
   expect(findEngine({ CODEGOBLIN_LOCAL_ENGINE: path.join(root, "missing.exe") })).toBeUndefined()
-  expect(findEngine(env)).toEqual({ path: engine, source: "configured", gpu: false })
+  // On a Mac, llama.cpp always has Metal, so the GPU is there without a backend file.
+  expect(findEngine(env)).toEqual({ path: engine, source: "configured", gpu: process.platform === "darwin" })
   fs.writeFileSync(path.join(path.dirname(engine), process.platform === "win32" ? "ggml-cuda.dll" : "libggml-cuda.so"), "")
   expect(findEngine(env)?.gpu).toBe(true)
   expect(findEngine({ ...env, CODEGOBLIN_LOCAL_GPU: "0" })?.gpu).toBe(false)

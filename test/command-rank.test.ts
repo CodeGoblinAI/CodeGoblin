@@ -104,7 +104,8 @@ describe("a message that starts with a path", () => {
     expect(isCommand("/tmp is full")).toBe(true)
   })
   test("the web page draws the line in the same place", () => {
-    const source = fs.readFileSync(path.join(import.meta.dir, "../src/web/app.js"), "utf8")
+    // Line breaks as \n whatever the checkout made them: a Windows checkout with CRLF found no "\n}\n" here.
+    const source = fs.readFileSync(path.join(import.meta.dir, "../src/web/app.js"), "utf8").replace(/\r\n/g, "\n")
     const start = source.indexOf("function startsWithPath(")
     const webPath = new Function(source.slice(start, source.indexOf("\n}\n", start) + 3) + "; return startsWithPath")() as typeof startsWithPath
     for (const line of ["/src/app.ts is broken", "/Users/me", "//", "/help", "/model local/fixture", "/a\\b", " /x/y"]) {
