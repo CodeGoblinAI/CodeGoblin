@@ -41,8 +41,8 @@ Pictures and video: Nano Banana, Nano Banana 2, 2.1 and Pro, Gemini Omni 1.2 Fla
 
 | Gap | Why it matters | Recommendation |
 |---|---|---|
-| `/variants`, `/warp`, `/org` | `/variants` is `/effort`; `/warp` was an experimental workspace switch (`/project`, `/worktree`, `/branch` cover it); `/org` was for console accounts | Make the first two aliases; leave `/org` |
-| Conversation share links | The fork could publish a conversation | Decide whether wanted |
+| `/variants`, `/warp`, `/org` | `/variants` is `/effort`; `/warp` moved a conversation to another worktree; `/org` was for console accounts | Done 2026-12-09: `/variants` is `/effort`, `/warp` is `/worktree`; `/org` left |
+| Conversation share links | The fork uploaded to OpenCode's share server | Done 2026-12-09: `/share` makes a secret gist under the user's own GitHub login (shown before uploading), `/unshare` deletes it; terminal and web |
 | Plan enter/exit tools | The fork's model could switch plan mode itself | CG-Next's plan mode is the person's switch; leave |
 
 ## The fork's checks and bots (looked for 2026-11-26)
@@ -59,7 +59,7 @@ recap jobs, `opencode.yml` - the `/oc` GitHub agent). They ran OpenCode itself w
 | Developer prompt commands (`/rmslop`, `/spellcheck`, `/learn`, `/commit`, dependency report) | `.codegoblin/command/` in this repository, for working on CG-Next; not shipped |
 | The "shouldn't happen" cases: no internet, provider errors, filters and refusals, broken streams | `pass-faults.mjs` (the fault bot) |
 | Mashing keys and clicks, and a seeded monkey | `pass-web-mash`, `pass-tui-mash`, `pass-work-mash-*`, `pass-monkey` |
-| An AI review of a pull request on `/review` | Not yet - needs `codegoblin run` to read a diff piped to it, and an API key as a repository secret (a cheap model costs cents a review). Shawn to decide |
+| An AI review of a pull request on `/review` | `review.yml` (2026-12-09): comment `/review` on a pull request; `codegoblin run` reads the diff piped to it and a cheap model's review is posted back. Needs the `REVIEW_API_KEY` secret, and works once on main |
 | PR title and standards checks, duplicate-issue and triage bots, stale jobs | Not needed until the public repository has outside contributors |
 
 ## Where CG-Next already goes further

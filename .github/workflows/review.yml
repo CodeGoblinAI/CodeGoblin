@@ -1,0 +1,94 @@
+name: review
+
+# An AI review of a pull request, asked for by commenting /review on it. CG-Next's own `codegoblin run` reads the
+# diff and a cheap model writes the review, which is posted back as a comment. It has no tools - it reads the diff
+# and answers - and only the repository's owner, members and collaborators can ask, so nobody else spends the key.
+#
+# Set up once:
+#   - repository secret REVIEW_API_KEY: a key for the model below
+#   - optional repository variables: REVIEW_MODEL (provider/model, default zai/glm-5.3-flash) and REVIEW_KEY_ENV
+#     (the environment variable that provider reads its key from, default ZAI_API_KEY)
+#
+# GitHub runs a comment-triggered workflow from the default branch, so this works once it is on main. It checks
+# out main's code, never the pull request's: the pull request is only read, as a diff, through the API.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: review-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: >-
+      github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/review') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.issue.number }}
+      COMMENT: ${{ github.event.comment.id }}
+      MODEL: ${{ vars.REVIEW_MODEL || 'zai/glm-5.3-flash' }}
+    steps:
+      - name: Say it was seen
+        run: gh api "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT/reactions" -f content=eyes --silent || true
+
+      # The default branch: this repository's own code, not the pull request's.
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.1"
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: The pull request's diff
+        run: |
+          gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/full.diff"
+          bytes=$(wc -c < "$RUNNER_TEMP/full.diff")
+          # About 75,000 tokens at most; a larger diff is cut, and the review says so.
+          head -c 300000 "$RUNNER_TEMP/full.diff" > "$RUNNER_TEMP/pr.diff"
+          if [ "$bytes" -gt 300000 ]; then echo "CUT_FROM=$bytes" >> "$GITHUB_ENV"; fi
+          if [ "$bytes" -eq 0 ]; then echo "::error::the pull request has no diff"; exit 1; fi
+
+      - name: Review
+        env:
+          REVIEW_API_KEY: ${{ secrets.REVIEW_API_KEY }}
+          KEY_ENV: ${{ vars.REVIEW_KEY_ENV || 'ZAI_API_KEY' }}
+          # A profile of its own, empty, and no instruction files (AGENTS.md, ~/.claude/CLAUDE.md): the prompt is
+          # review-prompt.md and the diff, nothing else.
+          CODEGOBLIN_DIR: ${{ runner.temp }}/cg-profile
+          CODEGOBLIN_DISABLE_INSTRUCTION_FILES: "1"
+        run: |
+          if [ -z "$REVIEW_API_KEY" ]; then echo "::error::no REVIEW_API_KEY secret is set"; exit 1; fi
+          export "$KEY_ENV=$REVIEW_API_KEY"
+          # From an empty folder, so no project setting of the checkout applies either.
+          mkdir -p "$RUNNER_TEMP/empty" && cd "$RUNNER_TEMP/empty"
+          bun "$GITHUB_WORKSPACE/src/cli/main.ts" run --model "$MODEL" "$(cat "$GITHUB_WORKSPACE/.github/review-prompt.md")" \
+            < "$RUNNER_TEMP/pr.diff" > "$RUNNER_TEMP/review.md"
+          test -s "$RUNNER_TEMP/review.md" || { echo "::error::the model returned nothing"; exit 1; }
+
+      - name: Post it
+        run: |
+          {
+            echo "**AI review** by CodeGoblin with \`$MODEL\`. It reads only the diff, so it can be wrong: a second pair of eyes, not a verdict."
+            if [ -n "${CUT_FROM:-}" ]; then echo; echo "_The diff was $CUT_FROM bytes; only the first 300,000 were reviewed._"; fi
+            echo
+            # An @name in the answer would notify that person; a zero-width space after the @ stops it.
+            sed -E 's/@([A-Za-z0-9_-])/@\xE2\x80\x8B\1/g' "$RUNNER_TEMP/review.md"
+          } > "$RUNNER_TEMP/comment.md"
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
+
+      - name: Say it could not run
+        if: failure()
+        run: |
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "The AI review could not run; the log says why: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

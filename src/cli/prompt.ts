@@ -14,6 +14,10 @@
  *
  *   bun src/cli/prompt.ts "why is the sky blue"
  *   bun src/cli/prompt.ts --model zai/glm-5.3 "why is the sky blue"
+ *   git diff | codegoblin run "review this change"
+ *
+ * Anything piped in goes after the prompt, so a script can hand it a diff, a log or a file - the pull-request
+ * review workflow does. It has no tools: it reads what it is given and answers, nothing more.
  */
 import { apiKey, envVariable } from "../core/auth"
 import { streamChat } from "../core/chat"
@@ -42,8 +46,9 @@ for (let i = 0; i < argv.length; i++) {
 }
 
 const prompt = words.join(" ").trim()
-if (!prompt) {
-  console.error('usage: codegoblin run [--model provider/model] "<your prompt>"')
+const USAGE = 'usage: codegoblin run [--model provider/model] "<your prompt>"   (input piped in goes after the prompt)'
+if (!prompt && process.stdin.isTTY) {
+  console.error(USAGE)
   process.exit(1)
 }
 
@@ -69,6 +74,49 @@ if (key === undefined) {
   process.exit(1)
 }
 
+/**
+ * What was piped in, read once the model and key are known to be good, so a typo fails at once. A program that
+ * starts this with its input left open and sends nothing gets a 3 s wait, a line saying so, and the prompt alone
+ * (as Claude Code's -p does) rather than a hang; once input starts it is read to its end. Over 1 MB is refused:
+ * every byte of it is paid for.
+ */
+const LIMIT = 1024 * 1024
+function piped(): Promise<string> {
+  if (process.stdin.isTTY) return Promise.resolve("")
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = []
+    let size = 0
+    const finish = () => {
+      clearTimeout(wait)
+      process.stdin.removeAllListeners("data")
+      process.stdin.pause()
+      process.stdin.destroy()
+      resolve(Buffer.concat(chunks).toString("utf8"))
+    }
+    const wait = setTimeout(() => {
+      if (chunks.length) return
+      console.error("(nothing arrived on standard input in 3 s; going on without it)")
+      finish()
+    }, 3000)
+    process.stdin.on("data", (chunk: Buffer) => {
+      size += chunk.length
+      if (size > LIMIT) {
+        console.error("the input piped in is over 1 MB; send less - the files that matter, or cut it with head -c")
+        process.exit(1)
+      }
+      chunks.push(chunk)
+    })
+    process.stdin.once("end", finish)
+    process.stdin.once("error", finish)
+  })
+}
+const input = (await piped()).trim()
+if (!prompt && !input) {
+  console.error(USAGE)
+  process.exit(1)
+}
+const asked = [prompt, input].filter(Boolean).join("\n\n")
+
 // Ctrl-C should stop the stream rather than leave a request running behind a
 // dead terminal.
 const stopping = new AbortController()
@@ -81,7 +129,7 @@ try {
     provider: selection.provider,
     modelId: selection.model.id,
     apiKey: key,
-    messages: [...(instructions ? [{ role: "system" as const, content: instructions }] : []), { role: "user", content: prompt }],
+    messages: [...(instructions ? [{ role: "system" as const, content: instructions }] : []), { role: "user", content: asked }],
     signal: stopping.signal,
   })) {
     answered = true
