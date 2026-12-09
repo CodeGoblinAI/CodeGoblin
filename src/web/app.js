@@ -1480,8 +1480,10 @@ async function refreshSessions() {
   runningElsewhere = new Set(data.sessions.filter((s) => s.running).map((s) => s.id))
   if (sessionId && !busy && Date.now() - endedHereAt < 2500) runningElsewhere.delete(sessionId)
   if (got) for (const id of unread) if (!data.sessions.some((s) => s.id === id)) unread.delete(id)
-  const drawn = JSON.stringify([sessionId, data.sessions.map((s) => [s.id, s.title, groupOf(s.updated), relativeTime(s.updated)])])
+  const drawn = JSON.stringify([sessionId, data.sessions.map((s) => [s.id, s.title, Boolean(s.pinned), groupOf(s.updated), relativeTime(s.updated)])])
   if (drawn === listDrawn && sessionList.childElementCount) { paintSessionStates(); return }
+  // Not redrawn under someone typing a new name: the next look draws what changed.
+  if (sessionList.querySelector(".row.renaming")) { paintSessionStates(); return }
   listDrawn = drawn
   sessionList.innerHTML = ""
   sessionRows.clear()
@@ -1494,7 +1496,7 @@ async function refreshSessions() {
 
   let lastGroup = null
   for (const s of data.sessions) {
-    const group = groupOf(s.updated)
+    const group = s.pinned ? "Pinned" : groupOf(s.updated)
     if (group !== lastGroup) {
       const header = document.createElement("div")
       header.className = "group"
@@ -1526,15 +1528,58 @@ async function refreshSessions() {
     renameBtn.title = "Rename"
     renameBtn.setAttribute("aria-label", "Rename conversation: " + s.title)
     renameBtn.appendChild(icon("pencil"))
-    renameBtn.onclick = async (e) => {
+    // The name is edited where it is, like the terminal's list - Enter or clicking away keeps it, Esc leaves it.
+    // (It was the browser's own prompt box, which stops the whole page and looks like nothing else here.)
+    renameBtn.onclick = (e) => {
       e.stopPropagation()
-      const next = prompt("Rename session", s.title)
-      if (next === null) return
-      await fetch("/api/session", {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id: s.id, title: next }),
-      })
+      if (row.classList.contains("renaming")) return
+      const field = document.createElement("input")
+      field.className = "rename"
+      field.value = s.title
+      field.maxLength = 80
+      field.setAttribute("aria-label", "New name for conversation: " + s.title)
+      row.classList.add("renaming")
+      label.hidden = true
+      label.after(field)
+      field.focus()
+      field.select()
+      let finished = false
+      const finish = async (keep) => {
+        if (finished) return
+        finished = true
+        const next = field.value.trim()
+        field.remove()
+        label.hidden = false
+        row.classList.remove("renaming")
+        if (!keep || !next || next === s.title) { label.focus(); refreshSessions(); return }
+        label.textContent = next
+        const ok = await fetch("/api/session", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: s.id, title: next }) })
+          .then((r) => r.json()).then((d) => d?.ok === true).catch(() => false)
+        if (!ok) { label.textContent = s.title; note("Could not rename that conversation. Its name is unchanged; try again.") }
+        refreshSessions()
+      }
+      field.onkeydown = (event) => {
+        event.stopPropagation()
+        if (event.key === "Enter") { event.preventDefault(); void finish(true) }
+        else if (event.key === "Escape") { event.preventDefault(); void finish(false) }
+      }
+      field.onblur = () => void finish(true)
+      field.onclick = (event) => event.stopPropagation()
+    }
+
+    // Kept at the top of the list, or let go; where it sits in time is left alone.
+    const pinBtn = document.createElement("button")
+    pinBtn.className = "icon pin" + (s.pinned ? " on" : "")
+    pinBtn.title = s.pinned ? "Unpin" : "Pin to the top"
+    pinBtn.setAttribute("aria-label", (s.pinned ? "Unpin" : "Pin") + " conversation: " + s.title)
+    pinBtn.setAttribute("aria-pressed", String(Boolean(s.pinned)))
+    pinBtn.appendChild(icon("pin"))
+    pinBtn.onclick = async (e) => {
+      e.stopPropagation()
+      pinBtn.disabled = true
+      const ok = await fetch("/api/session", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: s.id, pinned: !s.pinned }) })
+        .then((r) => r.json()).then((d) => d?.ok === true).catch(() => false)
+      if (!ok) { pinBtn.disabled = false; note("Could not " + (s.pinned ? "unpin" : "pin") + " that conversation. Try again.") }
       refreshSessions()
     }
 
@@ -1569,7 +1614,7 @@ async function refreshSessions() {
       refreshSessions()
     }
 
-    actions.append(renameBtn, deleteBtn)
+    actions.append(pinBtn, renameBtn, deleteBtn)
     row.append(label, when, actions)
     row.onclick = () => openSession(s.id)
     sessionList.appendChild(row)

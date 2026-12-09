@@ -864,7 +864,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
   if (url.pathname === "/api/sessions") {
     const all = await sessions.list(30, root)
     // running: an answer is going on in it now, from this page or any other.
-    return json({ sessions: all.map(({ id, title, updated }) => ({ id, title, updated, running: activeTurns.has(id) })) })
+    return json({ sessions: all.map(({ id, title, updated, pinned }) => ({ id, title, updated, running: activeTurns.has(id), ...(pinned ? { pinned } : {}) })) })
   }
 
   if (url.pathname === "/api/session" && request.method === "GET") {
@@ -893,8 +893,11 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
   }
 
   if (url.pathname === "/api/session" && request.method === "PATCH") {
-    const body = (await request.json()) as { id?: string; title?: string }
-    const ok = await sessions.rename(body.id ?? "", (body.title ?? "").trim() || "Untitled")
+    // A new name, a pin, or both. A pin alone leaves the name as it is.
+    const body = (await request.json().catch(() => ({}))) as { id?: string; title?: string; pinned?: unknown }
+    let ok = typeof body.pinned === "boolean" || typeof body.title === "string"
+    if (typeof body.title === "string") ok = await sessions.rename(body.id ?? "", body.title.trim() || "Untitled")
+    if (ok && typeof body.pinned === "boolean") ok = await sessions.pin(body.id ?? "", body.pinned)
     return json({ ok })
   }
 
