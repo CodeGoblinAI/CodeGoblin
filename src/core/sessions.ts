@@ -35,6 +35,8 @@ export type Session = {
   root?: string
   /** Kept at the top of the conversation list. */
   pinned?: boolean
+  /** Shared with /share: the secret gist it was uploaded to, and as which GitHub login. */
+  share?: { id: string; url: string; file: string; at: number; login?: string }
   /** MCP servers switched off for this conversation (/mcp). */
   mcpOff?: string[]
   /** Set when the conversation was compacted while idle: when, and the estimated dollars saved. Shown once it is next opened. */
@@ -217,11 +219,15 @@ async function saveNow(session: Session): Promise<{ copiedFrom?: string }> {
         session.title = theirs.title
         if (theirs.pinned) session.pinned = true
         else delete session.pinned
+        // Shared or unshared from the other surface meanwhile: keep what it did, or the link is forgotten.
+        if (theirs.share) session.share = theirs.share
+        else delete session.share
       } else {
         copiedFrom = session.id
         session.id = newSessionId()
         session.title = (session.title.replace(/ \(this window\)$/, "") + " (this window)").slice(0, 120)
         delete session.pinned
+        delete session.share
         if (await hasArchive(copiedFrom)) await fs.copyFile(archiveFile(copiedFrom), archiveFile(session.id)).catch(() => {})
       }
     }
@@ -371,6 +377,16 @@ export async function pin(id: string, pinned: boolean): Promise<boolean> {
   if (!session) return false
   if (pinned) session.pinned = true
   else delete session.pinned
+  await writeFileWhole(file(id), JSON.stringify(session, null, 2), 0o600)
+  return true
+}
+
+/** Records a share, or forgets it (undefined). Written whole, like a rename. */
+export async function setShare(id: string, shared: Session["share"]): Promise<boolean> {
+  const session = await load(id)
+  if (!session) return false
+  if (shared) session.share = shared
+  else delete session.share
   await writeFileWhole(file(id), JSON.stringify(session, null, 2), 0o600)
   return true
 }

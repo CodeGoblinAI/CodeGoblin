@@ -24,6 +24,11 @@ process.env.CODEGOBLIN_TEST_HOME = sandbox
 // Tests that change the two above to exercise paths.ts cannot move this one,
 // so test/sandbox.ts always knows where this run's sandbox really is.
 process.env.CODEGOBLIN_TEST_SANDBOX = sandbox
+// No test reaches GitHub. /share goes to this closed port unless a test starts a fake GitHub of its own, and with a
+// token set it never asks the GitHub CLI for the real login - which could post a real gist.
+process.env.CODEGOBLIN_GITHUB_API = "http://127.0.0.1:9"
+process.env.GH_TOKEN = "test-token-not-real"
+delete process.env.GITHUB_TOKEN
 for (const name of ["XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"]) {
   delete process.env[name]
 }

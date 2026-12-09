@@ -119,6 +119,7 @@ import {
   type MediaChoice,
 } from "../core/media-settings"
 import { exportSession, sessionMarkdown } from "../core/export"
+import { githubLogin, githubToken, NO_GITHUB, share, unshare } from "../core/share"
 import { runMedia, describeMedia, mediaMessage, type MediaKind } from "../core/media"
 import * as memory from "../core/memory"
 import { globFiles } from "../core/search"
@@ -1940,6 +1941,8 @@ async function beginLogin(source: "codex" | "cursor" = "codex") {
 
 /** Which CLI the open import picker and its confirmation are about. */
 let importFrom: ImportSource = "codex"
+// Who /share asked GitHub about, kept from the question to the answer.
+let shareAuth: { token: string; login: string } | undefined
 
 async function openImport(source: ImportSource, cursor?: string) {
   importFrom = source
@@ -2010,6 +2013,29 @@ function openLocalPull() {
     value: entry.id,
     hint: isInstalled(entry) ? "installed" : running?.entry.id === entry.id ? "downloading" : undefined,
   })), { size: "large", footer: "enter chooses · esc closes · official Qwen files, checked against a pinned SHA-256" })
+}
+
+/** /share: asks GitHub who is signed in, and shows it with what sharing means. Nothing is uploaded before Enter. */
+async function confirmShare() {
+  const token = githubToken()
+  if (!token) { status = NO_GITHUB; render(); return }
+  status = "asking GitHub who is signed in…"
+  render()
+  let login: string
+  try { login = await githubLogin(token) }
+  catch (error) { status = "could not share: " + (error instanceof Error ? error.message : String(error)); render(); return }
+  shareAuth = { token, login }
+  const again = session.share
+  dialog = Dialogs.open("share-confirm", again ? "Update the shared copy?" : "Share this conversation?", [
+    { label: again ? "Update it, at the same link" : "Upload it as a secret gist", value: "share" },
+    { label: "Cancel", value: "cancel" },
+    { label: "On GitHub as " + login, inert: true },
+    { label: "Anyone with the link can read it; it is not listed or searchable", inert: true },
+    { label: "Stored keys are taken out; everything else in it is uploaded", inert: true },
+    ...(again ? [{ label: "Now at " + again.url, inert: true }] : []),
+    { label: "/unshare deletes it", inert: true },
+  ], { size: "large", footer: "enter confirms · esc cancels" })
+  render()
 }
 
 /** Nothing is fetched until this is answered: it says how big, from where, and to where. */
@@ -2570,6 +2596,27 @@ async function chooseInDialog() {
       .then((file) => { transcript.push({ kind: "tool", state: "done", text: lastDownload()?.message ?? "downloaded " + file }); status = entry.label + " downloaded and verified" })
       .catch((error: unknown) => { transcript.push({ kind: "tool", state: "failed", text: error instanceof Error ? error.message : String(error) }); status = "download of " + entry.label + " stopped" })
       .finally(render)
+    render(); return
+  }
+  if (dialog.kind === "share-confirm") {
+    closeDialog()
+    const auth = shareAuth
+    shareAuth = undefined
+    if (row.value !== "share" || !auth) { status = "not shared; nothing was uploaded"; render(); return }
+    status = "uploading to GitHub…"
+    render()
+    try {
+      session.messages = messages
+      const before = session.share?.url
+      session.share = await share(session, auth.token, auth.login)
+      await saveSession()
+      const url = session.share.url
+      const copied = await copyText(url).then(() => true, () => false)
+      transcript.push({ kind: "tool", state: "done", text: (before === url ? "updated the shared copy: " : "shared: ") + url + " (a secret gist as " + auth.login + "; /unshare deletes it)" })
+      status = copied ? "link copied" : "shared; the link is above"
+    } catch (error) {
+      status = "could not share: " + (error instanceof Error ? error.message : String(error))
+    }
     render(); return
   }
   if (dialog.kind === "codex-import-confirm") {
@@ -3176,6 +3223,29 @@ async function send() {
       void saveSession().then(refreshSessionCache)
       status = "renamed to " + session.title
       transcript.push({ kind: "tool", text: "renamed this conversation to " + session.title })
+    }
+    if (result.kind === "share") {
+      if (!messages.some((message) => message.role === "user")) { status = "nothing to share yet - say something first"; render(); return }
+      await confirmShare()
+      return
+    }
+    if (result.kind === "unshare") {
+      const shared = session.share
+      if (!shared) { status = "this conversation is not shared"; render(); return }
+      const token = githubToken()
+      if (!token) { status = NO_GITHUB; render(); return }
+      status = "deleting the shared gist…"
+      render()
+      try {
+        const how = await unshare(shared, token)
+        delete session.share
+        await saveSession()
+        transcript.push({ kind: "tool", state: "done", text: how === "deleted" ? "deleted the shared gist; " + shared.url + " no longer opens" : "the shared gist was already gone from GitHub; forgotten here too" })
+        status = "unshared"
+      } catch (error) {
+        status = "could not unshare: " + (error instanceof Error ? error.message : String(error))
+      }
+      render(); return
     }
     if (result.kind === "export") {
       session.messages = messages

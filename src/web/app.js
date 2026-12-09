@@ -2656,6 +2656,58 @@ async function openImportDialog(source, selectedId) {
 
 // The models CG-Next can download. Nothing is fetched until Download is
 // pressed on a second step that says how big, from where and to where.
+/**
+ * /share: who it would be shared as and what that means, then the link. Nothing is uploaded before the click,
+ * and only as the login shown - the server refuses if GitHub has been switched to another account meanwhile.
+ */
+async function openShareDialog() {
+  const id = sessionId
+  const modal = makeDialog("Share this conversation")
+  modal.classList.add("share")
+  const status = document.createElement("p")
+  status.textContent = "Asking GitHub who is signed in…"
+  const body = document.createElement("div")
+  modal.append(status, body)
+  const who = await fetch("/api/share?id=" + encodeURIComponent(id), { cache: "no-store" }).then((r) => r.json()).catch(() => ({ message: "Could not reach the server." }))
+  if (!modal.isConnected) return
+  if (!who.login) { status.textContent = who.message; return }
+  const again = who.shared
+  status.textContent = again ? "It is shared already. Update it with the conversation as it is now? The link stays the same." : "Upload it as a secret GitHub gist?"
+  const facts = document.createElement("ul")
+  for (const line of [
+    "On GitHub as " + who.login,
+    "Anyone with the link can read it; it is not listed or searchable",
+    "Stored keys are taken out; everything else in it is uploaded",
+    ...(again ? ["Now at " + again.url] : []),
+    "/unshare deletes it",
+  ]) { const item = document.createElement("li"); item.textContent = line; facts.appendChild(item) }
+  const confirm = document.createElement("button"); confirm.className = "primary"; confirm.textContent = again ? "Update the shared copy" : "Share"
+  const cancel = document.createElement("button"); cancel.textContent = "Cancel"; cancel.onclick = () => modal.close()
+  const buttons = document.createElement("div"); buttons.className = "share-buttons"; buttons.append(confirm, cancel)
+  body.append(facts, buttons)
+  confirm.focus()
+  confirm.onclick = async () => {
+    confirm.disabled = true
+    status.textContent = "Uploading to GitHub…"
+    const result = await fetch("/api/share", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, login: who.login }) })
+      .then((r) => r.json()).catch(() => ({ message: "Could not reach the server." }))
+    if (!modal.isConnected) return
+    if (!result.url) { status.textContent = result.message; confirm.disabled = false; return }
+    status.textContent = result.updated ? "Updated. The link is the same:" : "Shared. Anyone with this link can read it:"
+    const link = document.createElement("a")
+    link.className = "share-link"; link.href = result.url; link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = result.url
+    const copy = document.createElement("button"); copy.className = "primary"; copy.textContent = "Copy link"
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(result.url); copy.textContent = "Copied" }
+      catch { copy.textContent = "Select the link to copy it" }
+    }
+    const done = document.createElement("button"); done.textContent = "Done"; done.onclick = () => modal.close()
+    const after = document.createElement("div"); after.className = "share-buttons"; after.append(copy, done)
+    body.replaceChildren(link, after)
+    copy.focus()
+  }
+}
+
 async function openLocalPullDialog(selectedId) {
   const modal = makeDialog("Download a local model")
   const status = document.createElement("p")
@@ -2763,6 +2815,18 @@ async function runCommand(text) {
     if (!text?.trim()) { note("Nothing to copy yet - no answer in this conversation."); return true }
     try { await navigator.clipboard.writeText(text.trim()); note("Copied the last answer.") }
     catch { note("The browser would not allow clipboard access; select the answer and copy it instead.") }
+    return true
+  }
+  if (name === "/share") {
+    if (!sessionId) { note("Nothing to share yet - say something first."); return true }
+    void openShareDialog()
+    return true
+  }
+  if (name === "/unshare") {
+    if (!sessionId) { note("This conversation is not shared."); return true }
+    const result = await fetch("/api/share", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: sessionId }) })
+      .then((r) => r.json()).catch(() => ({ message: "Could not reach the server." }))
+    note(result.message)
     return true
   }
   if (name === "/fork") {

@@ -760,6 +760,9 @@
   .picker-star.on .i { fill: currentColor; }
 
   /* A button that stands alone in a dialog is a pill, like the composer's; a full-width row stays a row. */
+  dialog.share ul { margin: 4px 0 14px; padding-left: 18px; line-height: 1.6; opacity: .85; }
+  dialog.share .share-buttons { display: flex; gap: 8px; }
+  dialog.share .share-link { display: block; margin: 2px 0 14px; word-break: break-all; color: var(--goblin); }
   dialog button:not([class]), dialog button.primary, dialog select { border-radius: var(--r-pill); padding-left: 14px; padding-right: 14px; }
   /* A dropdown has the composer's chevron, not the browser's own arrow. */
   select, dialog select { appearance: none; -webkit-appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238b9098' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 6.25 8 9.75l3.5-3.5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; background-size: 13px; padding-right: 30px; }

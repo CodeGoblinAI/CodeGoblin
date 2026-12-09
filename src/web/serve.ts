@@ -901,6 +901,36 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     return json({ ok })
   }
 
+  // /share and /unshare: a secret gist under the user's own GitHub login (core/share). GET says who that would
+  // be; POST uploads only as that same login, so an account switched in between is not posted as unseen.
+  if (url.pathname === "/api/share" && ["GET", "POST", "DELETE"].includes(request.method)) {
+    const { githubLogin, githubToken, NO_GITHUB, share, unshare } = await import("../core/share")
+    const body = request.method === "GET" ? {} : ((await request.json().catch(() => ({}))) as { id?: unknown; login?: unknown })
+    const id = request.method === "GET" ? url.searchParams.get("id") ?? "" : typeof body.id === "string" ? body.id : ""
+    const session = await sessions.load(id)
+    if (!session || !session.messages.some((message) => message.role === "user")) return json({ message: "Nothing to share yet - say something first." })
+    if (request.method === "DELETE" && !session.share) return json({ message: "This conversation is not shared." })
+    const token = githubToken()
+    if (!token) return json({ message: NO_GITHUB[0]!.toUpperCase() + NO_GITHUB.slice(1) + "." })
+    try {
+      if (request.method === "GET") return json({ login: await githubLogin(token), ...(session.share ? { shared: session.share } : {}) })
+      if (request.method === "DELETE") {
+        const how = await unshare(session.share!, token)
+        await sessions.setShare(session.id, undefined)
+        return json({ ok: true, message: how === "deleted" ? "Deleted the shared gist; the link no longer opens." : "The shared gist was already gone from GitHub; forgotten here too." })
+      }
+      const login = await githubLogin(token)
+      if (typeof body.login === "string" && body.login.toLowerCase() !== login.toLowerCase()) {
+        return json({ message: "GitHub is now signed in as " + login + ", not " + body.login + ". Nothing was uploaded; open /share again." })
+      }
+      const shared = await share(session, token, login)
+      await sessions.setShare(session.id, shared)
+      return json({ ...shared, updated: session.share?.url === shared.url })
+    } catch (error) {
+      return json({ message: (request.method === "DELETE" ? "Could not unshare: " : "Could not share: ") + (error instanceof Error ? error.message : String(error)) })
+    }
+  }
+
   // A newer published version, or nothing. Asked once by the page after it has loaded.
   if (url.pathname === "/api/update" && request.method === "GET") {
     const { availableUpdate, updateLine } = await import("../core/update")

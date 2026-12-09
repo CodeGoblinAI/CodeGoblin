@@ -36,6 +36,8 @@ export type CommandResult =
   | { kind: "approvals" }
   | { kind: "boost"; text?: string }
   | { kind: "export"; path?: string }
+  | { kind: "share" }
+  | { kind: "unshare" }
   | { kind: "rename"; title: string }
   | { kind: "theme"; name?: string }
   | { kind: "thinking" }
@@ -104,6 +106,8 @@ export const COMMANDS = [
   { name: "/export", description: "save as markdown: /export, or /export notes/chat.md" },
   { name: "/rename", description: "retitle this conversation: /rename plan review" },
   { name: "/fork", description: "carry on in a copy of this conversation; the original stays as it is" },
+  { name: "/share", description: "a link to this conversation: a secret GitHub gist that only people with the link can open" },
+  { name: "/unshare", description: "delete this conversation's shared gist; the link stops working" },
   { name: "/copy", description: "copy the whole conversation to the clipboard; /copy last for the latest answer" },  { name: "/theme", description: "change colours: /theme midnight" },
   { name: "/thinking", description: "show or hide the model's reasoning" },
   { name: "/effort", description: "how hard this model thinks, in its own levels - /effort lists them" },
@@ -315,6 +319,10 @@ export function runCommand(text: string): CommandResult {
       return { kind: "boost", text: argument || undefined }
     case "/export":
       return { kind: "export", path: argument || undefined }
+    case "/share":
+      return { kind: "share" }
+    case "/unshare":
+      return { kind: "unshare" }
     // No argument opens the panel; a model setting can also be changed directly.
     case "/settings":
     case "/set":
