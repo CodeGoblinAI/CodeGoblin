@@ -457,6 +457,56 @@ describe("showing a model a picture", () => {
     expect(content[2]).toEqual({ type: "image_url", image_url: { url: PICTURE.dataUrl } })
   })
 
+  // A real session read about a hundred emulator screenshots, and the provider refused every request after
+  // ("decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES").
+  test("only the newest pictures go with a request, the older ones named, and the cut moves in steps", async () => {
+    const { imagesDropped, MAX_SENT_IMAGES, MAX_SENT_IMAGE_CHARS } = await import("../src/core/agent")
+    const pictures = (count: number, size = 100) =>
+      Array.from({ length: count }, (_, i) => ({ role: "tool" as const, content: `opened p${i}.png`, tool_call_id: `t${i}`, images: [{ name: `p${i}.png`, dataUrl: "data:image/png;base64," + "A".repeat(size) }] }))
+    expect(imagesDropped(pictures(MAX_SENT_IMAGES))).toBe(0)
+    // One over drops a whole step, and the cut stays put until the next step: the start of the request is the same.
+    const first = imagesDropped(pictures(MAX_SENT_IMAGES + 1))
+    expect(first).toBeGreaterThan(1)
+    for (let extra = 2; extra <= first; extra++) expect(imagesDropped(pictures(MAX_SENT_IMAGES + extra))).toBe(first)
+    expect(imagesDropped(pictures(MAX_SENT_IMAGES + first + 1))).toBeGreaterThan(first)
+    // Size counts too, and the newest always goes, however big.
+    expect(imagesDropped(pictures(3, MAX_SENT_IMAGE_CHARS / 2))).toBe(2)
+    expect(imagesDropped(pictures(1, MAX_SENT_IMAGE_CHARS * 2))).toBe(0)
+
+    let body: any
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body))
+      return answers("ok")
+    }) as unknown as typeof fetch
+    const many = pictures(MAX_SENT_IMAGES + 1)
+    const calls = many.map((each) => ({ id: each.tool_call_id, type: "function" as const, function: { name: "read_file", arguments: JSON.stringify({ path: each.images[0]!.name }) } }))
+    for await (const _ of runAgent({
+      provider,
+      modelId: "test-model",
+      apiKey: "k",
+      messages: [
+        { role: "user", content: "look", images: [{ ...PICTURE, name: "pasted.png", path: "C:/state/pasted/pasted.png" }] },
+        { role: "assistant", content: "", tool_calls: calls },
+        ...many,
+        { role: "user", content: "and now?" },
+      ],
+      root: process.cwd(),
+      maxTurns: 1,
+      images: true,
+    })) {
+      // drained
+    }
+    const sent = JSON.stringify(body.messages)
+    const urls = body.messages.flatMap((message: any) => Array.isArray(message.content) ? message.content.filter((part: any) => part.type === "image_url") : [])
+    expect(urls.length).toBe(MAX_SENT_IMAGES + 2 - imagesDropped([{ role: "user", content: "", images: [PICTURE] }, ...many]))
+    // The pasted one was oldest: the model is told where its saved copy is. A tool's is to be opened again.
+    expect(sent).toContain("pasted.png: a picture from earlier in this conversation, no longer sent")
+    expect(sent).toContain("read_file C:/state/pasted/pasted.png to look again")
+    expect(sent).toContain("p0.png: a picture from earlier in this conversation, no longer sent")
+    expect(sent).toContain("read_file it again to look at it")
+    expect(sent).not.toContain(`p${MAX_SENT_IMAGES}.png: a picture from earlier`)
+  })
+
   // A pasted screenshot was a name ("clipboard-….png") that was no file anywhere; a model asked to crop it searched
   // the home folder for it. It is saved, and the model told where - whether or not it can see it.
   test("a pasted picture is saved as a file, and the model is told where", async () => {

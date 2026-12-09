@@ -185,6 +185,13 @@ function chatEndpoint(provider: Provider, modelId?: string): string {
  */
 const wire = (messages: Message[], memory?: string, images = false, instructions?: string, replayReasoning = false, providerId?: string) => {
   const sent: ReturnType<typeof shape>[] = []
+  // The oldest pictures stay out of the request (imagesDropped); each one is named where it was instead.
+  const drop = images ? imagesDropped(messages) : 0
+  let counted = 0
+  const split = (attached: Attachment[] = []) => {
+    const gone = attached.filter(() => counted++ < drop)
+    return { kept: attached.slice(gone.length), gone }
+  }
   // Pictures a tool opened. A tool result is text on this wire, so they follow the step's results as one
   // message the model can look at.
   let opened: Attachment[] = []
@@ -202,13 +209,19 @@ const wire = (messages: Message[], memory?: string, images = false, instructions
     })
     opened = []
   }
-  for (const raw of messages) {
+  for (let raw of messages) {
     if (raw.role === "tool") {
-      if (images && raw.images?.length) opened.push(...raw.images)
-      sent.push(shape({ ...raw, images: undefined }, images))
+      const { kept, gone } = split(images ? raw.images : [])
+      opened.push(...kept)
+      sent.push(shape({ ...raw, content: raw.content + noLongerSent(gone, "read_file it again to look at it"), images: undefined }, images))
       continue
     }
     flush()
+    if (images && raw.images?.length) {
+      const { kept, gone } = split(raw.images)
+      const saved = gone.filter((image) => image.path).map((image) => image.path).join(", ")
+      if (gone.length) raw = { ...raw, images: kept, content: raw.content + noLongerSent(gone, saved ? `read_file ${saved} to look again` : "ask the user for it again if you need it") }
+    }
     // The reasoning goes back as its own field, only to providers that want it, and only beside tool calls.
     const extra = replayReasoning && raw.reasoning && raw.tool_calls?.length ? { reasoning_content: raw.reasoning } : {}
     // A call's extra_content goes back only to the provider that attached it.
@@ -221,6 +234,33 @@ const wire = (messages: Message[], memory?: string, images = false, instructions
   flush()
   return finish(sent, memory, instructions)
 }
+
+/**
+ * How many of the oldest pictures stay out of a request.
+ *
+ * Every picture went with every request. A real session that looked at about a hundred emulator screenshots was
+ * refused by the provider ("decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES"), so nothing more could be
+ * sent at all. The newest are kept, at most MAX_SENT_IMAGES and MAX_SENT_IMAGE_CHARS of them. They leave in steps
+ * of IMAGE_DROP_STEP, so the start of the request stays the same from one step to the next and the provider's
+ * cache keeps matching; dropping one per new picture would re-send everything after it at full price each time.
+ * The newest picture always goes.
+ */
+export function imagesDropped(messages: Message[]): number {
+  const sizes = messages.flatMap((message) => (message.images ?? []).map((image) => image.dataUrl.length))
+  let chars = sizes.reduce((sum, size) => sum + size, 0)
+  let drop = 0
+  while (drop < sizes.length - 1 && (sizes.length - drop > MAX_SENT_IMAGES || chars > MAX_SENT_IMAGE_CHARS)) chars -= sizes[drop++]!
+  return drop ? Math.min(sizes.length - 1, Math.ceil(drop / IMAGE_DROP_STEP) * IMAGE_DROP_STEP) : 0
+}
+export const MAX_SENT_IMAGES = 24
+export const MAX_SENT_IMAGE_CHARS = 30_000_000
+const IMAGE_DROP_STEP = 12
+
+/** Said where a picture was that no longer goes with the request. */
+const noLongerSent = (gone: Attachment[], how: string) =>
+  gone.length
+    ? `\n\n(${gone.map((image) => image.name).join(", ")}: ${gone.length === 1 ? "a picture" : "pictures"} from earlier in this conversation, no longer sent - only the most recent go with each request. ${how}.)`
+    : ""
 
 /** Where pasted pictures were saved, for when the file itself is needed (cropping, zooming, a script). */
 const savedAt = (attached: Attachment[]) => {
