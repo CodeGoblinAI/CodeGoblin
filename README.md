@@ -11,7 +11,7 @@ codegoblin
 
 Windows, Linux and macOS (Apple chips), x64 and arm64. The install needs Node 18 or later to start the program; nothing else.
 
-> **Status: early.** 0.4 is a new codebase, written from scratch (versions up to 0.3 were built on a fork of OpenCode). It is used daily by its author and has a large test suite, but expect rough edges. See [Coming from 0.3](#coming-from-03).
+> **Status: early.** 0.4 is a new codebase, written from scratch. It is used daily by its author and has a large test suite, but expect rough edges. See [Coming from 0.3](#coming-from-03).
 
 ## Start
 

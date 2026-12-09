@@ -7,8 +7,7 @@ import * as sessions from "./sessions"
 import type { Message } from "./agent"
 
 /**
- * Conversations from CodeGoblin 0.3 (the version built on the OpenCode fork),
- * copied in as text.
+ * Conversations from CodeGoblin 0.3, copied in as text.
  *
  * 0.3 kept every conversation in one database, codegoblin.db, in the data
  * folder this version shares with it. Nothing here writes to that database:

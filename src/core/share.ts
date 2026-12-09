@@ -6,7 +6,7 @@ import { redactSecrets } from "./tools"
 /**
  * /share: a conversation as a secret GitHub gist, under the user's own GitHub login.
  *
- * The old CodeGoblin sent shares to OpenCode's share server. CG-Next runs no server of its own, so a share is a
+ * CodeGoblin 0.3 sent shares to a hosted share server. CG-Next runs no server of its own, so a share is a
  * gist the user owns and can delete: anyone with the link can read it (GitHub calls these "secret"; they are
  * unlisted, not private), it is not listed or searchable, and /unshare deletes it. The text is what /export
  * writes, stored keys and the GitHub token itself removed. The login is asked for and shown before anything is

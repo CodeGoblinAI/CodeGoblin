@@ -49,7 +49,7 @@ export type AudioProvider = {
   defaultOutputFormat: string
   /** Env var names checked (in order) for this provider's API key. */
   envKeys: string[]
-  /** Provider id looked up in the opencode auth store as a connected-key fallback. */
+  /** Provider id looked up in the key store as a connected-key fallback. */
   authProviderID?: string
   models: AudioProviderModel[]
   outputFormats: string[]

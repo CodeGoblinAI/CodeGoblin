@@ -1,9 +1,9 @@
 import os from "os"
 import path from "path"
 
-// Replaces @codegoblin/core/global. The original also adopted legacy
-// "opencode" directories; a fresh product has no legacy to adopt, so this is
-// just XDG resolution. If real users ever migrate here, re-add adoption.
+// Replaces @codegoblin/core/global. The original also adopted older apps'
+// directories; a fresh product has no legacy to adopt, so this is just XDG
+// resolution. If real users ever migrate here, re-add adoption.
 const app = "codegoblin"
 const home = () => process.env.CODEGOBLIN_TEST_HOME ?? os.homedir()
 
