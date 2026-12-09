@@ -84,13 +84,16 @@ try {
 
   // 6. A write that asks first.
   t.write("create a file called note.txt containing exactly: hi\r")
-  await t.until(() => /allow|approve|yes|\(y\)/i.test(frame(t)) && /note\.txt/.test(frame(t)), 60000, "approval prompt"); await delay(400); show("approval", t)
+  // A question ignores keys for its first 0.7 s (PENDING_GRACE_MS), so a reply waits as a person's would.
+  await t.until(() => /allow|approve|yes|\(y\)/i.test(frame(t)) && /note\.txt/.test(frame(t)), 60000, "approval prompt"); await delay(900); show("approval", t)
   check("write: asks before writing", !fs.existsSync(path.join(project, "note.txt")))
   t.write("\r"); await delay(1500); await settle(t); show("after approval", t)
   check("write: the file is written once allowed", fs.existsSync(path.join(project, "note.txt")) && /hi/.test(fs.readFileSync(path.join(project, "note.txt"), "utf8")))
 
   // 7. A message typed while the model is working is queued and then answered.
-  t.write("count from 1 to 30, one number per line\r"); await delay(1200)
+  // Long enough that the next message arrives while it still works: a fast model counted to 30 inside 1.2 s, and the
+  // "queued" message was simply sent.
+  t.write("count from 1 to 150, one number per line\r"); await delay(600)
   t.write("then say only the word: finished-queue\r"); await delay(500); show("queued", t)
   check("queue: the second message waits", /queued/i.test(frame(t)))
   await t.until(() => (frame(t).match(/finished-queue/g) ?? []).length >= 2, 90000, "the queued message to be answered").catch(() => {}); await settle(t); show("after queue", t)
