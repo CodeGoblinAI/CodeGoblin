@@ -46,6 +46,10 @@ test("slash aliases route to implemented commands; deferred commands never invok
   expect(runCommand("/usage")).toEqual({ kind: "usage" })
   expect(runCommand("/status")).toEqual({ kind: "status" })
   expect(normalizeCommand("please /models")).toBe("please /models")
+  // The old CodeGoblin's /variants and /warp land on what does the same here.
+  expect(normalizeCommand("/variants high")).toBe("/effort high")
+  expect(runCommand("/variants high")).toEqual(runCommand("/effort high"))
+  expect(runCommand("/warp")).toEqual(runCommand("/worktree"))
   for (const command of Object.keys(PENDING_COMMANDS)) expect(runCommand(command).kind).toBe("message")
 })
 test("switching between priced and unpriced models cannot silently understate cost", () => {

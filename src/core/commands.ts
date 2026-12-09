@@ -142,11 +142,11 @@ export const COMMAND_ALIASES: Record<string, string> = {
   "/credits": "/balance", "/job": "/jobs", "/background": "/jobs", "/bg": "/jobs",
   "/market": "/plugins", "/mcp-market": "/plugins", "/skills-market": "/plugins",
   "/update": "/upgrade", "/orgs": "/org", "/switch-org": "/org",
+  // The old CodeGoblin's names: its variants were reasoning levels, and warp moved a conversation to another worktree.
+  "/variants": "/effort", "/warp": "/worktree",
 }
 export const PENDING_COMMANDS: Record<string, string> = {
-  "/variants": "Model-specific variants are not wired yet; /effort controls supported reasoning models.",
   "/plugins": "The plugin marketplace is not wired yet; /mcp and /skills show configured integrations.",
-  "/warp": "Prompt warp is not wired yet.",
   "/widget": "The native desktop status widget is not included in 0.4 yet.",
   "/widget-settings": "Native desktop widget settings are not included in 0.4 yet.",
   "/org": "Organization switching is not wired yet; account access belongs to the selected provider.",
