@@ -70,6 +70,7 @@ import { globFiles } from "../core/search"
 import { History, describe as describeCheckpoint, nothingToDo } from "../core/undo"
 import { changesIn, summarise } from "../core/changes"
 import { THEMES, paletteOf } from "../core/theme"
+import { withLook } from "./look"
 import * as settingsStore from "../core/settings"
 import { endTerminal, releaseTerminal, reserveTerminal, startTerminal, terminalMessage, type TerminalSocket } from "./terminal"
 import { isDirectory, recentProjects, rememberProject, sameFolder } from "../core/projects"
@@ -1712,7 +1713,8 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     })
   }
 
-  return new Response(file(page), {
+  // With the chosen theme already in it, so it does not draw in the default colours first (look.ts).
+  return new Response(withLook(await file(page).text(), await settingsStore.load()), {
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...PAGE_HEADERS },
   })
 }
