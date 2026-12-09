@@ -29,8 +29,11 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@lydell/node-pty": "1.2.0-beta.10",
     "@types/bun": "^1.4.0",
     "@types/node": "^22.10.2",
+    "playwright-core": "1.63.0",
+    "prettier": "3.6.2",
     "typescript": "^5.9.3"
   },
   "optionalDependencies": {

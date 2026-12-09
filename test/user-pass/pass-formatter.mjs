@@ -1,9 +1,9 @@
 // User pass: "formatter" in codegoblin.jsonc formats what the model writes (real prettier), TUI and web.
 import fs from "node:fs"
 import path from "node:path"
-import { check, failed, fakeModel, tempDir, tui, web, delay } from "./harness.mjs"
+import { check, failed, fakeModel, tempDir, tui, web, delay, ROOT } from "./harness.mjs"
 
-const PRETTIER = "C:/Users/shawn/code/CodeGoblin/node_modules/.bin/prettier.exe"
+const PRETTIER = path.join(ROOT, "node_modules", ".bin", process.platform === "win32" ? "prettier.exe" : "prettier")
 const messy = "const   a={b:1,c:[1,2,3]}\nfunction f( x ){return x*2}\n"
 const tidy = "const a = { b: 1, c: [1, 2, 3] };\nfunction f(x) {\n  return x * 2;\n}\n"
 const lastResults = []

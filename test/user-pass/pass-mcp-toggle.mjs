@@ -1,7 +1,7 @@
 // User pass: per-conversation MCP toggle with a real stdio MCP server (the repo fixture), TUI and web.
 import fs from "node:fs"
 import path from "node:path"
-import { check, failed, fakeModel, tempDir, tui, web, delay } from "./harness.mjs"
+import { check, failed, fakeModel, tempDir, tui, web, delay, ROOT } from "./harness.mjs"
 
 let tools = []
 const model = await fakeModel((sent) => { tools = (sent.tools ?? []).map((t) => t.function.name); return { text: "ok" } })
@@ -9,7 +9,7 @@ const project = tempDir("cg-mcp-project-")
 const profileWithMcp = () => {
   const profile = tempDir("cg-mcp-profile-")
   fs.mkdirSync(path.join(profile, "config"), { recursive: true })
-  fs.writeFileSync(path.join(profile, "config", "codegoblin.jsonc"), JSON.stringify({ mcp: { fixture: { type: "local", command: [process.execPath.replace(/node\.exe$/i, "bun.exe").includes("bun") ? "bun" : "bun", "C:/Users/shawn/code/CG-Next/test/fixtures/mcp-fixture-server.ts"] } } }))
+  fs.writeFileSync(path.join(profile, "config", "codegoblin.jsonc"), JSON.stringify({ mcp: { fixture: { type: "local", command: [process.execPath.replace(/node\.exe$/i, "bun.exe").includes("bun") ? "bun" : "bun", ROOT + "/test/fixtures/mcp-fixture-server.ts"] } } }))
   return profile
 }
 

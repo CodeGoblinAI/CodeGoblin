@@ -6,7 +6,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawn } from "node:child_process"
-import { fakeModel, tempDir, delay } from "./harness.mjs"
+import { fakeModel, tempDir, delay, ROOT } from "./harness.mjs"
 
 const [cols = "120", rows = "36"] = process.argv.slice(2)
 const reply = "Here is what I found.\n\n## Plan\n\n1. Read `src/core/agent.ts`\n2. Add the guard\n\n```ts\nexport function guard(n: number) {\n  return n > 0\n}\n```\n\n| File | Change |\n| --- | --- |\n| agent.ts | guard added |\n\nDone: **1 file** changed."
@@ -49,7 +49,7 @@ fs.writeFileSync(launcher, [
   // Voice input: a speech model already on this machine, and optionally a recording in place of the microphone.
   ...["CG_VOICE_MODEL_DIR", "CG_VOICE_FAKE_WAV"].filter((name) => process.env[name]).map((name) => "set " + name + "=" + process.env[name]),
   "cd /d " + project,
-  "bun C:\\Users\\shawn\\code\\CG-Next\\src\\tui\\app.ts --model local",
+  "bun " + path.join(ROOT, "src", "tui", "app.ts") + " --model local",
 ].join("\r\n"))
 spawn("wt.exe", ["-w", "new", "--size", cols + "," + rows, "new-tab", "--title", title, "--suppressApplicationTitle", ...(process.env.CG_SCHEME ? ["--colorScheme", process.env.CG_SCHEME] : []), "cmd.exe", "/c", launcher], { detached: true, stdio: "ignore" }).unref()
 console.log("TITLE " + title)

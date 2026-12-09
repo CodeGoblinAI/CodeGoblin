@@ -6,9 +6,25 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawn } from "node:child_process"
 import { createRequire } from "node:module"
+import { fileURLToPath } from "node:url"
 const require = createRequire(import.meta.url)
-const pty = require("C:/Users/shawn/code/CodeGoblin/node_modules/.bun/@lydell+node-pty@1.2.0-beta.10/node_modules/@lydell/node-pty/index.js")
-const { chromium } = require("C:/Users/shawn/AppData/Local/npm-cache/_npx/e41f203b7505f1fb/node_modules/playwright")
+// This checkout, wherever it is: the passes run on any machine, and in CI on Linux and macOS.
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+// Both are this repository's own dev dependencies (they were borrowed from the old CodeGoblin checkout).
+const pty = require("@lydell/node-pty")
+const { chromium } = require("playwright-core")
+/** Playwright's own Chromium, or CG_CHROMIUM, or a newer one another Playwright already put on this machine. */
+function chromiumPath() {
+  if (process.env.CG_CHROMIUM) return process.env.CG_CHROMIUM
+  const own = chromium.executablePath()
+  if (fs.existsSync(own)) return own
+  const folder = path.dirname(own).split(path.sep).findLast((part) => /^chromium-\d+$/.test(part))
+  if (!folder) return own
+  const store = own.slice(0, own.indexOf(folder) - 1)
+  const inside = path.relative(path.join(store, folder), own)
+  const found = fs.existsSync(store) ? fs.readdirSync(store).filter((name) => /^chromium-\d+$/.test(name)).sort((a, b) => Number(b.slice(9)) - Number(a.slice(9))) : []
+  return found.map((name) => path.join(store, name, inside)).find((file) => fs.existsSync(file)) ?? own
+}
 
 export const delay = (ms) => new Promise((r) => setTimeout(r, ms))
 // The Windows pseudo-console sends a run of blanks as "move the cursor right n", not as spaces.
@@ -100,7 +116,7 @@ export function env(model, profile, extra = {}) {
 // `bunArgs` (a --preload, say) go to Bun before the entry point; a built program has no Bun to give them to.
 const started = (word, args, bunArgs = []) => process.env.CG_BIN
   ? [process.env.CG_BIN, [...word, ...args]]
-  : [process.platform === "win32" ? "bun.exe" : "bun", [...bunArgs, (process.env.CG_ROOT ?? "C:/Users/shawn/code/CG-Next") + "/src/cli/main.ts", ...word, ...args]]
+  : [process.platform === "win32" ? "bun.exe" : "bun", [...bunArgs, (process.env.CG_ROOT ?? ROOT) + "/src/cli/main.ts", ...word, ...args]]
 
 export async function tui({ model, cwd, profile = tempDir("cg-pass-profile-"), cols = 140, rows = 42, extraEnv = {}, args = ["--model", "local"], bunArgs = [] }) {
   let out = ""
@@ -128,7 +144,7 @@ export async function web({ model, cwd, profile = tempDir("cg-pass-web-"), extra
   let log = ""
   server.stderr.on("data", (d) => log += d)
   const url = await new Promise((resolve, reject) => { let t = ""; server.stdout.on("data", (d) => { t += d; const m = /http:\/\/localhost:(\d+)/.exec(t); if (m) resolve(m[0]) }); setTimeout(() => reject(new Error("web did not start: " + t + log)), 25000) })
-  const browser = await chromium.launch({ executablePath: "C:/Users/shawn/AppData/Local/ms-playwright/chromium-1248/chrome-win64/chrome.exe", headless: true, args: browserArgs })
+  const browser = await chromium.launch({ executablePath: chromiumPath(), headless: true, args: browserArgs })
   // video: a folder to record the session into (a .webm per page, written when it closes), to watch motion.
   const context = await browser.newContext({ viewport, deviceScaleFactor: scale, ...(video ? { recordVideo: { dir: video, size: viewport } } : {}) })
   await context.grantPermissions(["clipboard-read", "clipboard-write", ...permissions], { origin: url })

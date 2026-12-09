@@ -7,9 +7,11 @@ PTY and the web app in headless Chromium, both against a fake model
     node test/user-pass/pass-projects.mjs
     node test/user-pass/shots.mjs        # screenshots into output/shots
 
-They are not part of `bun run test`. `harness.mjs` loads node-pty from the
-CodeGoblin fork's `node_modules` and Playwright from the npx cache, at the
-paths written at its top; change those if either moves.
+They are not part of `bun run test`. node-pty, playwright-core and prettier are
+this repository's dev dependencies (`bun install`), and every path is found from
+the checkout, so they run on any machine. The browser is Playwright's own
+Chromium (`bunx playwright-core install chromium` the first time), a newer one
+already in the same Playwright folder, or `CG_CHROMIUM=<path to chrome>`.
 
 The web harness refuses to send a prompt unless the fixture model is selected.
 `pass-balance-connect.mjs` is the one script that makes a real (free,
