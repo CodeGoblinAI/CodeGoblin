@@ -5,7 +5,11 @@ PTY and the web app in headless Chromium, both against a fake model
 (`fakeModel` in `harness.mjs`), in throwaway profile and project folders.
 
     node test/user-pass/pass-projects.mjs
+    node test/user-pass/run-all.mjs      # every pass, one at a time, with a summary (--real adds pass-real)
     node test/user-pass/shots.mjs        # screenshots into output/shots
+
+All of them took 26 minutes on 2026-12-09. Judge a pass by what it prints, not its exit code (run-all.mjs says
+why); `pass-binary`, `pass-install` and `pass-update-notice` need `bun script/build.ts` first.
 
 They are not part of `bun run test`. node-pty, playwright-core and prettier are
 this repository's dev dependencies (`bun install`), and every path is found from
