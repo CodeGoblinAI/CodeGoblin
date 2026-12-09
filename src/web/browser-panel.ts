@@ -127,6 +127,32 @@ export function virtualKeyCode(key: string, code: string, keyCode?: number): num
   return /^[a-z0-9]$/i.test(key) ? key.toUpperCase().charCodeAt(0) : 0
 }
 
+/**
+ * Where the page was pointed at since last asked: presses, moves and the field given focus, in page pixels. Run in a
+ * world of the panel's own (POINTER_WORLD), which the page's scripts cannot see - nothing about the page changes.
+ * The first call after a page loads puts the listeners in and has nothing yet. Read every so often while the model
+ * drives (watchAgent), since an answer from the page needs the Runtime domain on, and that is a way sites tell a
+ * driven browser - for the person's own browsing too.
+ */
+const POINTER_WORLD = "cg-pointer"
+const POINTER_TAKE = `(() => {
+  if (!globalThis.__cgPointer) {
+    const seen = globalThis.__cgPointer = []
+    const push = (k, x, y) => { if (seen.length < 40) seen.push({ k, x: Math.round(x), y: Math.round(y) }) }
+    let moved = 0
+    addEventListener("mousedown", (e) => { if (e.isTrusted) push("down", e.clientX, e.clientY) }, true)
+    addEventListener("mousemove", (e) => { const now = performance.now(); if (e.isTrusted && now - moved > 40) { moved = now; push("move", e.clientX, e.clientY) } }, true)
+    addEventListener("focusin", (e) => {
+      const el = e.target
+      if (!e.isTrusted || !el || !el.getBoundingClientRect || !(el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
+      const r = el.getBoundingClientRect()
+      push("focus", r.left + Math.min(r.width / 2, 24), r.top + r.height / 2)
+    }, true)
+    return []
+  }
+  return globalThis.__cgPointer.splice(0)
+})()`
+
 /** What a copy takes from the page: the selected text of the field being typed in, else of the page. A password's is not taken. */
 const SELECTED_TEXT = `(() => {
   const pick = (doc) => {
@@ -285,6 +311,12 @@ export class BrowserPanel {
   private downloads = new Map<string, string>()
   /** Told whenever the state changes, so the model's tools can follow the browser on and off. */
   onState?: (state: PanelState) => void
+  /** Where the model points, read from the page while it drives (watchAgent) and drawn as its cursor; off otherwise. */
+  private agentWatching = false
+  private agentWatch?: ReturnType<typeof setTimeout>
+  private pointerWorld?: { session: string; context: number }
+  /** The person's own presses and moves, sent on by hand(): the page reports those too, and they are not the model's. */
+  private handPoints: { x: number; y: number; at: number }[] = []
 
   constructor(
     private profileDir: string = path.join(Global.Path.state, "browser-profile"),
@@ -781,6 +813,7 @@ export class BrowserPanel {
     try {
       switch (input.t) {
         case "start": await this.start(); break
+        case "agentWatch": this.watchAgent(input.on === true); break
         case "resize": {
           const width = Math.max(320, Math.min(2400, Math.round(Number(input.width) || 0)))
           const height = Math.max(240, Math.min(1800, Math.round(Number(input.height) || 0)))
@@ -854,6 +887,11 @@ export class BrowserPanel {
     switch (input.t) {
       case "mouse": {
         const x = Number(input.x) || 0, y = Number(input.y) || 0
+        if (from) {
+          const now = Date.now()
+          this.handPoints = this.handPoints.filter((each) => now - each.at < 3000).slice(-60)
+          this.handPoints.push({ x: Math.round(x), y: Math.round(y), at: now })
+        }
         // A dropdown is drawn by the panel: the press opens its list there, and the page gets neither press nor release.
         if (input.type === "mousePressed" && (input.button ?? "left") === "left" && from) {
           const choices = await this.choicesAt(session, x, y)
@@ -936,6 +974,55 @@ export class BrowserPanel {
     clearTimeout(this.settle)
     this.port = 0
     this.windowFitted = ""
+    this.watchAgent(false)
+    this.pointerWorld = undefined
+  }
+
+  /**
+   * Codex and Antigravity show a cursor where their model clicks; without one, a page changing by itself is hard to
+   * follow. While the model drives (the page says so: agentWatch), where the page was pressed, moved over or given a
+   * field is read every so often and passed on, less what the person did by hand.
+   */
+  private watchAgent(on: boolean) {
+    this.agentWatching = on
+    clearTimeout(this.agentWatch)
+    this.agentWatch = undefined
+    if (on) void this.readPointer()
+  }
+
+  private async readPointer() {
+    if (!this.agentWatching) return
+    const session = this.tabs.get(this.shown ?? "")?.session
+    if (session && this.state === "on") {
+      for (const point of await this.pointerSince(session)) {
+        if (!this.byHand(point)) this.note({ t: "agent", k: point.k, x: point.x, y: point.y })
+      }
+    }
+    if (this.agentWatching) this.agentWatch = setTimeout(() => void this.readPointer(), 120)
+  }
+
+  private async pointerSince(session: string): Promise<{ k: string; x: number; y: number }[]> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (this.pointerWorld?.session !== session) {
+          const { frameTree } = await this.send("Page.getFrameTree", {}, session)
+          const { executionContextId } = await this.send("Page.createIsolatedWorld", { frameId: frameTree.frame.id, worldName: POINTER_WORLD }, session)
+          this.pointerWorld = { session, context: executionContextId }
+        }
+        const answer = await this.send("Runtime.evaluate", { contextId: this.pointerWorld.context, expression: POINTER_TAKE, returnByValue: true }, session)
+        if (!answer.exceptionDetails) return Array.isArray(answer.result?.value) ? answer.result.value : []
+      } catch {}
+      // A page that loaded since has a world of its own: made again.
+      this.pointerWorld = undefined
+    }
+    return []
+  }
+
+  /** The person's own: at a point they pressed or moved to, or a field given focus just after they used the page. */
+  private byHand(point: { k: string; x: number; y: number }): boolean {
+    const now = Date.now()
+    if (point.k === "focus") return Boolean(this.lastHand && now - this.lastHand.at < 1000)
+    return this.handPoints.some((each) => now - each.at < 3000 && Math.abs(each.x - point.x) <= 1 && Math.abs(each.y - point.y) <= 1)
   }
 
   /**

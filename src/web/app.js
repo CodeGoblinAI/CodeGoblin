@@ -1483,6 +1483,7 @@ function setBusy(state) {
   try { activityBusy(state) } catch { /* panel not built yet during startup */ }
   // Sent now but not taken before the answer ended (or was stopped): they go as messages of their own, first.
   if (!state) requeueSteering()
+  if (!state) { try { bpAgentDriving(false) } catch { /* panel not built yet during startup */ } }
   // The conversation list's working mark (and, if you were elsewhere when it ended, its dot).
   try {
     if (changed && !state) { endedHereAt = Date.now(); runningElsewhere.delete(sessionId) }
@@ -3750,6 +3751,8 @@ async function submit() {
           renderQueued()
         }
         if (event.type === "tool_start") {
+          // The model is using the browser beside the conversation: its cursor is drawn there (bpAgentDriving).
+          if (/^mcp__browser__/.test(event.name) || event.name === "open_browser") bpAgentDriving(true)
           foldThinking(stepThinking)
           body = null
           thinking = null
@@ -5039,6 +5042,7 @@ function bpConnect(start) {
     else if (message.t === "choices") bpShowChoices(message)
     else if (message.t === "files") bpPickFiles(message.multiple)
     else if (message.t === "download") bpDownloaded(message)
+    else if (message.t === "agent") bpAgentPoint(message)
   }
   socket.onclose = () => { if (bp.socket === socket) bp.socket = null }
 }
@@ -5141,7 +5145,7 @@ function bpViewSize() {
 }
 function bpResize(now) {
   clearTimeout(bp.sizeTimer)
-  const send = () => { if (!bp.panel.hidden) { bpSnap(); bpSend({ t: "resize", ...bpViewSize() }) } }
+  const send = () => { if (!bp.panel.hidden) { bpSnap(); bpAgentPlace(); bpSend({ t: "resize", ...bpViewSize() }) } }
   if (now) send()
   else bp.sizeTimer = setTimeout(send, 150)
 }
@@ -5163,6 +5167,78 @@ function bpPoint(event) {
   const box = bp.screen.getBoundingClientRect()
   const scale = box.width / bp.frame.width || 1
   return { x: Math.round((event.clientX - box.left) / scale), y: Math.round((event.clientY - box.top) / scale) }
+}
+
+/**
+ * The model's cursor over the page, as Codex and Antigravity draw theirs: it glides to where the model moves, presses
+ * or types, a ring shows each press, and the page has a green edge while the model is driving it. The page itself is
+ * not touched - the server reads where it was pointed at (browser-panel.ts, watchAgent) and the drawing is here.
+ */
+const bpAgent = { driving: false, at: null, cursor: null, idle: 0, off: 0 }
+function bpAgentDriving(on) {
+  clearTimeout(bpAgent.off)
+  if (on) {
+    // Asked again with every browser tool: a Chrome started again mid-answer stops watching.
+    bpSend({ t: "agentWatch", on: true })
+    if (bpAgent.driving) return
+    bpAgent.driving = true
+    bp.view.classList.add("agent-driving")
+    return
+  }
+  if (!bpAgent.driving) return
+  // A little after the answer ends: the last press is read from the page a moment after it was made.
+  bpAgent.off = setTimeout(() => {
+    bpAgent.driving = false
+    bpSend({ t: "agentWatch", on: false })
+    bp.view.classList.remove("agent-driving")
+    bpAgent.cursor?.classList.add("gone")
+    bpAgent.at = null
+  }, 1200)
+}
+
+function bpAgentPoint(message) {
+  if (!bpAgent.driving || bp.panel.hidden) return
+  if (!bpAgent.cursor) {
+    const cursor = document.createElement("div")
+    cursor.className = "bp-cursor gone"
+    cursor.setAttribute("aria-hidden", "true")
+    cursor.innerHTML = '<svg viewBox="0 0 20 22" width="25" height="27"><path d="M2.2 1.6 17 10.3l-6.6 1.4-3.6 6.2Z"/></svg><span>goblin</span>'
+    bp.view.appendChild(cursor)
+    bpAgent.cursor = cursor
+  }
+  bpAgent.at = { x: Number(message.x) || 0, y: Number(message.y) || 0 }
+  const shown = bpAgent.cursor.classList.contains("gone")
+  // Appearing, it starts where it is going rather than sliding in from wherever it last was.
+  if (shown) bpAgent.cursor.classList.add("jump")
+  bpAgentPlace()
+  if (shown) { void bpAgent.cursor.offsetWidth; bpAgent.cursor.classList.remove("jump", "gone") }
+  bpAgent.cursor.classList.remove("idle")
+  clearTimeout(bpAgent.idle)
+  bpAgent.idle = setTimeout(() => bpAgent.cursor?.classList.add("idle"), 5000)
+  if (message.k === "down") {
+    const where = bpAgentSpot(bpAgent.at)
+    const ring = document.createElement("div")
+    ring.className = "bp-press"
+    ring.style.left = where.left + "px"
+    ring.style.top = where.top + "px"
+    bp.view.appendChild(ring)
+    setTimeout(() => ring.remove(), 700)
+    bpAgent.cursor.classList.remove("press")
+    void bpAgent.cursor.offsetWidth
+    bpAgent.cursor.classList.add("press")
+  }
+}
+
+/** A point on the page as a point in the panel, where the picture of it is. */
+function bpAgentSpot(at) {
+  const box = bp.screen.getBoundingClientRect(), view = bp.view.getBoundingClientRect()
+  const scale = box.width / bp.frame.width || 1
+  return { left: box.left - view.left + at.x * scale, top: box.top - view.top + at.y * scale }
+}
+function bpAgentPlace() {
+  if (!bpAgent.cursor || !bpAgent.at) return
+  const where = bpAgentSpot(bpAgent.at)
+  bpAgent.cursor.style.transform = `translate(${where.left}px, ${where.top}px)`
 }
 
 /** What was copied in the page, onto this computer's clipboard. */
