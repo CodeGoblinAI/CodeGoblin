@@ -106,9 +106,9 @@ test("two windows that answered the same thing differently are still both kept",
 test("a save that fails does not stop the ones after it", async () => {
   const id = await started()
   const only = (await sessions.load(id))!
-  const circular = { role: "user" as const, content: "x" } as { role: "user"; content: string; self?: unknown }
-  circular.self = circular
-  only.messages.push(circular as never)
+  // A message that cannot be written: a BigInt fails JSON.stringify at once. (A circular one did too, but Bun
+  // takes half a second to find the cycle, and on a busy macOS runner the test ran past its 5 s.)
+  only.messages.push({ role: "user", content: "x", n: 1n } as never)
   const failing = sessions.save(only).then(() => "saved", () => "failed")
   const waiting = sessions.save(only).then(() => "saved", () => "failed")
   expect(await failing).toBe("failed")
