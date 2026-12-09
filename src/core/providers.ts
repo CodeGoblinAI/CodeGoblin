@@ -235,6 +235,7 @@ export const PROVIDERS: Record<string, Provider> = {
     models: [
       // Unpriced, these were never stopped by the spend brake - it only counts what has a price.
       { id: "glm-5.3-flash", label: "5.3 Flash", reasoning: true, ...ZAI_EFFORT, contextWindow: 128000, price: { input: 0.15, output: 0.5, cacheRead: 0.03 }, capabilities: { input: { text: true, image: true } } },
+      { id: "glm-5.4", label: "5.4", reasoning: true, ...ZAI_EFFORT, contextWindow: 1_000_000, price: { input: 1.4, output: 4.4, cacheRead: 0.26 }, capabilities: { input: { text: true, image: true } } },
       { id: "glm-5.3", label: "5.3", reasoning: true, ...ZAI_EFFORT, contextWindow: 200000, price: { input: 1.4, output: 4.4, cacheRead: 0.26 } },
       { id: "glm-5.2", label: "5.2", reasoning: true, ...ZAI_EFFORT, contextWindow: 128000, price: { input: 1.4, output: 4.4, cacheRead: 0.26 } },
       { id: "glm-5.1", label: "5.1", reasoning: true, ...ZAI_EFFORT, contextWindow: 128000, price: { input: 1.4, output: 4.4, cacheRead: 0.26 } },
@@ -375,6 +376,9 @@ export const PROVIDERS: Record<string, Provider> = {
     baseUrl: "https://api.xiaomimimo.com/v1/chat/completions",
     liveModels: { context: 262_144 },
     models: [
+      { id: "mimo-v2.6-pro", label: "V2.6 Pro", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 0.435, output: 0.87, cacheRead: 0.0036 }, capabilities: { input: { text: true, image: true } } },
+      { id: "mimo-v2.6-flash", label: "V2.6 Flash", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 0.14, output: 0.28, cacheRead: 0.0028 }, capabilities: { input: { text: true, image: true } } },
+      { id: "mimo-v2.6-pro-ultraspeed", label: "V2.6 Pro Ultraspeed", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 4.35, output: 8.7, cacheRead: 0.036 }, capabilities: { input: { text: true, image: true } } },
       { id: "mimo-v2.5-pro", label: "V2.5 Pro", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 0.435, output: 0.87, cacheRead: 0.0036 } },
       { id: "mimo-v2.5", label: "V2.5", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 0.14, output: 0.28, cacheRead: 0.0028 }, capabilities: { input: { text: true, image: true } } },
       { id: "mimo-v2.5-pro-ultraspeed", label: "V2.5 Pro Ultraspeed", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 1.305, output: 2.61, cacheRead: 0.0108 } },
@@ -385,14 +389,17 @@ export const PROVIDERS: Record<string, Provider> = {
   },
   meta: {
     id: "meta",
-    label: "Meta Muse Spark",
+    label: "Meta Muse",
     baseUrl: "https://api.meta.ai/v1/chat/completions",
     liveModels: { context: 1_048_576 },
     models: [
-      { id: "muse-spark-1.3", label: "1.3", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 1.25, output: 4.25, cacheRead: 0.15 }, capabilities: { input: { text: true, image: true } } },
-      { id: "muse-spark-1.3-contributor", label: "1.3 Contributor", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 0.1, output: 0.2, cacheRead: 0.002 }, capabilities: { input: { text: true, image: true } } },
-      { id: "muse-spark-1.2", label: "1.2", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 1.25, output: 4.25, cacheRead: 0.15 }, capabilities: { input: { text: true, image: true } } },
-      { id: "muse-spark-1.2-contributor", label: "1.2 Contributor", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 0.1, output: 0.2, cacheRead: 0.002 }, capabilities: { input: { text: true, image: true } } },
+      { id: "muse-spark-1.3", label: "Spark 1.3", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 1.25, output: 4.25, cacheRead: 0.15 }, capabilities: { input: { text: true, image: true } } },
+      { id: "muse-ember-1.1", label: "Ember 1.1", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 0.07, output: 0.35, cacheRead: 0.002 }, capabilities: { input: { text: true, image: true } } },
+      { id: "muse-wonder-1.0", label: "Wonder (beta)", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 4, output: 20, cacheRead: 0.2 }, capabilities: { input: { text: true, image: true } } },
+      { id: "muse-spark-1.3-contributor", label: "Spark 1.3 Contributor", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 0.1, output: 0.2, cacheRead: 0.002 }, capabilities: { input: { text: true, image: true } } },
+      { id: "muse-spark-1.2", label: "Spark 1.2", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 1.25, output: 4.25, cacheRead: 0.15 }, capabilities: { input: { text: true, image: true } } },
+      { id: "muse-spark-1.2-contributor", label: "Spark 1.2 Contributor", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 0.1, output: 0.2, cacheRead: 0.002 }, capabilities: { input: { text: true, image: true } } },
+      { id: "muse-ember-1.0", label: "Ember 1.0", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 0.1, output: 0.5, cacheRead: 0.004 }, capabilities: { input: { text: true, image: true } } },
     ],
   },
   // Filled from Experiential Labs' live catalog; the last good copy is cached.
@@ -855,7 +862,7 @@ export const CONNECTABLE: { id: string; label: string; about: string; more?: boo
   { id: "moonshotai", label: "Kimi", about: "chat, long context" },
   { id: "explabs", label: "Experiential Labs", about: "one key, hundreds of chat models (Claude, DeepSeek, GLM and more)" },
   { id: "refuseless", label: "Refuseless", about: "abliterated GLM and DeepSeek, MiniMax and Kimi; 1M context" },
-  { id: "meta", label: "Meta Muse Spark", about: "chat and reasoning, 1M context" },
+  { id: "meta", label: "Meta Muse", about: "Spark, Ember and Wonder: chat and reasoning, 1M context" },
   { id: "xiaomi", label: "Xiaomi MiMo", about: "chat and reasoning, long context" },
   { id: "google", label: "Google", about: "Gemini image generation" },
   { id: "xai", label: "xAI", about: "Grok Imagine, image generation" },

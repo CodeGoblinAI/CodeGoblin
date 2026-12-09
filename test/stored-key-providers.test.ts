@@ -54,6 +54,11 @@ test("each stored-key provider chats with its own key; OpenAI keeps its image mo
   expect(kindOf(resolveSelection("openai/gpt-image-1")!.model)).toBe("image")
   expect(isChatModel(resolveSelection("xiaomi/mimo-v2.5")!)).toBe(true)
   expect(isChatModel(resolveSelection("meta/muse-spark-1.3")!)).toBe(true)
+  // The December 2026 models.dev pass.
+  for (const id of ["zai/glm-5.4", "xiaomi/mimo-v2.6-pro", "xiaomi/mimo-v2.6-flash", "meta/muse-ember-1.1", "meta/muse-wonder-1.0"]) {
+    const chosen = resolveSelection(id)
+    expect([id, chosen && isChatModel(chosen), chosen?.model.price !== undefined]).toEqual([id, true, true])
+  }
 })
 
 test("live discovery lists what the key may call: catalog facts kept, new models unpriced, non-chat dropped", async () => {
