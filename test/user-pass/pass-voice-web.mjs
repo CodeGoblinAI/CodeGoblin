@@ -26,7 +26,9 @@ try {
   check("while listening, the microphone's halo follows the voice", await w.page.waitForFunction(() => Number(getComputedStyle(document.getElementById("mic")).getPropertyValue("--level") || 0) > 0.05, null, { timeout: 3000 }).then(() => true, () => false))
   await w.page.waitForTimeout(3000)
   await w.page.locator("#mic").click()
-  await w.page.waitForFunction(() => /files in this folder/i.test(document.querySelector("textarea")?.value ?? ""), null, { timeout: 30000 }).catch(() => {})
+  // Live words reach the box while it still listens, so "in the box" is not "finished": the box stays locked until
+  // the last stretch is heard and tidied, and the hint says so until then.
+  await w.page.waitForFunction(() => { const box = document.querySelector("textarea"); return /files in this folder/i.test(box?.value ?? "") && !box.readOnly }, null, { timeout: 30000 }).catch(() => {})
   check("and once it stops, the halo is gone", await w.page.evaluate(() => !document.getElementById("mic").style.getPropertyValue("--level") && !document.getElementById("mic").classList.contains("listening")))
   check("clicking again puts the spoken words in the prompt box", /list the files in this folder/i.test(await w.box.inputValue()), JSON.stringify(await w.box.inputValue()) + " · " + (await hint(w)))
   check("it says to read it over, and nothing was sent", /from your voice - read it over/.test(await hint(w)) && model.seen.length === 0, await hint(w))
