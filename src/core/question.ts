@@ -9,8 +9,12 @@
  */
 export type QuestionOption = { label: string; description?: string }
 export type Question = { question: string; options: QuestionOption[]; multiple: boolean }
-/** The person's answer: the labels picked, or their own words; undefined when they dismissed it. */
-export type AskUser = (question: Question, signal?: AbortSignal) => Promise<string[] | undefined>
+/**
+ * The person's answer: the labels picked, or their own words; undefined when they dismissed it; "chat" when they
+ * wrote to the model in the chat instead - a message sent while it waited, which comes next in the conversation.
+ */
+export type Answer = string[] | undefined | "chat"
+export type AskUser = (question: Question, signal?: AbortSignal) => Promise<Answer>
 
 export const QUESTION_TOOL = {
   type: "function" as const,
@@ -18,7 +22,9 @@ export const QUESTION_TOOL = {
     name: "question",
     description:
       "Ask the user a question and wait for the answer: to settle a choice only they can make, or " +
-      "clarify a request that has no reasonable default. Offer the options you see (the user can " +
+      "clarify a request that has no reasonable default - something that blocks the work. Never end " +
+      "an answer with it: do not ask whether they want anything else, what to do next, or whether to " +
+      "go on - finish, say what you did and what you would suggest, and let them reply. Offer the options you see (the user can " +
       "always type their own answer, so do not add an 'Other' option); put a recommended option " +
       "first and add (Recommended) to its label. Do not use it to ask permission for a tool - " +
       "tools ask for themselves - and do not ask what you can find out by looking.",
@@ -92,7 +98,10 @@ export function parseQuestion(args: unknown): Question {
 }
 
 /** What the model is told. */
-export function answerText(question: Question, answer: string[] | undefined): string {
+export function answerText(question: Question, answer: Answer): string {
+  if (answer === "chat") {
+    return `The user did not pick an answer to "${question.question}"; they wrote to you in the chat instead, and their message follows. Go by what it says.`
+  }
   if (!answer || !answer.length) {
     return `The user dismissed the question "${question.question}" without answering. Do not ask it again; carry on with your best judgement, or stop and say what you need.`
   }

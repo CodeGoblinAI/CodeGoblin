@@ -127,7 +127,7 @@ import { CONNECTABLE, KIND_LABEL, defaultSelection, resolveSelection, acceptsIma
 import { apiKey, connect, disconnect, connections, storePath, envVariable } from "../core/auth"
 import { compactConversation, localChatMessages, runAgent, type Attachment, type Message } from "../core/agent"
 import { idleCompaction, idleKeepWindow, idleNote } from "../core/idle-compact"
-import type { AskUser, Question } from "../core/question"
+import type { Answer, AskUser, Question } from "../core/question"
 import { COMMANDS, isCommand, runCommand } from "../core/commands"
 import * as sessions from "../core/sessions"
 import { normaliseActivity, recordActivity } from "../core/session-activity"
@@ -503,7 +503,10 @@ async function steerNow(text: string) {
     return
   }
   steered.push({ text, message })
-  status = "sent - the model reads it at its next step"
+  // The model waiting on a question takes it as the reply, now, rather than after the question is dismissed.
+  const answering = [asking, ...waitingQuestions].filter((entry): entry is Asking => Boolean(entry))
+  for (const entry of answering) settleQuestion(entry, "chat")
+  status = answering.length ? "sent - it answers the question" : "sent - the model reads it at its next step"
   render()
 }
 /** Adds to what is waiting, and says how many are ahead of it. */
@@ -585,7 +588,7 @@ let pendingChoice = 0
  * Drawn where approvals are: the options to move through, then "Type your
  * own answer", which hands the composer over until enter sends the words.
  */
-type Asking = { question: Question; resolve: (answer: string[] | undefined) => void; picked: Set<number>; typing: boolean }
+type Asking = { question: Question; resolve: (answer: Answer) => void; picked: Set<number>; typing: boolean }
 let asking: Asking | undefined
 const waitingQuestions: Asking[] = []
 let askingChoice = 0
@@ -601,7 +604,7 @@ const askUser: AskUser = (question, signal) =>
     render()
   })
 
-function settleQuestion(entry: Asking, answer: string[] | undefined) {
+function settleQuestion(entry: Asking, answer: Answer) {
   if (asking === entry) { asking = waitingQuestions.shift(); askingChoice = 0 }
   else {
     const at = waitingQuestions.indexOf(entry)

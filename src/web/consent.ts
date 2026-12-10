@@ -1,5 +1,5 @@
 import { Permissions, DECISIONS, askedFor, toolLabel, type Decision, type PermissionMode } from "../core/permission"
-import type { AskUser } from "../core/question"
+import type { Answer, AskUser } from "../core/question"
 
 /**
  * Consent for browser conversations.
@@ -83,7 +83,7 @@ export class BrowserConsent {
     return [...this.waiting.keys()]
   }
 
-  private questions = new Map<string, { sessionId: string; resolve: (answer: string[] | undefined) => void }>()
+  private questions = new Map<string, { sessionId: string; resolve: (answer: Answer) => void }>()
 
   /**
    * The model's question tool for a conversation: the question goes down the
@@ -113,6 +113,23 @@ export class BrowserConsent {
     const valid = Array.isArray(answer) && answer.length > 0 && answer.length <= 6 && answer.every((each) => typeof each === "string" && each.trim() && each.length <= 2000)
     waiting.resolve(valid ? (answer as string[]).map((each) => each.trim()) : undefined)
     return true
+  }
+
+  /**
+   * A message sent to the model while it waits on a question (send now, or Enter then): that is the person's
+   * reply. Without this the message sat behind the question - taken only at the next step, which waited on the
+   * question - so the model went on without it once the question was dismissed. Says how many were waiting.
+   */
+  answerInChat(sessionId: string): number {
+    let answered = 0
+    for (const [id, waiting] of this.questions) {
+      if (waiting.sessionId !== sessionId) continue
+      this.questions.delete(id)
+      this.streams.get(sessionId)?.({ type: "question_resolved", id, how: "chat" })
+      waiting.resolve("chat")
+      answered++
+    }
+    return answered
   }
 
   setMode(sessionId: string, mode: PermissionMode): boolean {

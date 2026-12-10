@@ -1373,6 +1373,38 @@ function permissionPrompt(event) {
  * option (checkboxes when several may be picked), and a box for the person's
  * own words. Answered once; Stop or a new turn expires it.
  */
+/** A question the model is waiting on, shown and not yet answered. */
+const openQuestion = () => thread.querySelector('.permission.question[data-permission-state="pending"], .permission.question[data-permission-state="answering"]')
+
+/**
+ * The model asks while messages wait in the queue for it: they are the reply, sent now, in their order (up to the
+ * first command, which still waits). Queued "for after this answer", they otherwise went only after the question
+ * was dismissed and the model had carried on without them.
+ */
+async function answerWithQueued() {
+  const taking = []
+  for (const action of deferredActions) {
+    if (!action.message || /^[/!]/.test(action.message.text || "")) break
+    taking.push(action)
+  }
+  if (!taking.length || !sessionId) return
+  deferredActions.splice(0, taking.length)
+  renderQueued()
+  for (const action of taking) await steerMessage(action.message)
+}
+
+/** The question was answered by a message sent in the chat: its card closes, saying so. */
+function questionAnsweredInChat(id) {
+  const box = [...thread.querySelectorAll(".permission.question")].find((each) => each.dataset.question === id)
+  if (!box || box.dataset.permissionState === "resolved") return
+  box.dataset.permissionState = "resolved"
+  const done = document.createElement("div")
+  done.className = "presolved"
+  done.textContent = "answered by your message"
+  box.querySelector(".qoptions")?.replaceChildren(done)
+  box.querySelector(".qown")?.remove()
+}
+
 function questionPrompt(event) {
   const q = event.question || {}
   const box = document.createElement("div")
@@ -3497,6 +3529,9 @@ async function submit() {
     note(modelCatalogState === "loading" ? "Models are still loading; your draft is kept. Try Enter again when the model name appears." : "Could not load models; your draft is kept. Reload the page to retry.")
     return
   }
+  // The model is waiting on its question: a message sent now is the reply, so Enter sends it now rather than queue
+  // it behind the question - where it waited until the question was dismissed and the model had gone on without it.
+  if (busy && sessionId && openQuestion() && !/^[/!]/.test(text)) return void steerNow()
   // Only once it is really going: a draft kept in the box because it could not be sent is not history yet.
   rememberSent(text)
   noteCommands(text)
@@ -3860,7 +3895,9 @@ async function readTurn(response, request, turnStarted, followed = false) {
         if (event.type === "usage") showUsage(event)
         if (event.type === "plan") { planItems = event.todos; renderActivity() }
         if (event.type === "permission") { body = null; permissionPrompt(event) }
-        if (event.type === "question") { body = null; questionPrompt(event) }
+        if (event.type === "question") { body = null; questionPrompt(event); void answerWithQueued() }
+        // Answered by a message sent to the model while it waited (steerMessage): the card says so and closes.
+        if (event.type === "question_resolved") questionAnsweredInChat(event.id)
         if (event.type === "permission_resolved") {
           const box = [...thread.querySelectorAll(".permission")].find((box) => box.dataset.permission === event.id)
           if (box) resolvePermission(box, event.allowed ? "Allowed by the new approval mode" : "Blocked by current policy")
@@ -4073,7 +4110,7 @@ async function steerMessage(message) {
   if (answer.ok && answer.id) {
     steering.set(answer.id, message)
     renderQueued()
-    note("Sent - the model reads it at its next step: " + shortLabel(text || pictureLabel(sending)))
+    note((answer.answered ? "Sent as your reply to the model's question: " : "Sent - the model reads it at its next step: ") + shortLabel(text || pictureLabel(sending)))
     // The answer ended while this was on its way: nothing will take it now.
     if (!busy) requeueSteering()
     if (!busy && deferredActions.length) void drainDeferred()

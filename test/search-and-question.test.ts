@@ -156,4 +156,22 @@ describe("the question tool", () => {
     stop.abort()
     expect(await fourth).toBeUndefined()
   })
+
+  test("a message sent while the model waits on its question answers it, for that conversation only", async () => {
+    const consent = new BrowserConsent()
+    const events: { type: string; id: string; how?: string }[] = []
+    const ask = consent.askerFor("s1", (event) => events.push(event as { type: string; id: string }))
+    const other = consent.askerFor("s2", () => {})
+    const q: Question = { question: "Which?", options: [{ label: "A" }], multiple: false }
+    const waiting = ask(q)
+    const elsewhere = other(q)
+    expect(consent.answerInChat("s1")).toBe(1)
+    expect(await waiting).toBe("chat")
+    expect(events.at(-1)).toMatchObject({ type: "question_resolved", id: events[0]!.id, how: "chat" })
+    expect(answerText(q, "chat")).toContain("their message follows")
+    // Nothing left to answer here; the other conversation's question still waits.
+    expect(consent.answerInChat("s1")).toBe(0)
+    consent.abandon("s2")
+    expect(await elsewhere).toBeUndefined()
+  })
 })

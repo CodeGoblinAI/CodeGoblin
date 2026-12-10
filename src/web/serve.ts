@@ -1534,7 +1534,9 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
       : { role: "user", content: text, at: Date.now() }
     const steerId = crypto.randomUUID()
     active.steer.push({ id: steerId, message })
-    return json({ ok: true, id: steerId })
+    // The model waiting on a question takes this as the reply, now: the question ends, and this is read next.
+    const answered = consent.answerInChat(id)
+    return json({ ok: true, id: steerId, ...(answered ? { answered } : {}) })
   }
 
   if (url.pathname === "/api/chat" && request.method === "POST") {
