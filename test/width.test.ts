@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { displayWidth, truncateToWidth, padToWidth, wrapToWidth } from "../src/tui/width"
+import { displayWidth, graphemesOf, truncateToWidth, padToWidth, wrapToWidth } from "../src/tui/width"
+import { cellsOf } from "../src/tui/screen-select"
+import { layoutComposer } from "../src/tui/composer"
 
 describe("display width", () => {
   test("ascii is one column per character", () => {
@@ -33,5 +35,37 @@ describe("display width", () => {
   test("transport emoji is two columns and wrapping at width 1 terminates on wide glyphs", () => {
     expect(displayWidth("🚀")).toBe(2)
     expect(wrapToWidth("漢🚀a", 1)).toEqual(["漢", "🚀", "a"])
+  })
+
+  // Shawn, 2026-12-12: GPT-6.3 Astra's table of 🟢 / 🟡 rows. The old range list counted them as one column, the
+  // terminal draws two, and every row beside the sidebar wrapped - the caret ended up on the rule above the prompt.
+  test("the newer emoji are two columns: coloured circles and squares, check and cross marks", () => {
+    for (const emoji of ["🟢", "🟡", "🟥", "✅", "❌", "⭐", "⏳", "🤖"]) expect(displayWidth(emoji)).toBe(2)
+  })
+
+  test("a symbol made an emoji by U+FE0F is two columns and stays one character", () => {
+    expect(displayWidth("⚠")).toBe(1)
+    expect(displayWidth("⚠️")).toBe(2)
+    expect(displayWidth("✔️ fine")).toBe(7)
+    expect(graphemesOf("a⚠️b")).toEqual(["a", "⚠️", "b"])
+    // Cut before it, not between the symbol and its selector.
+    expect(truncateToWidth("ab⚠️", 3)).toBe("ab")
+    expect(truncateToWidth("ab⚠️", 4)).toBe("ab⚠️")
+  })
+
+  test("joined emoji and flags are one two-column character", () => {
+    expect(displayWidth("👨‍👩‍👧")).toBe(2)
+    expect(displayWidth("🇺🇸")).toBe(2)
+    expect(graphemesOf("👨‍👩‍👧x")).toEqual(["👨‍👩‍👧", "x"])
+  })
+
+  test("box-drawing and arrows stay one column", () => {
+    expect(displayWidth("│─█░↑↓")).toBe(6)
+  })
+
+  test("a selection's cells and the prompt box's rows measure the same way", () => {
+    expect(cellsOf("⚠️🟢a")).toEqual(["⚠️", "", "🟢", "", "a"])
+    const rows = layoutComposer("🟢 ".repeat(10).trim(), 9)
+    for (const row of rows) expect(displayWidth(row.text)).toBeLessThanOrEqual(9)
   })
 })

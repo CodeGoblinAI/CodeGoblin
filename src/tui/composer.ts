@@ -1,4 +1,4 @@
-import { charWidth, displayWidth } from "./width"
+import { charWidth, displayWidth, graphemesOf } from "./width"
 
 /**
  * The prompt as a small editor.
@@ -216,7 +216,7 @@ function layoutParagraph(para: string, paraStart: number, limit: number): Compos
   for (const match of para.matchAll(/\s+|\S+/gu)) {
     const token = match[0]
     if (/^\s+$/u.test(token)) {
-      for (const ch of [...token]) {
+      for (const ch of graphemesOf(token)) {
         const w = charWidth(ch)
         if (rowText.length > 0 && rowWidth + w > limit) {
           // A space right at the margin breaks the line cleanly so the next line does not start indented.
@@ -263,7 +263,7 @@ function layoutParagraph(para: string, paraStart: number, limit: number): Compos
       rowText = ""
       rowWidth = 0
     }
-    for (const ch of [...token]) {
+    for (const ch of graphemesOf(token)) {
       const w = charWidth(ch)
       if (rowText.length > 0 && rowWidth + w > limit) {
         rows.push({ text: rowText, start: rowStart, end: rowEnd, soft: true })
@@ -319,7 +319,7 @@ export function offsetInComposerLine(row: ComposerLine, targetColumn: number): n
   if (targetColumn <= 0 || !row.text.length) return row.start
   let utf16 = 0
   let col = 0
-  for (const ch of [...row.text]) {
+  for (const ch of graphemesOf(row.text)) {
     const w = charWidth(ch)
     if (w > 0 && targetColumn < col + w) return row.start + utf16
     utf16 += ch.length

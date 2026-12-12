@@ -1,4 +1,4 @@
-import { charWidth } from "./width"
+import { charWidth, graphemesOf } from "./width"
 
 /**
  * Selecting text on the screen with the mouse.
@@ -20,7 +20,7 @@ const GUTTER = /^ *[|│┃▏] ?/
 /** A drawn line as its cells: the character in each column, with a wide character's second column empty. */
 export function cellsOf(line: string): string[] {
   const cells: string[] = []
-  const chars = [...line]
+  const chars = graphemesOf(line)
   for (let index = 0; index < chars.length; index++) {
     const char = chars[index]!
     if (char === ESCAPE) {

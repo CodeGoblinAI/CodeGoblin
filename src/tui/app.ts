@@ -10,6 +10,7 @@ import { ansi, theme, dim, invert, noInvert, applyTheme as paintTheme } from "./
 import { APPEARANCES, effectiveTheme, terminalLooksLight } from "../core/theme"
 import { LEADER_DEFAULTS, loadKeymap, type LeaderAction } from "./keybinds"
 import os from "node:os"
+import fs from "node:fs"
 import path from "node:path"
 import { Global } from "../platform/paths"
 import { homeLayout, pickTip, setHomeTip } from "./wordmark"
@@ -865,6 +866,11 @@ function refreshPalette() {
 const COMPOSER_MAX_LINES = 6
 /** How wide the side panel is, when a wide terminal shows one. */
 const RAIL_WIDTH = 34
+/**
+ * Tests only: the last frame exactly as written. On Windows a PTY hands back ConPTY's own redraw of the screen, not
+ * the app's codes, so checks on the frame itself (each line's width, where the caret goes) read it from here.
+ */
+const FRAME_LOG = process.env.CODEGOBLIN_FRAME_LOG
 /** The narrowest terminal that shows it; below this every column is the transcript. */
 const RAIL_MIN_COLS = 150
 /**
@@ -1524,11 +1530,12 @@ function draw() {
   // A finished selection is dropped once the text under it is no longer what was copied.
   if (screenSel && (dialog || (screenSel.done && textOf(painted, screenSel.span) !== screenSel.copied))) screenSel = undefined
 
-  out.write(
-    theme.ground + ansi.hideCursor + ansi.clear + painted.join(String.fromCharCode(10)) +
-      (screenSel && !isEmpty(screenSel.span) ? paint(painted, screenSel.span, SELECTED, ansi.reset) : "") +
-      (showCaret ? ansi.moveTo(caretAt!.row, caretAt!.col) + ansi.showCursor : ""),
-  )
+  const frame =
+    theme.ground + ansi.wrapOff + ansi.hideCursor + ansi.clear + painted.join(String.fromCharCode(10)) +
+    (screenSel && !isEmpty(screenSel.span) ? paint(painted, screenSel.span, SELECTED, ansi.reset) : "") +
+    (showCaret ? ansi.moveTo(caretAt!.row, caretAt!.col) + ansi.showCursor : "")
+  out.write(frame)
+  if (FRAME_LOG) try { fs.writeFileSync(FRAME_LOG, frame) } catch {}
 }
 
 /**
@@ -4026,7 +4033,7 @@ function shutdown() {
   stopVoice()
   turn?.abort()
   subagents.stopAll()
-  out.write("[0m" + ansi.pasteOff + "\x1b[?1002l\x1b[?1006l" + ansi.releaseMouse + ansi.showCursor + ansi.mainScreen)
+  out.write("[0m" + ansi.pasteOff + "\x1b[?1002l\x1b[?1006l" + ansi.releaseMouse + ansi.showCursor + ansi.wrapOn + ansi.mainScreen)
   // MCP servers started as child processes go with the app, but one that will
   // not close is not allowed to keep the terminal waiting. A turn stopped by quitting is saved first, with
   // what it had written so far: the app used to exit while that save was still under way.
@@ -4314,7 +4321,7 @@ function openEditor() {
   const file = pathMod.join(os.tmpdir(), "cg-prompt-" + process.pid + ".md")
   fsMod.writeFileSync(file, input)
   const editor = process.env.VISUAL || process.env.EDITOR || (process.platform === "win32" ? "notepad.exe" : "vi")
-  out.write(ansi.pasteOff + "\x1b[?1002l\x1b[?1006l" + ansi.releaseMouse + ansi.showCursor + ansi.mainScreen)
+  out.write(ansi.pasteOff + "\x1b[?1002l\x1b[?1006l" + ansi.releaseMouse + ansi.showCursor + ansi.wrapOn + ansi.mainScreen)
   process.stdin.setRawMode?.(false)
   // Through the shell on Windows (EDITOR is often "code --wait", a .cmd), the draft's path in quotes: given as
   // an argument it was joined on unquoted, and a temp folder under "C:\Users\John Smith" opened two wrong files.
@@ -5349,7 +5356,7 @@ function unexpected(kind: string, error: unknown, drawing = false) {
   ending = true
   try { stopAllJobs(); stopRecorder(); stopVoice(); turn?.abort(); subagents.stopAll() } catch {}
   try { process.stdin.setRawMode?.(false) } catch {}
-  try { out.write("\x1b[0m" + ansi.pasteOff + "\x1b[?1002l\x1b[?1006l" + ansi.releaseMouse + ansi.showCursor + ansi.mainScreen) } catch {}
+  try { out.write("\x1b[0m" + ansi.pasteOff + "\x1b[?1002l\x1b[?1006l" + ansi.releaseMouse + ansi.showCursor + ansi.wrapOn + ansi.mainScreen) } catch {}
   try { process.stderr.write(farewell(kind, error, file)) } catch {}
   process.exit(1)
 }

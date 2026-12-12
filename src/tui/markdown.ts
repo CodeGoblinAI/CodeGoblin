@@ -1,5 +1,5 @@
 import { theme, dim, bold, ansi } from "./ansi"
-import { charWidth, displayWidth, truncateToWidth, padToWidth, wrapToWidth } from "./width"
+import { charWidth, displayWidth, graphemesOf, truncateToWidth, padToWidth, wrapToWidth } from "./width"
 
 /**
  * Markdown for a terminal.
@@ -179,7 +179,7 @@ function hardWrap(text: string, width: number): string[] {
   const lines: string[] = []
   let line = ""
   let used = 0
-  for (const ch of [...text]) {
+  for (const ch of graphemesOf(text)) {
     const w = charWidth(ch)
     if (line && used + w > width) {
       lines.push(line)

@@ -15,6 +15,14 @@ export const ansi = {
   showCursor: `${ESC}?25h`,
   altScreen: `${ESC}?1049h`,
   mainScreen: `${ESC}?1049l`,
+  /**
+   * Auto-wrap off while the app draws, back on when it hands the terminal back. Every line of a frame is cut to the
+   * width first, but a character measured narrower than the terminal draws it made a line one column too long; with
+   * wrap on, that line took two rows, the whole frame scrolled up one and the caret and a selection sat a row too high.
+   * With it off, such a line loses its last column instead and nothing else moves.
+   */
+  wrapOff: `${ESC}?7l`,
+  wrapOn: `${ESC}?7h`,
   moveTo: (row: number, col: number) => `${ESC}${row};${col}H`,
   reset: `${ESC}0m`,
   /**

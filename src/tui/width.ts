@@ -7,67 +7,43 @@
  * the terminal and wrap, which shifts everything below it.
  */
 
-const WIDE_RANGES: [number, number][] = [
-  [0x1100, 0x115f], // Hangul Jamo
-  [0x2e80, 0x303e], // CJK radicals, Kangxi
-  [0x3041, 0x33ff], // Hiragana, Katakana, CJK compatibility
-  [0x3400, 0x4dbf], // CJK Extension A
-  [0x4e00, 0x9fff], // CJK Unified Ideographs
-  [0xa000, 0xa4cf], // Yi
-  [0xac00, 0xd7a3], // Hangul Syllables
-  [0xf900, 0xfaff], // CJK Compatibility Ideographs
-  [0xfe30, 0xfe6f], // CJK Compatibility Forms
-  [0xff00, 0xff60], // Fullwidth Forms
-  [0xffe0, 0xffe6],
-  [0x1f300, 0x1f64f], // emoji
-  [0x1f680, 0x1f6ff], // transport and map emoji
-  [0x1f900, 0x1f9ff],
-  [0x1fa70, 0x1faff], // extended emoji
-  [0x20000, 0x3fffd], // CJK Extension B+
-]
+// Measured by Bun's own string width, which follows the current Unicode tables. A list of ranges kept here by hand
+// missed the coloured circles and squares (🟢 🟡 🟥, Unicode 12), ✅ and ❌, and every symbol a U+FE0F selector turns
+// into an emoji (⚠️ ✔️): a model's table of 🟢/🟡 rows came out a column wider than measured, the row beside the
+// sidebar's right-aligned text wrapped, the frame scrolled up a line and the caret sat on the rule above the prompt.
 
-const ZERO_RANGES: [number, number][] = [
-  [0x0300, 0x036f], // combining diacritics
-  [0x200b, 0x200f], // zero-width spaces and marks
-  [0xfe00, 0xfe0f], // variation selectors
-]
+const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" })
+const PLAIN = /^[\x20-\x7e]*$/
 
-function inRanges(code: number, ranges: [number, number][]): boolean {
-  for (const [low, high] of ranges) if (code >= low && code <= high) return true
-  return false
+/**
+ * The characters of a string as the terminal draws them: an emoji with its selector, skin tone or joined family is
+ * one, as is a letter with its accents. Escape sequences come apart into single characters, as they did before.
+ */
+export function graphemesOf(text: string): string[] {
+  if (PLAIN.test(text)) return text.split("")
+  return Array.from(segmenter.segment(text), (part) => part.segment)
 }
 
+/** Columns one character takes: 2 for CJK and emoji, 0 for a lone combining mark or selector. */
 export function charWidth(char: string): number {
-  const code = char.codePointAt(0) ?? 0
-  if (code === 0) return 0
-  if (inRanges(code, ZERO_RANGES)) return 0
-  if (inRanges(code, WIDE_RANGES)) return 2
-  return 1
+  if (char.length === 1) {
+    const code = char.charCodeAt(0)
+    if (code === 0) return 0
+    if (code < 0x7f) return 1
+  }
+  return Bun.stringWidth(char)
 }
 
 /** Width of a string, ignoring any ANSI escape sequences inside it. */
 export function displayWidth(text: string): number {
-  let width = 0
-  let index = 0
-  const chars = [...text]
-
-  while (index < chars.length) {
-    if (chars[index]!.charCodeAt(0) === 27) {
-      while (index < chars.length && !/[a-zA-Z]/.test(chars[index]!)) index++
-      index++
-      continue
-    }
-    width += charWidth(chars[index]!)
-    index++
-  }
-  return width
+  return PLAIN.test(text) ? text.length : Bun.stringWidth(text)
 }
 
 /** Truncate to a display width, preserving escape sequences. */
 export function truncateToWidth(text: string, max: number): string {
   let width = 0
   let result = ""
-  const chars = [...text]
+  const chars = graphemesOf(text)
   let index = 0
 
   while (index < chars.length) {
@@ -116,7 +92,7 @@ export function wrapToWidth(text: string, max: number): string[] {
     while (displayWidth(rest) > max) {
       const piece = truncateToWidth(rest, max)
       if (!piece) {
-        const first = [...rest][0]!
+        const first = graphemesOf(rest)[0]!
         lines.push(first)
         rest = rest.slice(first.length)
         continue
@@ -137,7 +113,7 @@ export function wrapToWidth(text: string, max: number): string[] {
 export function truncateMiddle(text: string, max: number): string {
   if (displayWidth(text) <= max) return text
   if (max <= 1) return max === 1 ? "…" : ""
-  const chars = [...text]
+  const chars = graphemesOf(text)
   const tailRoom = Math.floor((max - 1) / 2)
   let tail = ""
   for (let index = chars.length - 1; index >= 0 && displayWidth(chars[index]! + tail) <= tailRoom; index--) tail = chars[index]! + tail
@@ -151,7 +127,7 @@ export function truncateMiddle(text: string, max: number): string {
 export function sliceFromWidth(text: string, startCol: number): string {
   if (startCol <= 0) return text
   let col = 0
-  const chars = [...text]
+  const chars = graphemesOf(text)
   let index = 0
   let lead = ""
   while (index < chars.length) {

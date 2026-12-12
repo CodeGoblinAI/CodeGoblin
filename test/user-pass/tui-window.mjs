@@ -18,6 +18,8 @@ const model = await fakeModel(async (sent) => {
   if (/slow/i.test(text)) await delay(9000)
   // "testing" replies the way DeepSeek V4.1 Flash on Experiential Labs did: reasoning, answer, a sliver of reasoning, more answer.
   if (/testing/i.test(text)) return { stream: [{ reasoning: "The user is just testing." }, { text: "All" }, { reasoning: " " }, { text: " good on my end - tools, shell, and files are ready when you need them." }] }
+  // "emoji" answers with a table of coloured circles and emoji symbols, two columns each, as GPT-6.3 Astra did.
+  if (/emoji/i.test(text)) return { text: "Only two of six inherit the model.\n\n| Subagent | Configured | Effective |\n|---|---|---|\n| general | inherit | 🟢 Astra Free |\n| explore | inherit | 🟢 Astra Free |\n| search-worker | haiku | 🟡 Claude Haiku |\n| browser-scout | haiku | 🟡 Claude Haiku |\n| google-video-worker | haiku | ✅ checked |\n| phone-worker | haiku | ⚠️ careful |\n\n" + "🟢 ok 🟡 ok ✅ ok ❌ no ⚠️ careful ✔️ fine 🟥 stop ".repeat(6) + "end." }
   if (/question/i.test(text)) return { tool: "question", args: { question: "Which runtime should the script target?", options: [{ label: "Bun (Recommended)", description: "what the repo uses" }, { label: "Node" }, { label: "Deno" }] } }
   // "plan" keeps a four-step plan, to look at it above the prompt box.
   if (/\bplan\b/i.test(text)) return { tool: "todo_write", args: { todos: [{ content: "Survey the machine", status: "completed" }, { content: "Install the emulator", status: "in_progress" }, { content: "Push the server", status: "pending" }, { content: "Run the list", status: "pending" }] } }
