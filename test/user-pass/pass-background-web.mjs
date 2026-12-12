@@ -37,8 +37,20 @@ try {
   await w.page.waitForFunction(() => /Noted: the build finished/.test(document.querySelector(".thread")?.textContent ?? ""), null, { timeout: 30000 }).catch(() => {})
   check("when the job ends by itself the model is told, without anyone asking", /Noted: the build finished/.test(await thread()), (await thread()).slice(-300))
   check("what it was told names the job and how it ended", seen.some((each) => each.role === "user" && /background job1/.test(each.content) && /finished, exit code 0/.test(each.content)), JSON.stringify(seen.filter((each) => each.role === "user").at(-1)))
+  // Shawn, 2026-12-12: the message about the job was drawn as his own ("you"), as if the app prompted for him.
+  const notice = async () => ({
+    said: await w.page.$$eval(".turn.user", (rows) => rows.map((row) => row.textContent ?? "").filter((text) => /background job1|has ended/.test(text)).length),
+    shown: /a background job ended - the model was told[\s\S]*job1 finished, exit code 0/.test(await thread()),
+  })
+  const live = await notice()
+  check("the message about the job is a notice from the app, not a 'you' message", live.said === 0 && live.shown, JSON.stringify(live))
   await w.page.waitForTimeout(800)
   check("the chip is gone again", !(await chip.isVisible()))
+  await w.page.reload(); await w.page.waitForTimeout(1200)
+  await w.page.locator("#session-list .row.session").first().locator(".label").click()
+  await w.page.waitForFunction(() => /Noted: the build finished/.test(document.querySelector(".thread")?.textContent ?? ""), null, { timeout: 15000 }).catch(() => {})
+  const reloaded = await notice()
+  check("after a reload it is still a notice, not a 'you' message", reloaded.said === 0 && reloaded.shown, JSON.stringify(reloaded))
   check("no console errors", w.errors.length === 0, w.errors.join(" | "))
 } catch (error) { check("pass", false, error.message) } finally { await w.close() }
 model.close()

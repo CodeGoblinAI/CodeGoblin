@@ -153,7 +153,7 @@ import { listSkills, skillIndex } from "../core/skills"
 import { setAgents, setInvocations, setModelLists, setRecentCommands, isListedCommand } from "./palette"
 import { loadRecentCommands, noteCommandUse } from "../core/command-rank"
 import { agentMention } from "../core/subagents"
-import { ago, endedUntold, foregroundCommands, jobTail, listJobs, onJobEnded, runningJobs, sendToBackground, stopAllJobs, stopJob } from "../core/jobs"
+import { ago, endedUntold, foregroundCommands, jobTail, listJobs, onJobEnded, runningJobs, sendToBackground, stopAllJobs, stopJob, wakeDisplay, wakeMessage } from "../core/jobs"
 import { redactSecrets, stripColour } from "../core/tools"
 import { frameSafe, visibleControls } from "../core/terminal-safe"
 import { storedSecrets } from "../core/auth"
@@ -547,7 +547,8 @@ let spinnerTimer: ReturnType<typeof setInterval> | undefined
 function fromMessages(list: Message[]): Entry[] {
   const out: Entry[] = []
   for (const message of list) {
-    if (message.role === "user" && message.typed) out.push({ kind: "tool", state: "done", text: (message.display ?? message.content).replace(/^! /, "$ ") })
+    if (message.role === "user" && message.automatic) out.push({ kind: "tool", state: "done", text: message.display ?? wakeDisplay(message.content) })
+    else if (message.role === "user" && message.typed) out.push({ kind: "tool", state: "done", text: (message.display ?? message.content).replace(/^! /, "$ ") })
     else if (message.role === "user" && message.media) {
       out.push({ kind: "user", text: message.display ?? message.content, at: message.at })
       out.push({ kind: "tool", state: "done", text: describeMedia({ ok: true, message: "", output: message.media.output, model: message.media.model }) })
@@ -3041,6 +3042,8 @@ async function send() {
   cancelIdleCompact()
   // A message from the person starts the count of automatic follow-ups again.
   if (!waking) wakes = 0
+  // Sent by the app for a background job that ended, not typed by the person: kept and drawn as a notice.
+  const automatic = waking
   waking = false
   // The person's own answer to the model's question, not a new prompt.
   if (asking?.typing) {
@@ -3705,7 +3708,7 @@ async function send() {
   clearSent()
   palette = undefined
   scroll = 0
-  history.push(text)
+  if (!automatic) history.push(text)
   historyIndex = -1
   session.provider = selection.provider.id
   session.model = selection.model.id
@@ -3726,11 +3729,13 @@ async function send() {
   for (const token of [...text.matchAll(INLINE_TOKEN)].map((match) => match[0])) pendingImages.delete(token)
   const images = [...mentioned.images, ...placed]
   messages.push(
-    mentioned.files.length || whole !== text || images.length
+    automatic
+      ? { role: "user", content: text, display: wakeDisplay(text), automatic: true, at: Date.now() }
+      : mentioned.files.length || whole !== text || images.length
       ? { role: "user", content: mentioned.content, display: text, images, at: Date.now() }
       : { role: "user", content: text, at: Date.now() },
   )
-  transcript.push({ kind: "user", text, at: Date.now() })
+  transcript.push(automatic ? { kind: "tool", state: "done", text: wakeDisplay(text) } : { kind: "user", text, at: Date.now() })
   if (mentioned.files.length) transcript.push({ kind: "tool", text: "attached " + mentioned.files.join(", ") })
   // Attaching a picture to a model that cannot see one is a mistake worth
   // catching here, where the model is named, rather than leaving it to be
@@ -4516,7 +4521,7 @@ function wakeForEndedJobs() {
   if (!note) return
   wakes++
   waking = true
-  queued = note + String.fromCharCode(10) + String.fromCharCode(10) + "The background job above has ended. Carry on with what you were doing, or say what this means if nothing is left to do."
+  queued = wakeMessage(note)
   status = "a background job ended - telling the model"
   void sendQueued()
 }

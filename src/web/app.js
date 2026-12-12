@@ -1829,7 +1829,8 @@ function drawSavedMessages(data) {
   if (data.hiddenMessages || data.archived) note(earlierNotice(data.hiddenMessages, data.archived))
   if (data.idleNote) note(data.idleNote)
   for (const m of data.session.messages) {
-    if (m.role === "user" && m.typed) typedRow(m.display || m.content, true)
+    if (m.role === "user" && m.automatic) note(m.display || "a background job ended - the model was told, so it can carry on")
+    else if (m.role === "user" && m.typed) typedRow(m.display || m.content, true)
     else if (m.role === "user" && m.media) {
       turn("user", m.display || m.content, undefined, m.at)
       showMedia(m.media.kind, { ok: true, output: m.media.output, model: m.media.model })
@@ -3520,7 +3521,10 @@ function recoverChatDraft(text, images, reply) {
 async function submit() {
   // A message from the person starts the count of automatic follow-ups again.
   if (!jobWaking) jobWakes = 0
+  // Sent by the page for a background job that ended, not typed by the person: kept and drawn as a notice.
+  const automatic = jobWaking ? jobWakeShown || "a background job ended - the model was told, so it can carry on" : ""
   jobWaking = false
+  jobWakeShown = ""
   const text = input.value.trim().replace(/^\/[^\s]+/, (name) => paletteData.aliases?.[name] || name)
   if (!text && !attachments.length) return
   if (sessionNavigation.pending() && !/^\/(?:clear|new|resume|sessions|continue)(?:\s|$)/.test(text)) {
@@ -3535,7 +3539,7 @@ async function submit() {
   // it behind the question - where it waited until the question was dismissed and the model had gone on without it.
   if (busy && sessionId && openQuestion() && !/^[/!]/.test(text)) return void steerNow()
   // Only once it is really going: a draft kept in the box because it could not be sent is not history yet.
-  rememberSent(text)
+  if (!automatic) rememberSent(text)
   noteCommands(text)
   if (busy) {
     input.value = ""
@@ -3633,7 +3637,7 @@ async function submit() {
   pastes = []
   attachments = []
   renderAttached()
-  const userRow = turn("user", text, sending)
+  const userRow = automatic ? note(automatic) : turn("user", text, sending)
 
   const request = new AbortController()
   controller = request
@@ -3646,7 +3650,7 @@ async function submit() {
     response = await fetch("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text, sessionId, provider: currentModel, agent: currentAgent, images: sending.filter((each) => each.dataUrl), files: sending.filter((each) => each.text !== undefined), mode: currentMode, planning, boost: boost || boostOnce, pastes: sendingPastes }),
+      body: JSON.stringify({ text, sessionId, provider: currentModel, agent: currentAgent, images: sending.filter((each) => each.dataUrl), files: sending.filter((each) => each.text !== undefined), mode: currentMode, planning, boost: boost || boostOnce, pastes: sendingPastes, ...(automatic ? { automatic: true } : {}) }),
       signal: request.signal,
     })
   } catch {
@@ -3664,6 +3668,8 @@ async function submit() {
     // An answer this page had lost track of is still running in this conversation (its live view broke, or it was
     // started elsewhere). The message waits for it, as one typed during it does, and the page follows it - with Stop -
     // rather than say "still running" to every message after.
+    // A job's notice is not the person's message to queue: the answer that is running hears of the job at its next step.
+    if (response.status === 409 && automatic) { userRow?.remove(); controller = null; setBusy(false); return }
     if (response.status === 409 && err.running && sessionId && !request.signal.aborted && !stopRequested) {
       userRow?.closest(".turn")?.remove()
       controller = null
@@ -6171,6 +6177,8 @@ async function refreshJobs() {
 let jobsRunningBefore = 0
 let jobWakes = 0
 let jobWaking = false
+/** The notice drawn for that message in place of a "you" turn. */
+let jobWakeShown = ""
 async function wakeForEndedJobs() {
   if (busy || input.value.trim() || document.querySelector("dialog[open]")) return
   if (jobWakes >= 4) { note("A background job ended. Say something to carry on (four in a row were followed up automatically)."); return }
@@ -6178,7 +6186,8 @@ async function wakeForEndedJobs() {
   if (!result?.note || busy || input.value.trim()) return
   jobWakes++
   jobWaking = true
-  await sendText(result.note + "\n\nThe background job above has ended. Carry on with what you were doing, or say what this means if nothing is left to do.")
+  jobWakeShown = result.display || ""
+  await sendText(result.text || result.note)
 }
 
 function jobAge(ms) {

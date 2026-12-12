@@ -98,6 +98,11 @@ export type Message = {
   extraFrom?: string
   /** A command the person ran with `!`; shown as its output, not as something they said. Metadata only. */
   typed?: boolean
+  /**
+   * Sent by the app, not typed by the person: a background job ended while nothing was going on, and the model is
+   * told so it can carry on. Drawn as a notice, never as a "you" message. Metadata only.
+   */
+  automatic?: boolean
   /** When it was written, for /timestamps. Metadata only - never sent. */
   at?: number
   /** Something the person generated (a picture, a sound, a 3D model, a video): drawn as that file. Metadata only. */

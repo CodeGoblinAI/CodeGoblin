@@ -43,6 +43,12 @@ export function toMarkdown(session: Session, when: number, archived: Message[] =
     // The system prompt is the app talking to itself, not part of the record.
     if (message.role === "system") continue
 
+    // A background job's notice, sent by the app: not something the person said.
+    if (message.role === "user" && message.automatic) {
+      lines.push("", ...(message.display ?? message.content).trim().split(NEWLINE).map((line) => "> " + line))
+      continue
+    }
+
     if (message.role === "user") {
       // The text as typed, so @mentions read as mentions rather than as the
       // files they pulled in.

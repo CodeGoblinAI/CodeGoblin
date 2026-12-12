@@ -580,6 +580,24 @@ export function endedUntold(root: string, onlyByItself = false): string {
   return ended.map((job) => `(background ${job.id} - ${job.command} - ${state(job)}. job_output with id "${job.id}" shows its last output.)`).join(NEWLINE)
 }
 
+/** What an idle conversation is sent when a job ends by itself: the note, and what to do about it. */
+export function wakeMessage(note: string): string {
+  return note + NEWLINE + NEWLINE + "The background job above has ended. Carry on with what you were doing, or say what this means if nothing is left to do."
+}
+
+/**
+ * That message as the person sees it: a notice from the app, not a "you" message - Shawn read the old one as the app
+ * prompting on his behalf. One line a job, its state before its (often long) command.
+ */
+export function wakeDisplay(content: string): string {
+  const jobs = content.split(NEWLINE)
+    .map((line) => /^\(background (\S+) - (.*) - (.*?)\. job_output with id "[^"]*" shows its last output\.\)$/.exec(line))
+    .filter((found): found is RegExpExecArray => !!found)
+    .map(([, id, command, how]) => id + " " + how + ": " + command)
+  if (!jobs.length) return "a background job ended - the model was told, so it can carry on"
+  return (jobs.length === 1 ? "a background job ended" : jobs.length + " background jobs ended") + " - the model was told, so it can carry on" + NEWLINE + jobs.join(NEWLINE)
+}
+
 /** Tests only: forget everything, ending what runs. */
 export function resetJobs() {
   stopAllJobs()

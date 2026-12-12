@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { endedUntold, jobTail, listJobs, readJob, resetJobs, runningJobs, startJob, stopAllJobs, stopJob, MAX_RUNNING } from "../src/core/jobs"
+import { endedUntold, jobTail, listJobs, readJob, resetJobs, runningJobs, startJob, stopAllJobs, stopJob, wakeDisplay, wakeMessage, MAX_RUNNING } from "../src/core/jobs"
 import { runTool, shellWait, SHELL_WAIT_MAX_MS, SHELL_WAIT_MS, TOOL_SCHEMA } from "../src/core/tools"
 import { Permissions } from "../src/core/permission"
 import { runAgent } from "../src/core/agent"
@@ -428,4 +428,22 @@ describe("sending a waited-for command to the background, and hearing when a job
     expect(ended).toEqual([])
     off()
   }, 20_000)
+})
+
+describe("the message an idle conversation is sent when a job ends", () => {
+  const note = "(background job1 - ffplay -loop 0 \"Reading.mp4\" - finished, exit code 0 after 31s. job_output with id \"job1\" shows its last output.)"
+  test("the model is told what ended and asked to carry on", () => {
+    expect(wakeMessage(note)).toBe(note + "\n\nThe background job above has ended. Carry on with what you were doing, or say what this means if nothing is left to do.")
+  })
+  // Shawn, 2026-12-12: drawn as a "you" message it read as the app prompting on his behalf.
+  test("the person sees a notice from the app: what ended, how, and that the model was told", () => {
+    expect(wakeDisplay(wakeMessage(note))).toBe("a background job ended - the model was told, so it can carry on\njob1 finished, exit code 0 after 31s: ffplay -loop 0 \"Reading.mp4\"")
+    const two = note + "\n" + note.replace(/job1/g, "job2").replace("finished, exit code 0", "ended with exit code 1")
+    expect(wakeDisplay(wakeMessage(two)).split("\n")).toEqual([
+      "2 background jobs ended - the model was told, so it can carry on",
+      "job1 finished, exit code 0 after 31s: ffplay -loop 0 \"Reading.mp4\"",
+      "job2 ended with exit code 1 after 31s: ffplay -loop 0 \"Reading.mp4\"",
+    ])
+    expect(wakeDisplay("something else")).toBe("a background job ended - the model was told, so it can carry on")
+  })
 })

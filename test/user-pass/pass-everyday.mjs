@@ -90,6 +90,8 @@ try {
   }
   check("when the job ends by itself the model is told, without anyone asking", await waitFor(t, /Noted: the build finished/, 20000), screenOf(t).split("\n").slice(-12).join("\n"))
   check("what it was told names the job and how it ended", seen.some((each) => each.role === "user" && /background job1/.test(each.content) && /finished, exit code 0/.test(each.content)), JSON.stringify(seen.filter((each) => each.role === "user").at(-1)))
+  // Shawn, 2026-12-12: the message about the job was drawn as his own ("you"), as if the app prompted for him.
+  check("the message about the job is a notice from the app, not a 'you' message", /a background job ended - the model was told/.test(screenOf(t)) && !/The background job above has ended/.test(screenOf(t)), screenOf(t).split("\n").filter((l) => /job1|background/i.test(l)).join(" | "))
   check("the jobs button is gone again", !/\[Jobs: /.test(screenOf(t)))
 
   // --- 5. the wheel ---

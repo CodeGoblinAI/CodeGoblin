@@ -1097,7 +1097,8 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
   // Jobs that ended by themselves and that the model has not been told about, as a note for it. Asking marks
   // them told, so the page asks only when it is about to pass the note on.
   if (url.pathname === "/api/jobs/ended" && request.method === "POST") {
-    return json({ note: jobs.endedUntold(root, true) })
+    const note = jobs.endedUntold(root, true)
+    return json(note ? { note, text: jobs.wakeMessage(note), display: jobs.wakeDisplay(jobs.wakeMessage(note)) } : { note })
   }
   if (url.pathname === "/api/jobs/stop" && request.method === "POST") {
     const body = (await request.json().catch(() => ({}))) as { id?: unknown; all?: unknown }
@@ -1567,6 +1568,8 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
       pastes?: unknown
       /** Text files attached in the page: sent to the model as their contents. */
       files?: { name?: unknown; text?: unknown }[]
+      /** Sent by the page for a background job that ended, not typed: kept and drawn as a notice. */
+      automatic?: boolean
     }
     const text = (body.text ?? "").trim()
     if (!text && !body.images?.length && !body.files?.length) return json({ error: "empty prompt" }, 400)
@@ -1643,7 +1646,9 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     mentioned.content += filesText
 
     session.messages.push(
-      mentioned.files.length || images.length || invoked || delegated || filesText || whole !== text
+      body.automatic === true
+        ? { role: "user", content: text, display: jobs.wakeDisplay(text), automatic: true, at: Date.now() }
+        : mentioned.files.length || images.length || invoked || delegated || filesText || whole !== text
         ? { role: "user", content: mentioned.content, display: text, images, at: Date.now() }
         : { role: "user", content: text, at: Date.now() },
     )
