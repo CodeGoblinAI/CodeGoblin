@@ -2065,6 +2065,8 @@ function railLines(height: number): string[] {
   const servers = mcp.statuses()
   const rows: [string, string][] = [
     ["session", session.title],
+    // The id is what /resume, the session files and a bug report name; the title is not unique.
+    ["id", session.id],
     ["model", selection.provider.label + " " + selection.model.label],
     ["context", context.limit > 0 ? bar + " " + context.percent + "%" : formatContext(context)],
     ["tokens", formatInput(spend) + " in / " + spend.output.toLocaleString() + " out"],
@@ -3463,6 +3465,7 @@ async function send() {
       const rows: [string, string][] = [
         ["model", selection.provider.label + " " + selection.model.label],
         ["session", session.title + "  (" + messages.length + " messages)"],
+        ["id", session.id + "  (/resume " + session.id + " opens it again)"],
         ["context", formatContext(context)],
         [
           "spent",

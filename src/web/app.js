@@ -1625,6 +1625,8 @@ async function refreshSessions() {
   const titleEl = document.getElementById("session-title")
   const title = data.sessions.find((s) => s.id === sessionId)?.title ?? ""
   if (titleEl.textContent !== title) { titleEl.textContent = title; if (title) fadeIn(titleEl, 3, 220) }
+  // Hovering the name shows the id (/status lists it too): what /resume and a bug report name.
+  titleEl.title = title && sessionId ? title + "\nid " + sessionId : ""
   const fresh = new Set(listedSessions ? data.sessions.map((s) => s.id).filter((id) => !listedSessions.has(id)) : [])
   listedSessions = new Set(data.sessions.map((s) => s.id))
 
