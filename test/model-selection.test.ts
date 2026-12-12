@@ -22,6 +22,23 @@ test("explicit CLI model startup waits for the real catalog client instead of fa
   }
 })
 
+test("an Experiential Labs model asked for on a new profile waits for the live list instead of 'no such model'", async () => {
+  const before = PROVIDERS.explabs!.models
+  PROVIDERS.explabs!.models = []
+  let asked = 0
+  const liveList = async () => { asked++; PROVIDERS.explabs!.models = [{ id: "gpt-6.3-astra:free", label: "GPT-6.3 Astra (free)", contextWindow: 1_050_000 }] }
+  try {
+    expect((await resolveStartupModel("explabs/gpt-6.3-astra:free", undefined, liveList))?.model.id).toBe("gpt-6.3-astra:free")
+    expect(asked).toBe(1)
+    // Already listed: the list is not read again. Not on the list: still unknown, never another model.
+    expect((await resolveStartupModel("explabs/gpt-6.3-astra:free", undefined, liveList))?.model.id).toBe("gpt-6.3-astra:free")
+    expect(asked).toBe(1)
+    expect(await resolveStartupModel("explabs/no-such-model", undefined, async () => { throw new Error("offline") })).toBeUndefined()
+  } finally {
+    PROVIDERS.explabs!.models = before
+  }
+})
+
 test("with no model asked for, the app opens on the one used last", async () => {
   const zai = PROVIDERS.zai!.models[0]!.id
   // The newest that still exists wins; one that is gone is passed over; nothing remembered is the default.

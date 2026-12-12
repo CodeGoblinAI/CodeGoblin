@@ -1,11 +1,18 @@
 import { cliAuthStatus } from "./cli-status"
-import { PROVIDERS, resolveSelection, type Selection } from "./providers"
+import { PROVIDERS, refreshExperientialModels, resolveSelection, type Selection } from "./providers"
 
-/** An explicit startup choice may need the official CLI catalog first. */
-export async function resolveStartupModel(input?: string, refresh = cliAuthStatus) {
+/**
+ * An explicit startup choice may need the official CLI catalog first, or Experiential Labs' live list: on a
+ * new profile nothing of it is cached yet, and `run --model explabs/gpt-6.3-astra:free` said "no such model".
+ */
+export async function resolveStartupModel(input?: string, refresh = cliAuthStatus, liveList: () => Promise<unknown> = refreshExperientialModels) {
   const selected = resolveSelection(input)
   if (selected) return selected
   const provider = PROVIDERS[input?.split("/")[0] ?? ""]
+  if (provider?.id === "explabs") {
+    await liveList().catch(() => {})
+    return resolveSelection(input)
+  }
   if (!provider?.cli) return undefined
   await refresh(provider.id)
   return resolveSelection(input)
