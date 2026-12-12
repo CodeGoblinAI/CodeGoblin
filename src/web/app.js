@@ -214,7 +214,7 @@ const MODE_CHOICES = [
 let currentMode = "ask"
 let modeIndex = 0
 let planning = false
-/** /boost: subagents are offered only when asked for - for the session, or once for one request. */
+/** /boost: asks the model for subagents - on every message, or once for one request. The tool is always offered. */
 let boost = false
 let boostOnce = false
 
@@ -3174,7 +3174,7 @@ async function runCommand(text) {
   if (name === "/boost") {
     if (!argument) {
       setBoost(!boost)
-      note(boost ? "boost on - the model can hand work to subagents" : "boost off")
+      note(boost ? "boost on - each message asks the model to hand work to subagents" : "boost off")
       return true
     }
     boostOnce = true

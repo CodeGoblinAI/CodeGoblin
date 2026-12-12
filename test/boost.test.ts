@@ -4,11 +4,11 @@ import path from "node:path"
 import { runAgent, type AgentEvent } from "../src/core/agent"
 import { runCommand } from "../src/core/commands"
 import type { Provider } from "../src/core/providers"
+import { BOOST_NOTE, SubagentManager } from "../src/core/subagents"
 
 /**
- * Subagents are opt-in, the way Antigravity's /boost is: they cost a second
- * conversation's tokens and most tasks do not need them, so the model is not
- * offered them unless the user asks.
+ * Subagents work as in Claude Code (Shawn, 2026-12-12): the task tool is always offered, and the model uses it
+ * when the person asks - in words, by naming an agent, or with /boost, which asks without the words.
  */
 describe("/boost", () => {
   test("with a request, boosts that request", () => {
@@ -20,17 +20,28 @@ describe("/boost", () => {
   })
 })
 
-describe("neither surface offers subagents unless boosted", () => {
+describe("both surfaces always offer subagents, and /boost asks for them", () => {
   const root = path.join(import.meta.dir, "..", "src")
 
-  test("the terminal passes them only with boost, or while some are still out", () => {
+  test("the terminal passes them unless an agent profile limits the tools, and adds the ask under /boost", () => {
     const text = fs.readFileSync(path.join(root, "tui", "app.ts"), "utf8")
-    expect(text).toContain("subagents: !profile?.tools && (boost || boostOnce || subagents.running().length) ? subagents : undefined")
+    expect(text).toContain("subagents: !profile?.tools || subagents.running().length ? subagents : undefined")
+    expect(text).toContain("unfoldPastes(text) + (boost || boostOnce ? BOOST_NOTE : \"\")")
   })
 
-  test("the web server passes them only when the page asked for boost", () => {
+  test("the web server does the same, the ask when the page sends boost", () => {
     const text = fs.readFileSync(path.join(root, "web", "serve.ts"), "utf8")
-    expect(text).toContain("subagents: !profile?.tools && (body.boost === true || subagents.running().length) ? subagents : undefined")
+    expect(text).toContain("subagents: !profile?.tools || subagents.running().length ? subagents : undefined")
+    expect(text).toContain("boosted ? whole + BOOST_NOTE : whole")
+  })
+
+  test("the ask names the task tool, and the tool says to wait for an ask", () => {
+    expect(BOOST_NOTE).toContain("/boost")
+    expect(BOOST_NOTE).toContain("task tool")
+    const manager = new SubagentManager(() => ({ provider: { id: "t", label: "T", baseUrl: "https://example.invalid", models: [] }, modelId: "m", apiKey: "k", root: process.cwd(), where: "terminal" }))
+    const description = manager.schema()[0]!.function.description
+    expect(description).toContain("when the person")
+    expect(description).toContain("otherwise do the work yourself")
   })
 })
 
@@ -71,7 +82,7 @@ describe("a subagent tool called when subagents are off", () => {
       events.push(event)
     }
     const ended = events.find((event) => event.type === "tool_end") as { result: string }
-    expect(ended.result).toContain("/boost")
+    expect(ended.result).toContain("agent profile")
     expect(ended.result).toContain("were real")
     expect(ended.result).not.toContain("unknown tool")
   })

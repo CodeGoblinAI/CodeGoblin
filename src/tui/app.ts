@@ -147,7 +147,7 @@ import { marker, counts, currentStep, planDone, type Todo } from "../core/todo"
 import { Permissions, decisionsFor, MODES, nextMode, askedFor, toolLabel, refusalLabel, decisionHints, type Decision, type PermissionMode } from "../core/permission"
 import { McpManager, withoutServers } from "../core/mcp"
 import { browserStatus, switchBrowser } from "../core/browser"
-import { SubagentManager, listAgents, selectedAgent, agentSelection, type SubagentEvent } from "../core/subagents"
+import { BOOST_NOTE, SubagentManager, listAgents, selectedAgent, agentSelection, type SubagentEvent } from "../core/subagents"
 import { customCommands, invocationItems, resolveInvocation } from "../core/invocations"
 import { listSkills, skillIndex } from "../core/skills"
 import { setAgents, setInvocations, setModelLists, setRecentCommands, isListedCommand } from "./palette"
@@ -320,9 +320,8 @@ const mcp = McpManager.fromConfig()
 void mcp.start()
 
 /**
- * /boost. Subagents cost a second conversation's tokens and most tasks do not
- * need them, so the model is not offered them at all unless asked: bare /boost
- * switches them on for the session, /boost <request> for that one request.
+ * /boost. The task tool is always there, as Claude Code's Agent tool is, and the model uses it when asked. /boost
+ * is the ask without the words: /boost <request> for that request, bare /boost for every message until turned off.
  */
 let boost = false
 let boostOnce = false
@@ -3324,7 +3323,7 @@ async function send() {
     if (result.kind === "boost") {
       if (!result.text) {
         boost = !boost
-        status = boost ? "boost on - the model can hand work to subagents" : "boost off"
+        status = boost ? "boost on - each message asks the model to hand work to subagents" : "boost off"
         render()
         return
       }
@@ -3721,7 +3720,7 @@ async function send() {
   // "@explore <task>" hands the task to that agent, with subagents on for this message.
   const delegated = invoked ? undefined : agentMention(unfoldPastes(text), process.cwd())
   if (delegated) boostOnce = true
-  const whole = invoked ? invoked.content : delegated ? delegated.content : unfoldPastes(text)
+  const whole = invoked ? invoked.content : delegated ? delegated.content : unfoldPastes(text) + (boost || boostOnce ? BOOST_NOTE : "")
   const mentioned = await expandMentions(whole, process.cwd())
   const seeing = acceptsImages(selection)
   // The pictures whose "[Image #N]" is still in what was sent; a deleted token left its picture out.
@@ -3820,8 +3819,8 @@ async function send() {
       archive: sessions.appendArchive.bind(null, session.id),
       extraTools: withoutServers(mcp, session.mcpOff ?? []),
       askUser,
-      // Offered only with /boost - or while subagents started under it are still out.
-      subagents: !profile?.tools && (boost || boostOnce || subagents.running().length) ? subagents : undefined,
+      // Always offered, unless an agent profile limits the tools - or while subagents started before are still out.
+      subagents: !profile?.tools || subagents.running().length ? subagents : undefined,
       tools: profile?.tools,
       // The profile's model override already changed `selection`, so this is
       // the target model's own saved effort, never the parent model's.

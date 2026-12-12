@@ -114,11 +114,12 @@ function agentFiles(dir: string): string[] {
 
 /** Every agent a task can name: files first, so a project or the user can replace a built-in on purpose. */
 export function listAgents(cwd: string = process.cwd()): AgentProfile[] {
-  const home = Global.Path.home
+  // Not ~/.claude/agents: a person's own Claude Code agents are written for Claude Code - its models and its tools
+  // (Shawn's drive his Chrome and iPhone through Claude Code's MCP servers, on Claude Haiku). In CodeGoblin they
+  // listed four workers that would have run on his Claude subscription. A project's .claude/agents still counts.
   const global = [
     path.join(Global.Path.config, "agent"),
     path.join(Global.Path.config, "agents"),
-    path.join(home, ".claude", "agents"),
   ]
   const same = new Set(global.map((dir) => path.resolve(dir).toLowerCase()))
   const project = [path.join(cwd, ".codegoblin", "agent"), path.join(cwd, ".codegoblin", "agents"), path.join(cwd, ".claude", "agents")].filter(
@@ -145,7 +146,11 @@ export function listAgents(cwd: string = process.cwd()): AgentProfile[] {
         const description = typeof data.description === "string" ? data.description.trim() : ""
         if (!description) continue
         const tools = toolsFrom(data.tools)
-        found.set(name, { name, description, ...(tools ? { tools } : {}), ...(typeof data.model === "string" && data.model.trim() ? { model: data.model.trim() } : {}), prompt: body.trim(), source, location: file })
+        // A Claude Code agent's model ("haiku", "sonnet") names a Claude model in Claude Code; here it runs on the
+        // conversation's model, as the built-in ones do. CodeGoblin's own agent files may name any model.
+        const claudeCode = path.basename(path.dirname(dir)).toLowerCase() === ".claude"
+        const model = !claudeCode && typeof data.model === "string" && data.model.trim() ? data.model.trim() : undefined
+        found.set(name, { name, description, ...(tools ? { tools } : {}), ...(model ? { model } : {}), prompt: body.trim(), source, location: file })
       }
     }
   }
@@ -178,6 +183,12 @@ export function selectedAgent(name: string | undefined, root: string): AgentProf
   if (!agent) throw new Error("Saved agent unavailable: " + name + "; choose /agents default or another profile")
   return agent
 }
+
+/**
+ * Added to what the person typed when they ask for subagents with /boost: the tool is always there, and this is
+ * the ask. Not shown to them - their message is shown as typed.
+ */
+export const BOOST_NOTE = String.fromCharCode(10, 10) + "(Asked with /boost: hand independent parts of this to subagents with the task tool, and do the rest yourself.)"
 
 /** An explicit override never silently falls back or reuses another provider's key. */
 export async function agentSelection(agent: AgentProfile | undefined, inherited: Selection): Promise<Selection> {
@@ -256,11 +267,12 @@ export class SubagentManager implements Subagents {
         function: {
           name: "task",
           description: [
-            // Only offered when the user asks for subagents with /boost, so the
-            // description does not need to argue against using them.
-            "Start a subagent on a task in the background, and keep working while it runs. Give it everything",
-            "it needs in the prompt - it starts with no context. Collect its result with task_result; results",
-            "you have not collected are handed to you before you finish. Agents:",
+            // Always offered, as Claude Code's Agent tool is, but not the default way to work (Shawn,
+            // 2026-12-12): the person asks for it - in words, by naming an agent, or with /boost.
+            "Start a subagent on a task in the background, and keep working while it runs. Use it when the person",
+            "asks for a subagent or names an agent; otherwise do the work yourself - a subagent starts with no",
+            "context and runs a second conversation. Give it everything it needs in the prompt. Collect its result",
+            "with task_result; results you have not collected are handed to you before you finish. Agents:",
             ...agents.map((agent) => `- ${agent.name}: ${agent.description}`),
           ].join(NEWLINE),
           parameters: {

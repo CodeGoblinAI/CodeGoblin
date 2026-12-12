@@ -352,7 +352,7 @@ const PLANNING = [
 
 /**
  * What the model is told when it calls a subagent tool that is not on offer -
- * usually from memory, after a boosted request. "unknown tool" made a real
+ * under an agent profile whose tools leave them out. "unknown tool" made a real
  * model decide its earlier, genuine subagent report had been invented, and
  * tell the user not to trust it.
  */
@@ -395,7 +395,7 @@ function checkFailed(error: unknown): string {
 }
 
 const SUBAGENTS_OFF =
-  "error: subagents are not available for this request - the user turns them on with /boost. " +
+  "error: subagents are not available with this agent profile - its tools are limited. " +
   "Do the work with your own tools. Results you had from subagents earlier in this conversation were real."
 
 /** Tools that change files. Planning does not offer them, so the model never tries one and gets refused. */

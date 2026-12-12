@@ -60,7 +60,7 @@ import { McpManager, withoutServers } from "../core/mcp"
 import { BROWSER_SERVER, browserMode, browserStatus, panelBrowserServer, switchBrowser } from "../core/browser"
 import { BrowserPanel, addressFor } from "./browser-panel"
 import { loadRecentCommands, noteCommandUse } from "../core/command-rank"
-import { SubagentManager, agentMention, listAgents, selectedAgent, agentSelection, type SubagentContext } from "../core/subagents"
+import { BOOST_NOTE, SubagentManager, agentMention, listAgents, selectedAgent, agentSelection, type SubagentContext } from "../core/subagents"
 import { configPath, checkpointEvery, idleCompactMin } from "../core/config"
 import { customCommands, invocationItems, resolveInvocation } from "../core/invocations"
 import { listSkills, skillIndex } from "../core/skills"
@@ -1562,7 +1562,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
       /** Ask for approval, Approve for me or Full access - ask when missing. */
       mode?: string
       planning?: boolean
-      /** Subagents are offered only when the page asks for them with /boost. */
+      /** /boost: the person asks for subagents on this message (the tool itself is always offered). */
       boost?: boolean
       /** Long pastes the page folded to tokens; the text shown keeps the tokens. */
       pastes?: unknown
@@ -1635,7 +1635,8 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     // "@explore <task>" hands the task to that agent, with subagents on for this message.
     const delegated = invoked ? undefined : agentMention(whole, root)
     if (delegated) body.boost = true
-    const mentioned = await expandMentions(invoked ? invoked.content : delegated ? delegated.content : whole, root)
+    const boosted = body.boost === true && !invoked && !delegated
+    const mentioned = await expandMentions(invoked ? invoked.content : delegated ? delegated.content : boosted ? whole + BOOST_NOTE : whole, root)
 
     // Pictures arrive two ways and mean the same thing once they are here:
     // attached in the page, or @mentioned by path like any other file.
@@ -1648,7 +1649,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     session.messages.push(
       body.automatic === true
         ? { role: "user", content: text, display: jobs.wakeDisplay(text), automatic: true, at: Date.now() }
-        : mentioned.files.length || images.length || invoked || delegated || filesText || whole !== text
+        : mentioned.files.length || images.length || invoked || delegated || boosted || filesText || whole !== text
         ? { role: "user", content: mentioned.content, display: text, images, at: Date.now() }
         : { role: "user", content: text, at: Date.now() },
     )
@@ -1754,8 +1755,8 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
             contextWindow: model.contextWindow,
             images: acceptsImages(selection),
             permissions,
-            // Offered only with /boost - or while subagents started under it are still out.
-            subagents: !profile?.tools && (body.boost === true || subagents.running().length) ? subagents : undefined,
+            // Always offered, unless an agent profile limits the tools - or while subagents started before are still out.
+            subagents: !profile?.tools || subagents.running().length ? subagents : undefined,
             tools: profile?.tools,
             extraTools: withBrowserPanel(withoutServers(mcp, session.mcpOff ?? []), session.mcpOff ?? []),
             askUser,

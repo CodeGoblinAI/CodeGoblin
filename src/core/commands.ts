@@ -102,7 +102,7 @@ export const COMMANDS = [
   { name: "/plan", description: "plan before changing anything: /plan add dark mode, or /plan to switch it" },
   { name: "/approvals", description: "how much to ask before acting - opens a picker" },
   { name: "/mode", description: "approval mode (alias for /approvals), not named-agent selection" },
-  { name: "/boost", description: "let the model use subagents: /boost a hard task, or /boost to switch it on" },
+  { name: "/boost", description: "ask for subagents: /boost a hard task, or /boost to ask on every message" },
   { name: "/export", description: "save as markdown: /export, or /export notes/chat.md" },
   { name: "/rename", description: "retitle this conversation: /rename plan review" },
   { name: "/fork", description: "carry on in a copy of this conversation; the original stays as it is" },

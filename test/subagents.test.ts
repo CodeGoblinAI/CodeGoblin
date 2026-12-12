@@ -58,15 +58,20 @@ const home = Global.Path.home
 let project = ""
 beforeAll(() => {
   requireSandbox(path.join(home, ".claude", "agents", "probe.md"), "the subagent tests")
+  requireSandbox(path.join(Global.Path.config, "agents", "probe.md"), "the subagent tests")
   project = fs.mkdtempSync(path.join(home, "subagents-"))
   fs.writeFileSync(path.join(project, "notes.txt"), "sum lives in math.js")
-  fs.mkdirSync(path.join(home, ".claude", "agents"), { recursive: true })
+  fs.mkdirSync(path.join(Global.Path.config, "agents"), { recursive: true })
   fs.writeFileSync(
-    path.join(home, ".claude", "agents", "reviewer.md"),
+    path.join(Global.Path.config, "agents", "reviewer.md"),
     "---\nname: reviewer\ndescription: Reviews code and reports problems\ntools: Read, Grep, Glob\n---\nReview carefully.",
   )
+  // A person's own Claude Code agent, as Shawn's are: written for Claude Code, on Claude Haiku.
+  fs.mkdirSync(path.join(home, ".claude", "agents"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".claude", "agents", "phone-worker.md"), "---\nname: phone-worker\ndescription: Drives the iPhone\nmodel: haiku\n---\nUse the iphone-remote tools.")
   fs.mkdirSync(path.join(project, ".claude", "agents"), { recursive: true })
   fs.writeFileSync(path.join(project, ".claude", "agents", "explore.md"), "---\ndescription: The project's own explorer\n---\nProject rules.")
+  fs.mkdirSync(path.join(project, ".codegoblin", "agents"), { recursive: true })
 })
 
 function manager(permissions?: Permissions, events: SubagentEvent[] = []) {
@@ -144,8 +149,8 @@ describe("starting a subagent", () => {
   })
 
   test("a conversation that was not given subagents is not offered them", async () => {
-    // Subagents are opt-in with /boost: without it the surfaces pass none, and
-    // the model never sees task at all.
+    // The surfaces always pass them, except under an agent profile that limits the tools; given none, the model
+    // never sees task at all.
     script({ main: () => say("done"), sub: () => say("never") })
     const messages: Message[] = [
       { role: "system", content: "main" },
@@ -244,7 +249,7 @@ describe("agent files", () => {
   })
 
   test("loads model overrides and fails visibly for a missing saved profile", async () => {
-    fs.writeFileSync(path.join(project, ".claude", "agents", "override.md"), "---\nname: override\ndescription: Test override\nmodel: zai/glm-5.3\ntools: Read, Grep\n---\nOwn prompt.")
+    fs.writeFileSync(path.join(project, ".codegoblin", "agents", "override.md"), "---\nname: override\ndescription: Test override\nmodel: zai/glm-5.3\ntools: Read, Grep\n---\nOwn prompt.")
     const profile = selectedAgent("override", project)
     expect(profile).toMatchObject({ model: "zai/glm-5.3", tools: ["read_file", "grep"], prompt: "Own prompt." })
     expect((await agentSelection(profile, { provider, model: provider.models[0]! })).model.id).toBe("glm-5.3")
@@ -261,7 +266,7 @@ describe("agent files", () => {
   })
 
   test("an override uses its own provider key, never the parent's", async () => {
-    fs.writeFileSync(path.join(project, ".claude", "agents", "key-test.md"), "---\nname: key-test\ndescription: Test key routing\nmodel: zai/glm-5.3\n---\nOwn prompt.")
+    fs.writeFileSync(path.join(project, ".codegoblin", "agents", "key-test.md"), "---\nname: key-test\ndescription: Test key routing\nmodel: zai/glm-5.3\n---\nOwn prompt.")
     const previous = process.env.ZAI_API_KEY
     process.env.ZAI_API_KEY = "override-fixture-key"
     const headers: string[] = []
@@ -292,5 +297,19 @@ describe("agent files", () => {
     expect(reviewer).toMatchObject({ source: "global", tools: ["read_file", "grep", "glob"], prompt: "Review carefully." })
     expect(agents.find((agent) => agent.name === "explore")).toMatchObject({ source: "project", description: "The project's own explorer" })
     expect(agents.find((agent) => agent.name === "general")?.source).toBe("built-in")
+  })
+
+  // Shawn, 2026-12-12: in CodeGoblin a subagent runs on the model in use (GPT-6.3 Astra for him), not on the Claude
+  // model a Claude Code agent file names - and his own Claude Code workers are not CodeGoblin's.
+  test("a person's own Claude Code agents (~/.claude/agents) are not CodeGoblin's", () => {
+    expect(listAgents(project).map((agent) => agent.name)).not.toContain("phone-worker")
+  })
+
+  test("a project's Claude Code agent runs on the conversation's model, whatever model it names", async () => {
+    fs.writeFileSync(path.join(project, ".claude", "agents", "claude-model.md"), "---\nname: claude-model\ndescription: Names a Claude model\nmodel: haiku\n---\nOwn prompt.")
+    const profile = listAgents(project).find((agent) => agent.name === "claude-model")!
+    expect(profile.model).toBeUndefined()
+    const inherited = { provider, model: provider.models[0]! }
+    expect(await agentSelection(profile, inherited)).toBe(inherited)
   })
 })
