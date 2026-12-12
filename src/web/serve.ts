@@ -263,12 +263,16 @@ function withBrowserPanel(base: McpManager, off: string[] = []): McpManager {
     },
   })
 }
-// Experiential Labs' list changes often; read it live once, without holding up startup.
-void refreshExperientialModels()
-void refreshRefuselessModels(undefined, apiKey("refuseless"))
-void refreshLiveModels(apiKey)
-// models.dev: every provider for /connect, and the ones with a key in the picker.
-void refreshCatalog(apiKey)
+// The live model lists are read once, without holding up startup: Experiential Labs' changes often, models.dev
+// gives every provider for /connect. On a first run nothing is cached, so a page that loaded before they came in
+// has none of them; it asks /api/lists-ready and draws its lists again (Experiential's 10 catalog pages take ~5 s).
+let listsArriving = true
+const liveLists = Promise.allSettled([
+  refreshExperientialModels(),
+  refreshRefuselessModels(undefined, apiKey("refuseless")),
+  refreshLiveModels(apiKey),
+  refreshCatalog(apiKey),
+]).finally(() => { listsArriving = false })
 void mcp.start()
 
 /**
@@ -687,6 +691,12 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
  */
   if (url.pathname === "/api/files") return json({ files: await projectFiles(url.searchParams.get("refresh") === "1") })
 
+  // Answers once the live model lists are in (at most 30 s), for a page that asked before they were.
+  if (url.pathname === "/api/lists-ready") {
+    await Promise.race([liveLists, Bun.sleep(30_000)])
+    return json({ ready: !listsArriving })
+  }
+
   // The web composer needs the same command set the TUI has, so it comes
   // from one place rather than being duplicated in the browser.
   if (url.pathname === "/api/commands") {
@@ -697,6 +707,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     const saved = await sessions.list(20, root)
     return json({
       version: InstallationVersion,
+      listsArriving,
       project: path.basename(root),
       commands: [
         ...COMMANDS.filter((c) => !["/quit"].includes(c.name)).map((c) => ({ value: c.name, hint: c.description, expands: ["/model", "/favourite", "/resume", "/connect", "/disconnect", "/theme", "/effort"].includes(c.name) })),

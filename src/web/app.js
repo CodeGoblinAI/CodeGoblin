@@ -4689,8 +4689,23 @@ function toggleProjectPanel(show = projectPanel.hidden) {
 }
 projectRow.onclick = () => toggleProjectPanel()
 
+/**
+ * On a first run the server's live model lists (Experiential Labs, models.dev and the rest) come in a few
+ * seconds after the page asked for its lists, so they were missing until a reload. Wait for them once, then
+ * draw the model menu and the /model list again.
+ */
+let listsAwaited = false
+async function redrawWhenListsArrive() {
+  if (listsAwaited) return
+  listsAwaited = true
+  const answer = await fetch("/api/lists-ready").then((r) => r.json()).catch(() => null)
+  if (!answer) return
+  await Promise.all([refreshModelPalette(), loadProviders()])
+}
+
 async function loadCommands() {
   paletteData = await fetch("/api/commands").then((r) => r.json()).catch(() => paletteData)
+  if (paletteData.listsArriving) void redrawWhenListsArrive()
   // Someone quick types "/connect " before this arrives; show what it completes to now.
   if (input.value.trim().startsWith("/")) refreshPalette()
   if (paletteData.project) void refreshProjectName()

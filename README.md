@@ -5,13 +5,13 @@
 CodeGoblin is an AI coding agent that runs on your computer, in your terminal and in your browser. You bring the model: an API key, a subscription you already pay for, or a model running on your own machine. It reads and edits the files in your project, runs commands, searches, and asks before doing anything you have not allowed.
 
 ```
-npm install -g @codegoblin-io/codegoblin@next
+npm install -g @codegoblin-io/codegoblin
 codegoblin
 ```
 
 Windows, Linux and macOS (Apple chips), x64 and arm64. The install needs Node 18 or later to start the program; nothing else.
 
-> **Status: preview.** 0.4 is a new codebase, written from scratch, published under npm's `next` tag; without `@next`, npm installs 0.3.12, the previous codebase. It is used daily by its author and has a large test suite, but expect rough edges. See [Coming from 0.3](#coming-from-03).
+> **Status: beta.** 0.4 is a new codebase, written from scratch, and the one npm installs. It is used daily by its author and has a large test suite, but expect rough edges. The previous codebase is still there as `npm install -g @codegoblin-io/codegoblin@0.3.12`. See [Coming from 0.3](#coming-from-03).
 
 ## Start
 
