@@ -5,13 +5,13 @@
 CodeGoblin is an AI coding agent that runs on your computer, in your terminal and in your browser. You bring the model: an API key, a subscription you already pay for, or a model running on your own machine. It reads and edits the files in your project, runs commands, searches, and asks before doing anything you have not allowed.
 
 ```
-npm install -g @codegoblin-io/codegoblin
+npm install -g @codegoblin-io/codegoblin@next
 codegoblin
 ```
 
 Windows, Linux and macOS (Apple chips), x64 and arm64. The install needs Node 18 or later to start the program; nothing else.
 
-> **Status: early.** 0.4 is a new codebase, written from scratch. It is used daily by its author and has a large test suite, but expect rough edges. See [Coming from 0.3](#coming-from-03).
+> **Status: preview.** 0.4 is a new codebase, written from scratch, published under npm's `next` tag; without `@next`, npm installs 0.3.12, the previous codebase. It is used daily by its author and has a large test suite, but expect rough edges. See [Coming from 0.3](#coming-from-03).
 
 ## Start
 
@@ -27,6 +27,8 @@ Windows, Linux and macOS (Apple chips), x64 and arm64. The install needs Node 18
 The terminal app and the web app share everything: conversations, keys, settings. Start in one and carry on in the other.
 
 On first start, type `/connect`, pick a provider and paste its key. `/model` switches model, `/` lists every command, and `/help` explains them.
+
+**Free models.** [Experiential Labs](https://platform.experientiallabs.ai) (`/connect explabs`) is one key for hundreds of models. When it runs a model free for a while, `/model` lists it twice: the free one is marked "(free)" and is never charged; past its allowance it stops and says so instead of billing you.
 
 ## What it can do
 
