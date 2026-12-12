@@ -1,0 +1,354 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP=codegoblin
+SHORT_APP=cg
+ASSET_PREFIX=${CODEGOBLIN_RELEASE_ASSET_PREFIX:-opencode}
+RELEASE_REPO=${CODEGOBLIN_RELEASE_REPO:-CodeGoblinAI/CodeGoblin}
+INSTALL_DIR=${CODEGOBLIN_INSTALL_DIR:-$HOME/.codegoblin/bin}
+
+MUTED='\033[0;2m'
+RED='\033[0;31m'
+ORANGE='\033[38;5;214m'
+NC='\033[0m'
+
+usage() {
+  cat <<EOF
+CodeGoblin Installer
+
+Usage: install.sh [options]
+
+Options:
+  -h, --help              Display this help message
+  -v, --version <version> Install a specific version (e.g., 1.0.180)
+  -b, --binary <path>     Install from a local binary instead of downloading
+      --no-modify-path    Don't modify shell config files (.zshrc, .bashrc, etc.)
+
+Examples:
+  curl -fsSL https://raw.githubusercontent.com/CodeGoblinAI/CodeGoblin/dev/install | bash
+  curl -fsSL https://raw.githubusercontent.com/CodeGoblinAI/CodeGoblin/dev/install | bash -s -- --version 1.0.180
+  ./install --binary /path/to/codegoblin
+EOF
+}
+
+print_message() {
+  local level=$1
+  local message=$2
+  local color=$NC
+
+  if [ "$level" = "error" ]; then
+    color=$RED
+  fi
+
+  echo -e "${color}${message}${NC}"
+}
+
+requested_version=${VERSION:-}
+no_modify_path=false
+binary_path=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    -v|--version)
+      if [[ -z "${2:-}" ]]; then
+        print_message error "Error: --version requires a version argument"
+        exit 1
+      fi
+      requested_version="$2"
+      shift 2
+      ;;
+    -b|--binary)
+      if [[ -z "${2:-}" ]]; then
+        print_message error "Error: --binary requires a path argument"
+        exit 1
+      fi
+      binary_path="$2"
+      shift 2
+      ;;
+    --no-modify-path)
+      no_modify_path=true
+      shift
+      ;;
+    *)
+      echo -e "${ORANGE}Warning: Unknown option '$1'${NC}" >&2
+      shift
+      ;;
+  esac
+done
+
+mkdir -p "$INSTALL_DIR"
+
+detect_target() {
+  raw_os=$(uname -s)
+  os=$(echo "$raw_os" | tr '[:upper:]' '[:lower:]')
+  case "$raw_os" in
+    Darwin*) os="darwin" ;;
+    Linux*) os="linux" ;;
+    MINGW*|MSYS*|CYGWIN*) os="windows" ;;
+  esac
+
+  arch=$(uname -m)
+  if [[ "$arch" == "aarch64" ]]; then
+    arch="arm64"
+  fi
+  if [[ "$arch" == "x86_64" ]]; then
+    arch="x64"
+  fi
+
+  if [ "$os" = "darwin" ] && [ "$arch" = "x64" ]; then
+    rosetta_flag=$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)
+    if [ "$rosetta_flag" = "1" ]; then
+      arch="arm64"
+    fi
+  fi
+
+  combo="$os-$arch"
+  case "$combo" in
+    linux-x64|linux-arm64|darwin-x64|darwin-arm64|windows-x64) ;;
+    *)
+      print_message error "Unsupported OS/Arch: $os/$arch"
+      exit 1
+      ;;
+  esac
+
+  archive_ext=".zip"
+  if [ "$os" = "linux" ]; then
+    archive_ext=".tar.gz"
+  fi
+
+  is_musl=false
+  if [ "$os" = "linux" ]; then
+    if [ -f /etc/alpine-release ]; then
+      is_musl=true
+    fi
+    if command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; then
+      is_musl=true
+    fi
+  fi
+
+  needs_baseline=false
+  if [ "$arch" = "x64" ]; then
+    if [ "$os" = "linux" ] && ! grep -qwi avx2 /proc/cpuinfo 2>/dev/null; then
+      needs_baseline=true
+    fi
+
+    if [ "$os" = "darwin" ]; then
+      avx2=$(sysctl -n hw.optional.avx2_0 2>/dev/null || echo 0)
+      if [ "$avx2" != "1" ]; then
+        needs_baseline=true
+      fi
+    fi
+
+    if [ "$os" = "windows" ]; then
+      ps='(Add-Type -MemberDefinition "[DllImport(""kernel32.dll"")] public static extern bool IsProcessorFeaturePresent(int ProcessorFeature);" -Name Kernel32 -Namespace Win32 -PassThru)::IsProcessorFeaturePresent(40)'
+      out=""
+      if command -v powershell.exe >/dev/null 2>&1; then
+        out=$(powershell.exe -NoProfile -NonInteractive -Command "$ps" 2>/dev/null || true)
+      elif command -v pwsh >/dev/null 2>&1; then
+        out=$(pwsh -NoProfile -NonInteractive -Command "$ps" 2>/dev/null || true)
+      fi
+      out=$(echo "$out" | tr -d '\r' | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+      if [ "$out" != "true" ] && [ "$out" != "1" ]; then
+        needs_baseline=true
+      fi
+    fi
+  fi
+
+  target="$os-$arch"
+  if [ "$needs_baseline" = "true" ]; then
+    target="$target-baseline"
+  fi
+  if [ "$is_musl" = "true" ]; then
+    target="$target-musl"
+  fi
+
+  filename="$ASSET_PREFIX-$target$archive_ext"
+  exe=""
+  if [ "$os" = "windows" ]; then
+    exe=".exe"
+  fi
+}
+
+latest_version() {
+  curl -fsSL "https://api.github.com/repos/$RELEASE_REPO/releases/latest" | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p'
+}
+
+install_executable() {
+  local source=$1
+  cp "$source" "${INSTALL_DIR}/$APP$exe"
+  chmod 755 "${INSTALL_DIR}/$APP$exe"
+  ln -sf "${INSTALL_DIR}/$APP$exe" "${INSTALL_DIR}/$SHORT_APP$exe"
+}
+
+check_version() {
+  if ! command -v "$APP" >/dev/null 2>&1; then
+    return
+  fi
+
+  local installed_version
+  installed_version=$("$(command -v "$APP")" --version 2>/dev/null || echo "")
+  if [[ "$installed_version" = "$specific_version" ]]; then
+    print_message info "${MUTED}Version ${NC}$specific_version${MUTED} already installed"
+    exit 0
+  fi
+
+  print_message info "${MUTED}Installed version: ${NC}$installed_version."
+}
+
+download_and_install() {
+  detect_target
+
+  if [ -z "$requested_version" ]; then
+    specific_version=$(latest_version)
+    if [ -z "$specific_version" ]; then
+      print_message error "Failed to fetch version information from https://github.com/$RELEASE_REPO/releases"
+      exit 1
+    fi
+  else
+    specific_version="${requested_version#v}"
+    http_status=$(curl -sI -o /dev/null -w "%{http_code}" "https://github.com/$RELEASE_REPO/releases/tag/v${specific_version}")
+    if [ "$http_status" = "404" ]; then
+      print_message error "Error: Release v${specific_version} not found"
+      print_message info "${MUTED}Available releases: https://github.com/$RELEASE_REPO/releases${NC}"
+      exit 1
+    fi
+  fi
+
+  check_version
+
+  if [ "$os" = "linux" ]; then
+    if ! command -v tar >/dev/null 2>&1; then
+      print_message error "Error: 'tar' is required but not installed."
+      exit 1
+    fi
+  elif ! command -v unzip >/dev/null 2>&1; then
+    print_message error "Error: 'unzip' is required but not installed."
+    exit 1
+  fi
+
+  url="https://github.com/$RELEASE_REPO/releases/download/v${specific_version}/$filename"
+  tmp_dir="${TMPDIR:-/tmp}/codegoblin_install_$$"
+  mkdir -p "$tmp_dir"
+  trap 'rm -rf "$tmp_dir"' EXIT
+
+  print_message info "\n${MUTED}Installing ${NC}$APP ${MUTED}version: ${NC}$specific_version"
+  curl -fL --progress-bar -o "$tmp_dir/$filename" "$url"
+
+  if [ "$os" = "linux" ]; then
+    tar -xzf "$tmp_dir/$filename" -C "$tmp_dir"
+  else
+    unzip -q "$tmp_dir/$filename" -d "$tmp_dir"
+  fi
+
+  for candidate in "$tmp_dir/$ASSET_PREFIX$exe" "$tmp_dir/opencode$exe" "$tmp_dir/$APP$exe"; do
+    if [ -f "$candidate" ]; then
+      install_executable "$candidate"
+      return
+    fi
+  done
+
+  print_message error "Error: Archive did not contain $ASSET_PREFIX$exe, opencode$exe, or $APP$exe"
+  exit 1
+}
+
+install_from_binary() {
+  if [ ! -f "$binary_path" ]; then
+    print_message error "Error: Binary not found at ${binary_path}"
+    exit 1
+  fi
+
+  exe=""
+  case "$binary_path" in
+    *.exe) exe=".exe" ;;
+  esac
+
+  specific_version="local"
+  print_message info "\n${MUTED}Installing ${NC}$APP ${MUTED}from: ${NC}$binary_path"
+  install_executable "$binary_path"
+}
+
+add_to_path() {
+  local config_file=$1
+  local command=$2
+
+  if grep -Fxq "$command" "$config_file"; then
+    print_message info "Command already exists in $config_file, skipping write."
+  elif [[ -w $config_file ]]; then
+    echo -e "\n# codegoblin" >> "$config_file"
+    echo "$command" >> "$config_file"
+    print_message info "${MUTED}Successfully added ${NC}codegoblin ${MUTED}to \$PATH in ${NC}$config_file"
+  else
+    print_message warning "Manually add the directory to $config_file (or similar):"
+    print_message info "  $command"
+  fi
+}
+
+update_path() {
+  if [[ "$no_modify_path" = "true" ]]; then
+    return
+  fi
+
+  XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
+  current_shell=$(basename "${SHELL:-sh}")
+  case $current_shell in
+    fish) config_files="$HOME/.config/fish/config.fish" ;;
+    zsh) config_files="${ZDOTDIR:-$HOME}/.zshrc ${ZDOTDIR:-$HOME}/.zshenv $XDG_CONFIG_HOME/zsh/.zshrc $XDG_CONFIG_HOME/zsh/.zshenv" ;;
+    bash) config_files="$HOME/.bashrc $HOME/.bash_profile $HOME/.profile $XDG_CONFIG_HOME/bash/.bashrc $XDG_CONFIG_HOME/bash/.bash_profile" ;;
+    ash|sh) config_files="$HOME/.ashrc $HOME/.profile /etc/profile" ;;
+    *) config_files="$HOME/.bashrc $HOME/.bash_profile $XDG_CONFIG_HOME/bash/.bashrc $XDG_CONFIG_HOME/bash/.bash_profile" ;;
+  esac
+
+  config_file=""
+  for file in $config_files; do
+    if [[ -f $file ]]; then
+      config_file=$file
+      break
+    fi
+  done
+
+  if [[ -z $config_file ]]; then
+    print_message warning "No config file found for $current_shell. You may need to manually add to PATH:"
+    print_message info "  export PATH=$INSTALL_DIR:\$PATH"
+    return
+  fi
+
+  if [[ ":$PATH:" = *":$INSTALL_DIR:"* ]]; then
+    return
+  fi
+
+  if [ "$current_shell" = "fish" ]; then
+    add_to_path "$config_file" "fish_add_path $INSTALL_DIR"
+    return
+  fi
+
+  add_to_path "$config_file" "export PATH=$INSTALL_DIR:\$PATH"
+}
+
+if [ -n "$binary_path" ]; then
+  install_from_binary
+else
+  download_and_install
+fi
+
+update_path
+
+if [ -n "${GITHUB_ACTIONS-}" ] && [ "${GITHUB_ACTIONS}" = "true" ]; then
+  echo "$INSTALL_DIR" >> "$GITHUB_PATH"
+  print_message info "Added $INSTALL_DIR to \$GITHUB_PATH"
+fi
+
+echo -e ""
+echo -e "${ORANGE}CodeGoblin${NC} ${MUTED}— local AI for code, images, and agents${NC}"
+echo -e ""
+echo -e "${MUTED}CodeGoblin is installed. To start:${NC}"
+echo -e ""
+echo -e "cd <project>  ${MUTED}# Open directory${NC}"
+echo -e "codegoblin    ${MUTED}# Run command${NC}"
+echo -e "cg            ${MUTED}# Short alias${NC}"
+echo -e ""
+echo -e "${MUTED}For more information visit ${NC}https://github.com/$RELEASE_REPO"
+echo -e ""
