@@ -1,0 +1,17 @@
+# CodeGoblin's anonymous usage counter. Deploy from this folder:
+#   npx wrangler d1 execute codegoblin-usage --remote --file schema.sql   (once, and after schema changes)
+#   npx wrangler deploy
+# Read the numbers: bun script/usage.ts (from the repository root).
+name = "codegoblin-usage"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "codegoblin-usage"
+database_id = "4639e7c3-8aa9-40ef-bda8-45f480783310"
+
+# Once a day: npm downloads, GitHub traffic, stars and forks.
+[triggers]
+crons = ["17 6 * * *"]

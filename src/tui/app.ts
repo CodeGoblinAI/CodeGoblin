@@ -59,6 +59,7 @@ import { runTypedCommand, typedCommand } from "../core/user-shell"
 import { LOCAL_CATALOG, currentDownload, downloadModel, gb as gbOf, isInstalled, lastDownload, progressText } from "../core/local-downloads"
 import { ownedModelsDir } from "../core/local-runtime"
 import { normalizeCommand } from "../core/commands"
+import { USAGE_NOTICE, usageNoticeShown, usageStartup, usageStatusLine } from "../core/usage-stats"
 import { cliAuthStatus, cliStatuses } from "../core/cli-status"
 import { cliHandoff } from "../core/cli-handoff"
 import { fetchBalance, balanceRows } from "../core/balance"
@@ -2244,6 +2245,7 @@ function settingsRows(): Dialogs.DialogRow[] {
   general.push({ label: "Memory", hint: "what is remembered for this project", value: "ui:memory" })
   general.push({ label: "Model memory", hint: settings.modelMemory ? "on - the model can save and forget notes itself" : "off - only you add them (/memory)", value: "ui:modelMemory" })
   general.push({ label: "Error checks", hint: settings.diagnostics ? "on - after an edit the model is told the type and syntax errors in the file" : "off - edits are not checked", value: "ui:diagnostics" })
+  general.push({ label: "Anonymous usage stats", hint: settings.usageStats ? "on - one \"app started\" a day: version, OS, terminal or web, random id" : "off - nothing is sent", value: "ui:usageStats" })
   general.push({ label: "Voice input", hint: voiceState().ready ? (settings.voiceHold ? "ready - hold space to talk" : "ready - /voice records") : "not set up - speak instead of typing", value: "ui:voice" })
   if (!options.length) {
     // Say why the list is empty - a chat model has no generation settings at
@@ -2466,6 +2468,8 @@ function rememberRecent() {
 
 function closeDialog() {
   settingsFor = undefined
+  // Seen, whichever way it was closed: the next start sends (unless it was turned off).
+  if (dialog?.kind === "usage-stats") void usageNoticeShown()
   if (dialog?.kind === "mcp-login" && mcpLogin) { mcpLogin.cancel(); mcpLogin = undefined }
   if (dialog?.kind === "codex-login" && codexLogin) {
     const login = codexLogin
@@ -2744,6 +2748,17 @@ async function chooseInDialog() {
     return
   }
 
+  if (dialog.kind === "usage-stats") {
+    if (row.value === "off") {
+      settings = { ...settings, usageStats: false }
+      void settingsStore.save(settings)
+      status = "anonymous usage stats off - nothing will be sent"
+    } else status = "anonymous usage stats on - /settings turns them off"
+    closeDialog()
+    render()
+    return
+  }
+
   if (dialog.kind === "approvals") {
     changePermissionMode(row.value as PermissionMode)
     closeDialog()
@@ -2800,7 +2815,7 @@ async function chooseInDialog() {
       if (action.startsWith("media:")) openGenerators(action.slice(6) as MediaKind)
       if (action === "memory") void openMemory()
       if (action === "voice") openVoiceSetup()
-      if (action === "thinking" || action === "mouse" || action === "pasteSummary" || action === "animations" || action === "diffWrap" || action === "planOpen" || action === "modelMemory" || action === "diagnostics") {
+      if (action === "thinking" || action === "mouse" || action === "pasteSummary" || action === "animations" || action === "diffWrap" || action === "planOpen" || action === "modelMemory" || action === "diagnostics" || action === "usageStats") {
         settings = { ...settings, [action]: !settings[action] }
         void settingsStore.save(settings)
         if (action === "mouse") applyMouse()
@@ -3497,6 +3512,7 @@ async function send() {
         ["checkpoints", checkpointStatus()],
         ["undo", edits.canUndo() ? "available" : "nothing to take back"],
         ["working in", process.cwd()],
+        ["usage stats", usageStatusLine(settings.usageStats)],
       ]
       overlay = { title: "status", rows }
       if (cli) rows.push(["CLI", cli.detail])
@@ -4143,8 +4159,28 @@ async function loadSettings() {
   // The recorder takes about a second to come up; started now, the first hold of the space bar is instant.
   if (settings.voiceHold && voiceUsable()) warmRecorder()
   render()
+  startUsageStats()
 }
 void loadSettings()
+
+/**
+ * Anonymous usage stats (core/usage-stats.ts). The first start sends nothing: it says what is sent and what never
+ * is, and asks whether to keep it on. Asked over an empty screen only; if something is already open, the next
+ * start asks. Later starts send the day's one message in the background.
+ */
+function startUsageStats() {
+  void usageStartup("terminal", settings.usageStats).then((result) => {
+    if (result !== "notice" || dialog || transcript.length || input) return
+    const width = 80
+    dialog = Dialogs.open("usage-stats", "Anonymous usage stats", [
+      ...USAGE_NOTICE.flatMap((line, index) => [...(index ? [{ label: "", inert: true }] : []), ...wrapWords(line, width).map((part) => ({ label: part, inert: true }))]),
+      { label: "", inert: true },
+      { label: "Keep it on", hint: "one anonymous message a day", value: "on" },
+      { label: "Turn it off", hint: "nothing is ever sent", value: "off" },
+    ], { size: "large", footer: "enter chooses · esc keeps it on · /settings changes it later" })
+    render()
+  }).catch(() => {})
+}
 
 out.write(ansi.altScreen + ansi.ownMouse + ansi.pasteOn)
 started = true

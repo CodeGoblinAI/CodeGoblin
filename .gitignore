@@ -26,3 +26,6 @@ _RECOVERED_LOCAL_*.txt
 /output/
 .playwright-cli/
 .claude/launch.json
+
+# Wrangler's local cache (telemetry/)
+.wrangler/

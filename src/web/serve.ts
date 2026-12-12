@@ -72,6 +72,7 @@ import { changesIn, summarise } from "../core/changes"
 import { THEMES, paletteOf } from "../core/theme"
 import { withLook } from "./look"
 import * as settingsStore from "../core/settings"
+import { USAGE_NOTICE, usageNoticeShown, usageStartup, usageStatusLine } from "../core/usage-stats"
 import { endTerminal, releaseTerminal, reserveTerminal, startTerminal, terminalMessage, type TerminalSocket } from "./terminal"
 import { isDirectory, recentProjects, rememberProject, sameFolder } from "../core/projects"
 import { createWorktree, currentBranch, listWorktrees, localBranches, removeWorktree, repoRoot, switchBranch } from "../core/worktrees"
@@ -274,6 +275,11 @@ const liveLists = Promise.allSettled([
   refreshCatalog(apiKey),
 ]).finally(() => { listsArriving = false })
 void mcp.start()
+
+// Anonymous usage stats (core/usage-stats.ts): the day's one message, in the background. On the first start nothing
+// is sent, and the notice goes to the first page that asks /api/update; once it has, the next start sends.
+let usageNotice = false
+void settingsStore.load().then((loaded) => usageStartup("web", loaded.usageStats)).then((result) => { usageNotice = result === "notice" }).catch(() => {})
 
 /**
  * Background subagents, one manager per browser conversation. Each message
@@ -708,6 +714,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
     return json({
       version: InstallationVersion,
       listsArriving,
+      usageStats: usageStatusLine((await settingsStore.load()).usageStats),
       project: path.basename(root),
       commands: [
         ...COMMANDS.filter((c) => !["/quit"].includes(c.name)).map((c) => ({ value: c.name, hint: c.description, expands: ["/model", "/favourite", "/resume", "/connect", "/disconnect", "/theme", "/effort"].includes(c.name) })),
@@ -952,13 +959,15 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
   if (url.pathname === "/api/update" && request.method === "GET") {
     const { availableUpdate, updateLine } = await import("../core/update")
     const version = await availableUpdate()
-    return json({ ...(version ? { version, message: updateLine(version) } : {}), notices: addressNotices() })
+    const usage = usageNotice ? [USAGE_NOTICE.join(String.fromCharCode(10))] : []
+    if (usageNotice) { usageNotice = false; void usageNoticeShown() }
+    return json({ ...(version ? { version, message: updateLine(version) } : {}), notices: [...usage, ...addressNotices()] })
   }
 
   // Preferences live on the server so the TUI and the browser agree about
   // which theme is current rather than each remembering its own.
   if (url.pathname === "/api/settings" && request.method === "POST") {
-    const body = (await request.json()) as { theme?: unknown; thinking?: unknown; effort?: unknown; model?: string; appearance?: unknown; pasteSummary?: unknown; animations?: unknown; diffWrap?: unknown; enterWhileWorking?: unknown; approvalMode?: unknown; planOpen?: unknown; modelMemory?: unknown; diagnostics?: unknown; voiceHold?: unknown; voiceCommas?: unknown }
+    const body = (await request.json()) as { theme?: unknown; thinking?: unknown; effort?: unknown; model?: string; appearance?: unknown; pasteSummary?: unknown; animations?: unknown; diffWrap?: unknown; enterWhileWorking?: unknown; approvalMode?: unknown; planOpen?: unknown; modelMemory?: unknown; diagnostics?: unknown; usageStats?: unknown; voiceHold?: unknown; voiceCommas?: unknown }
     const current = await settingsStore.load()
     if (body.approvalMode !== undefined && !settingsStore.isApprovalMode(body.approvalMode)) return json({ message: "Unknown approval mode" }, 400)
     if (body.effort !== undefined && (!settingsStore.isEffort(body.effort) || !exactSelection(body.model || ""))) return json({ message: "Select a valid model and effort level" }, 400)
@@ -976,6 +985,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
       pasteSummary: body.pasteSummary ?? current.pasteSummary,
       modelMemory: body.modelMemory ?? current.modelMemory,
       diagnostics: body.diagnostics ?? current.diagnostics,
+      usageStats: body.usageStats ?? current.usageStats,
       animations: body.animations ?? current.animations,
       diffWrap: body.diffWrap ?? current.diffWrap,
       enterWhileWorking: (body.enterWhileWorking ?? current.enterWhileWorking) as typeof current.enterWhileWorking,

@@ -46,6 +46,8 @@ export type Settings = {
   modelMemory: boolean
   /** After the model writes or edits a file, the errors a type checker or language server finds in it are told to it. */
   diagnostics: boolean
+  /** One anonymous "the app was started" a day (core/usage-stats.ts); DO_NOT_TRACK=1 also turns it off. */
+  usageStats: boolean
   /** The working spinner and other motion; off draws a still marker. */
   animations: boolean
   /** Long lines in the diff viewer wrap rather than being cut at the edge. */
@@ -105,6 +107,7 @@ export const defaults = (): Settings => ({
   pasteSummary: true,
   modelMemory: true,
   diagnostics: true,
+  usageStats: true,
   animations: true,
   diffWrap: false,
   enterWhileWorking: "queue",
@@ -134,6 +137,7 @@ export function normalise(raw: unknown): Settings {
     pasteSummary: typeof value.pasteSummary === "boolean" ? value.pasteSummary : base.pasteSummary,
     modelMemory: typeof value.modelMemory === "boolean" ? value.modelMemory : base.modelMemory,
     diagnostics: typeof value.diagnostics === "boolean" ? value.diagnostics : base.diagnostics,
+    usageStats: typeof value.usageStats === "boolean" ? value.usageStats : base.usageStats,
     animations: typeof value.animations === "boolean" ? value.animations : base.animations,
     diffWrap: typeof value.diffWrap === "boolean" ? value.diffWrap : base.diffWrap,
     enterWhileWorking: value.enterWhileWorking === "now" ? "now" : base.enterWhileWorking,

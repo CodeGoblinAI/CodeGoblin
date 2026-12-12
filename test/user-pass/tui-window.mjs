@@ -50,6 +50,8 @@ fs.writeFileSync(launcher, [
   "set CODEGOBLIN_LOCAL_TOOLS=1",
   // Voice input: a speech model already on this machine, and optionally a recording in place of the microphone.
   ...["CG_VOICE_MODEL_DIR", "CG_VOICE_FAKE_WAV"].filter((name) => process.env[name]).map((name) => "set " + name + "=" + process.env[name]),
+  // Acting as a released build (the first-start usage notice, say): CODEGOBLIN_VERSION=0.4.1 with a fake counter.
+  ...["CODEGOBLIN_VERSION", "CODEGOBLIN_USAGE_URL", "CODEGOBLIN_DISABLE_AUTOUPDATE"].filter((name) => process.env[name]).map((name) => "set " + name + "=" + process.env[name]),
   "cd /d " + project,
   "bun " + path.join(ROOT, "src", "tui", "app.ts") + " --model local",
 ].join("\r\n"))

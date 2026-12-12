@@ -97,6 +97,7 @@ describe("settings", () => {
       pasteSummary: true,
       modelMemory: true,
       diagnostics: true,
+      usageStats: true,
       animations: true,
       diffWrap: false,
       enterWhileWorking: "queue",

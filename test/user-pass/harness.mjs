@@ -109,7 +109,7 @@ export async function fakeModel(reply, id = "fixture") {
 
 export function env(model, profile, extra = {}) {
   // GitHub is a closed port and the token a fake, so /share can never post as the real login; pass-share brings a fake GitHub.
-  return { ...process.env, CODEGOBLIN_DIR: profile, CODEGOBLIN_LOCAL_URL: model.url, CODEGOBLIN_LOCAL_MODEL: "fixture", CODEGOBLIN_LOCAL_TOOLS: "1", GH_TOKEN: "test-token-not-real", GITHUB_TOKEN: "", CODEGOBLIN_GITHUB_API: "http://127.0.0.1:9", ...extra }
+  return { ...process.env, CODEGOBLIN_DIR: profile, CODEGOBLIN_LOCAL_URL: model.url, CODEGOBLIN_LOCAL_MODEL: "fixture", CODEGOBLIN_LOCAL_TOOLS: "1", GH_TOKEN: "test-token-not-real", GITHUB_TOKEN: "", CODEGOBLIN_GITHUB_API: "http://127.0.0.1:9", DO_NOT_TRACK: "1", CODEGOBLIN_USAGE_URL: "http://127.0.0.1:9/v1/start", ...extra }
 }
 
 // What is started: the one entry point from source, or - with CG_BIN set to a built program - that program,

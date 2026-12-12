@@ -1,0 +1,43 @@
+// The usage numbers, from the counter's database (telemetry/): app starts, npm downloads, GitHub traffic.
+//   bun script/usage.ts            last 30 days
+//   bun script/usage.ts 90         last 90 days
+// Needs Wrangler logged in to the Cloudflare account that holds codegoblin-usage (npx wrangler login), and
+// CLOUDFLARE_ACCOUNT_ID when that login has more than one account.
+import { spawnSync } from "node:child_process"
+import path from "node:path"
+
+const days = Math.max(1, Number(process.argv[2]) || 30)
+const since = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10)
+
+function query(sql: string): Record<string, unknown>[] {
+  // npx is a .cmd on Windows, so it goes through the shell there - which splits an unquoted argument at its spaces.
+  const command = process.platform === "win32" ? '"' + sql + '"' : sql
+  const run = spawnSync("npx", ["--no-install", "wrangler", "d1", "execute", "codegoblin-usage", "--remote", "--json", "--command", command], {
+    cwd: path.join(import.meta.dir, "..", "telemetry"),
+    encoding: "utf8",
+    shell: process.platform === "win32",
+    env: { ...process.env, WRANGLER_HIDE_BANNER: "true" },
+  })
+  if (run.status !== 0) throw new Error((run.stderr || run.stdout).trim().split("\n").slice(-3).join("\n"))
+  return JSON.parse(run.stdout)[0]?.results ?? []
+}
+
+function table(title: string, rows: Record<string, unknown>[]) {
+  console.log("\n" + title)
+  if (!rows.length) return console.log("  (nothing yet)")
+  const keys = Object.keys(rows[0]!)
+  const widths = keys.map((key) => Math.max(key.length, ...rows.map((row) => String(row[key] ?? "").length)))
+  console.log("  " + keys.map((key, index) => key.padEnd(widths[index]!)).join("  "))
+  for (const row of rows) console.log("  " + keys.map((key, index) => String(row[key] ?? "").padEnd(widths[index]!)).join("  "))
+}
+
+console.log("CodeGoblin usage since " + since)
+table("People: installs that started the app (each counted once a day per app)", query(
+  `SELECT COUNT(DISTINCT install) AS installs, COUNT(DISTINCT CASE WHEN surface = 'terminal' THEN install END) AS terminal, COUNT(DISTINCT CASE WHEN surface = 'web' THEN install END) AS web, COUNT(*) AS install_days FROM starts WHERE day >= '${since}'`,
+))
+table("By version and OS", query(`SELECT version, os, COUNT(DISTINCT install) AS installs FROM starts WHERE day >= '${since}' GROUP BY version, os ORDER BY installs DESC`))
+table("Daily", query(`SELECT day, COUNT(DISTINCT install) AS installs FROM starts WHERE day >= '${since}' GROUP BY day ORDER BY day DESC LIMIT 14`))
+table("npm downloads (mostly mirrors and scanners: compare the main package with the platform ones)", query(`SELECT package, SUM(downloads) AS downloads FROM npm_downloads WHERE day >= '${since}' GROUP BY package ORDER BY downloads DESC`))
+table("GitHub traffic", query(`SELECT repo, SUM(views) AS views, SUM(clones) AS clones FROM github_traffic WHERE day >= '${since}' GROUP BY repo`))
+table("GitHub referrers (latest snapshot)", query(`SELECT repo, referrer, count, uniques FROM github_referrers WHERE day = (SELECT MAX(day) FROM github_referrers) ORDER BY count DESC LIMIT 10`))
+table("Stars and forks (latest)", query(`SELECT repo, stars, forks FROM github_repo WHERE day = (SELECT MAX(day) FROM github_repo)`))

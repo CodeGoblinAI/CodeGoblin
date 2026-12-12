@@ -41,12 +41,14 @@ On first start, type `/connect`, pick a provider and paste its key. `/model` swi
 
 ## What leaves your computer
 
-Your prompts, conversations, keys and files stay on your machine. CodeGoblin has no account, no server of its own and no telemetry. It makes these connections:
+Your prompts, conversations, keys and files stay on your machine. CodeGoblin has no account. It makes these connections:
 
 - **The model provider you chose**, with your prompt and the context the model needs. This is the only place your work is sent, and a local model sends it nowhere.
 - **Tools you allow**: web search and web fetch when the model uses them, MCP servers you configured, a package manager a command runs.
 - **models.dev**, for the list of providers and models. The list is also built into the program, so it works offline.
 - **The npm registry**, at most once a day, to see whether a newer version is out. It sends nothing about you. Turn it off with `CODEGOBLIN_DISABLE_AUTOUPDATE=1` or `"autoupdate": false` in `codegoblin.jsonc`. CodeGoblin never updates itself: it tells you, and `codegoblin upgrade` is yours to run.
+
+- **Anonymous usage stats**, at most once a day for each of the terminal app and the web app: the version, your OS, the processor type, terminal or web, and a random id made on the first start. Never your prompts, answers, code, file names, paths, keys or model. The first start sends nothing and says so; turn it off in Settings (Anonymous usage stats), with `DO_NOT_TRACK=1`, or with `CODEGOBLIN_DISABLE_TELEMETRY=1`. `/status` says whether it is on. The counter keeps no IP address; its code is in [`telemetry/`](telemetry/).
 
 Keys are kept in `auth.json` in your data folder (`~/.local/share/codegoblin`), readable only by you where the system allows it, and are masked in logs and tool output.
 
