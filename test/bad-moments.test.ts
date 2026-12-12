@@ -76,6 +76,35 @@ test("a provider that never answers at all is asked again, then given up on", as
   }
 })
 
+test("a 429 about money is never sent again by itself; one about load is", async () => {
+  const refuse = (code: string, type = "rate_limit_error") => () => new Response(JSON.stringify({ error: { message: "said " + code, code, type } }), { status: 429 })
+  async function asks(reply: () => Response) {
+    let asked = 0
+    globalThis.fetch = (async () => { asked++; return reply() }) as typeof fetch
+    let error = ""
+    try { for await (const _ of runAgent({ provider, modelId: "m", apiKey: "k", messages: [{ role: "user", content: "go" }], root, maxTurns: 2, retryWaits: [5, 5] })) {} } catch (caught) { error = String(caught instanceof Error ? caught.message : caught) }
+    return { asked, error }
+  }
+  // Experiential Labs: the free allowance is spent and the same request again is charged at list price.
+  const spent = await asks(refuse("promo_credits_now", "insufficient_quota"))
+  expect(spent.asked).toBe(1)
+  expect(spent.error).toContain("from here Test charges your credits at its list price")
+  expect((await asks(refuse("insufficient_quota", "insufficient_quota"))).asked).toBe(1)
+  // A free id's own limit costs nothing to ask again, and a plain busy signal is asked again.
+  const free = await asks(refuse("free_limit_reached"))
+  expect(free.asked).toBe(3)
+  expect(free.error).toContain("Nothing was charged")
+  expect((await asks(refuse("rate_limit_exceeded"))).asked).toBe(3)
+})
+
+test("free-promotion refusals say what happened and what sending again costs", () => {
+  const said = (code: string, status: number) => providerError({ id: "explabs", label: "Experiential Labs" }, status, JSON.stringify({ error: { message: "Card verification is needed for the free tier of GPT-6.3 Astra; your API token is fine.", code } }))
+  // Not "refused the key" just because the message mentions a token.
+  expect(said("model_not_granted", 403)).toStartWith("Experiential Labs has not opened this model to your account (returned 403): Card verification")
+  expect(said("promotion_ended", 402)).toContain("The free promotion for this model has ended")
+  expect(said("promotion_ended", 402)).not.toContain("run out of credit")
+})
+
 test("a model on this machine is never given up on: reading a long prompt on a CPU sends nothing for minutes", async () => {
   process.env.CG_STALL_MS = "300"
   try {

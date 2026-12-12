@@ -28,6 +28,20 @@ type Row = {
   }
   default_provider_ids?: string[]
   providers?: Route[]
+  /** The model has a free promotion, served under "<slug>:free" (its model page: "Free as <slug>:free"). */
+  promotional_listed?: boolean
+}
+
+/**
+ * A model on a free promotion is listed twice: as itself, billed at its price, and as "<slug>:free", which
+ * Experiential Labs serves free and never bills - past the allowance it stops with free_limit_reached instead
+ * of going on to credits (platform.experientiallabs.ai/llms.txt). The public catalog flags the promotion
+ * (`promotional_listed`) but only lists the plain slug, which is charged; without the twin, picking the model
+ * that was announced as free cost $8/$40 a million tokens on GPT-6.3 Astra's launch day.
+ */
+function withFreeTwin(row: Row, model: Model): Model[] {
+  if (row.promotional_listed !== true) return [model]
+  return [model, { ...model, id: model.id + ":free", label: (model.label + " (free)").slice(0, 80), price: { input: 0, output: 0 } }]
 }
 
 export function experientialModels(rows: readonly unknown[]): Model[] {
@@ -44,7 +58,7 @@ export function experientialModels(rows: readonly unknown[]): Model[] {
     const input = route.input_nano_usd_per_million, output = route.output_nano_usd_per_million
     if (typeof input !== "number" || input < 0 || typeof output !== "number" || output < 0) return []
     const reasoning = model.supported_params?.reasoning ?? route.capabilities?.supports_reasoning ?? false
-    return [{
+    return withFreeTwin(row, {
       id: model.slug,
       label: String(model.display_name || model.slug).slice(0, 80),
       contextWindow: model.context_window,
@@ -52,7 +66,7 @@ export function experientialModels(rows: readonly unknown[]): Model[] {
       price: { input: input / 1e9, output: output / 1e9 },
       ...(reasoning ? { reasoning: true, effort: false } : {}),
       ...(model.input_modalities.includes("image") ? { capabilities: { input: { text: true, image: true } } } : {}),
-    }]
+    })
   }).sort((a, b) => a.id.localeCompare(b.id))
 }
 

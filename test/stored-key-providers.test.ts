@@ -25,6 +25,21 @@ test("Experiential keeps only active, priced, routable, tool-capable text models
   expect(models[0]).toMatchObject({ label: "GOOD-MODEL", contextWindow: 200000, price: { input: 0.3, output: 1.2 }, reasoning: true, capabilities: { input: { image: true } } })
 })
 
+test("a model on a free promotion is listed twice: free as <slug>:free beside the billed one", () => {
+  // GPT-6.3 Astra's launch row: priced $8/$40, flagged promotional, free only under "gpt-6.3-astra:free".
+  const astra = { ...row("gpt-6.3-astra", { display_name: "GPT-6.3 Astra", input_modalities: ["text", "image"], supported_params: { tools: true, reasoning: true } },
+    { input_nano_usd_per_million: 8_000_000_000, output_nano_usd_per_million: 40_000_000_000 }), promotional_listed: true }
+  const models = experientialModels([astra, row("plain"), { ...row("not-flagged"), promotional_listed: false }])
+  expect(models.map((model) => model.id)).toEqual(["gpt-6.3-astra", "gpt-6.3-astra:free", "not-flagged", "plain"])
+  expect(models[0]).toMatchObject({ label: "GPT-6.3 Astra", price: { input: 8, output: 40 } })
+  expect(models[1]).toMatchObject({ label: "GPT-6.3 Astra (free)", price: { input: 0, output: 0 }, reasoning: true, contextWindow: 200000, capabilities: { input: { image: true } } })
+  // A promoted model that fails the usual checks is not listed free either.
+  expect(experientialModels([{ ...row("retired", { status: "deprecated" }), promotional_listed: true }])).toEqual([])
+  // The id with its colon is a model the app can be pointed at.
+  PROVIDERS.explabs!.models = models
+  expect(resolveSelection("explabs/gpt-6.3-astra:free")?.model.id).toBe("gpt-6.3-astra:free")
+})
+
 test("the catalog is read page by page with no key, and a bad page is refused", async () => {
   const urls: string[] = []
   const pages = [{ models: [row("a")], total: 2, limit: 1, offset: 0 }, { models: [row("b")], total: 2, limit: 1, offset: 1 }]

@@ -23,10 +23,33 @@ function saidBy(detail: string): string {
   return text.replace(/\s+/g, " ").slice(0, 240)
 }
 
+/** The machine-readable code beside the message, where the provider sends one (`error.code`). */
+function codeOf(detail: string): string {
+  try {
+    const body = JSON.parse(detail.trim()) as { error?: { code?: unknown }; code?: unknown }
+    const code = body.error && typeof body.error === "object" ? body.error.code : body.code
+    return typeof code === "string" ? code : ""
+  } catch {
+    return ""
+  }
+}
+
 export function providerError(provider: { id: string; label: string }, status: number, detail: string): string {
   const said = saidBy(detail)
   const tail = said ? ": " + said.replace(/[.\s]+$/, "") + "." : "."
   const about = said.toLowerCase()
+  // Free promotions (Experiential Labs' "<model>:free" ids and promoted models). Their messages say why;
+  // what matters is that nothing was charged, and that sending again on the plain id would be.
+  switch (codeOf(detail)) {
+    case "model_not_granted":
+      return `${provider.label} has not opened this model to your account (returned ${status})${tail} A free model can need a card check on their site; /model picks another.`
+    case "free_limit_reached":
+      return `The free allowance for this model is used up for now (${provider.label} returned ${status})${tail} Nothing was charged. Wait for it to reset, or switch with /model.`
+    case "promo_credits_now":
+      return `The free allowance for this model is spent; from here ${provider.label} charges your credits at its list price (returned ${status})${tail} Send again to pay for it, or switch with /model.`
+    case "promotion_ended":
+      return `The free promotion for this model has ended; from here ${provider.label} charges its list price (returned ${status})${tail} Send again to pay for it, or switch with /model.`
+  }
   if (status === 401 || (status === 403 && /key|auth|credential|token/.test(about))) {
     return `${provider.label} refused the key (returned ${status})${tail} /connect ${provider.id} stores a new one.`
   }

@@ -11,6 +11,21 @@ import { imageTypeOf, readImageFile } from "./mention"
 const RETRY_WAITS = [1000, 3000, 8000]
 /** Answers that mean "not now" rather than "no": too many requests, and the server-side failures. */
 const RETRY_STATUS = new Set([408, 429, 500, 502, 503, 504, 529])
+/**
+ * A 429 about money rather than load: credit or a spend cap is gone, or a free allowance is used up and the
+ * same request sent again is charged (Experiential Labs' promo_credits_now: "resend to continue on credits").
+ * The person decides that, so it is never sent again by itself.
+ */
+export function quotaRefusal(body: string): boolean {
+  try {
+    const parsed = JSON.parse(body) as { error?: { code?: unknown; type?: unknown } | string; code?: unknown; type?: unknown }
+    const error = parsed?.error && typeof parsed.error === "object" ? parsed.error : parsed
+    const words = [error?.code, error?.type, typeof parsed?.error === "string" ? parsed.error : undefined]
+    return words.some((word) => typeof word === "string" && /^(insufficient_quota|promo_credits_now|promotion_ended)$/.test(word))
+  } catch {
+    return false
+  }
+}
 import { patiently, Stalled } from "./stall"
 
 /** How many identical results in a turn before the model is told it is repeating itself. */
@@ -681,7 +696,14 @@ async function* runTurns(input: {
       const silent = new AbortController()
       const signal = input.signal ? AbortSignal.any([input.signal, silent.signal]) : silent.signal
       try { got = yield* patiently(send(signal), () => silent.abort(), input.provider.label, { endless: Boolean(input.provider.local) }) } catch (error) { failure = error }
-      const again = !input.provider.local && !input.signal?.aborted && attempt < waits.length && (got ? RETRY_STATUS.has(got.status) : true)
+      // A 429 is read first: some say money, not busy, and asking again is what spends it.
+      let spendsIfAsked = false
+      if (got?.status === 429) {
+        const said = await got.text().catch(() => "")
+        spendsIfAsked = quotaRefusal(said)
+        got = new Response(said, { status: got.status, statusText: got.statusText, headers: got.headers })
+      }
+      const again = !input.provider.local && !input.signal?.aborted && attempt < waits.length && !spendsIfAsked && (got ? RETRY_STATUS.has(got.status) : true)
       if (!again) {
         if (!got) throw failure
         response = got
