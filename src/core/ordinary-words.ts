@@ -2033,7 +2033,7 @@ const LIST =
   "shuffleboard shuffler shun shunned shunning shunt shush shut shutdown shuteye shutoff shutout shutter shutterbug shutting shuttle shuttlecock shy shyer shyest " +
   "shyness shyster sibilant sibling sibyl sibylline sic sicced siccing sick sickbay sickbed sicken sickening sickie sickish sickle sickly sickness sicko sickout " +
   "sickroom side sidearm sidebar sideboard sideburns sidecar sidekick sidelight sideline sideload sidelong sideman sidemen sidenote sidepiece sidereal sidesaddle " +
-  "sideshow sidesplitting sidestep sidestepped sidestepping sidestroke sideswipe sidetrack sidewalk sidewall sideways sidewinder siding sidle siege sienna sierra " +
+  "sideshow sidesplitting sidestep sidestepped sidestepping sidestroke sideswipe sidetrack sidewalk sidewall sideways sidewinder siding sidle siege sierra " +
   "siesta sieve sift sifted sifter sigh sighs sight sighting sightless sightly sightread sightseeing sightseer sigil sigma sign signage signal signaler " +
   "signalisation signalise signalization signalize signalled signaller signalling signalman signalmen signatory signature signboard signed signer signet " +
   "significance significant signification signify signings signor signora signore signori signorina signorine signpost silage silence silencer silent silhouette " +
