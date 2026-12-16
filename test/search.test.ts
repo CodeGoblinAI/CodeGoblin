@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { globToRegExp, globFiles, grepFiles } from "../src/core/search"
 import { runTool, SKIP_DIRS } from "../src/core/tools"
-import { stopAllJobs } from "../src/core/jobs"
+import { endedUntold, stopAllJobs } from "../src/core/jobs"
 
 const root = process.cwd()
 
@@ -110,6 +110,12 @@ describe("shell tool", () => {
     expect(result).toContain("still running after 1s")
     expect(Date.now() - started).toBeLessThan(8000)
     expect(stopAllJobs()).toBe(1)
+    // The model is told a job it started has ended, with its next tool result in this folder. Taken here: left
+    // waiting, it was attached to the next test that ran an agent in the same folder (CI, 2026-12-16).
+    // A stop takes a moment to land, so the note is waited for.
+    let note = ""
+    for (let waited = 0; !note && waited < 5000; waited += 100) { await Bun.sleep(100); note = endedUntold(root) }
+    expect(note).toContain("stopped")
   })
 
   test("refuses an empty command", async () => {
