@@ -5,13 +5,15 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-const target = process.argv[2] ?? "deepseek/deepseek-v4-flash"
+const target = process.argv[2] ?? "deepseek/deepseek-flash"
 const levels = (process.argv[3] ?? "auto,max").split(",")
 const providerId = target.slice(0, target.indexOf("/")), modelId = target.slice(target.indexOf("/") + 1)
 const store = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".local", "share", "codegoblin", "auth.json"), "utf8")) as Record<string, { type?: string; key?: string }>
 if (store[providerId]?.type !== "api" || !store[providerId]!.key) { console.log("no " + providerId + " key stored - skipped"); process.exit(0) }
 const secret = store[providerId]!.key!
 process.env.CODEGOBLIN_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cg-effort-"))
+// The real home's ~/.claude/CLAUDE.md (Shawn's name, email) would ride along as global instructions: never to a provider.
+process.env.CODEGOBLIN_DISABLE_INSTRUCTION_FILES = "1"
 
 const { resolveSelection, effortFor, effortLevels } = await import("../../src/core/providers")
 const { runAgent } = await import("../../src/core/agent")

@@ -7,6 +7,8 @@ import path from "node:path"
 const store = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".local", "share", "codegoblin", "auth.json"), "utf8")) as Record<string, { type?: string; key?: string }>
 for (const [id, name] of [["zai", "ZAI_API_KEY"], ["deepseek", "DEEPSEEK_API_KEY"]]) if (store[id]?.type === "api" && store[id]?.key) process.env[name] = store[id]!.key
 process.env.CODEGOBLIN_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cg-cache-check-"))
+// The real home's ~/.claude/CLAUDE.md (Shawn's name, email) would ride along as global instructions: never to a provider.
+process.env.CODEGOBLIN_DISABLE_INSTRUCTION_FILES = "1"
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-cache-root-"))
 const { PROVIDERS } = await import("../../src/core/providers")
 const { apiKey } = await import("../../src/core/auth")
@@ -14,7 +16,7 @@ const { runAgent } = await import("../../src/core/agent")
 const { systemPrompt } = await import("../../src/core/system-prompt")
 const { priceOf, atPeak } = await import("../../src/core/context")
 const only = process.argv[2]
-for (const [id, model] of [["zai", "glm-5.3-flash"], ["deepseek", "deepseek-v4-flash"]] as const) {
+for (const [id, model] of [["zai", "glm-5.3-flash"], ["deepseek", "deepseek-flash"]] as const) {
   if (only && only !== id) continue
   const provider = PROVIDERS[id]!
   const entry = provider.models.find((m) => m.id === model)!

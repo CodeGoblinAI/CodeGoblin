@@ -21,7 +21,7 @@ const real = { data: path.join(home, ".local/share/codegoblin"), config: path.jo
 const box = fs.mkdtempSync(path.join(os.tmpdir(), "cg-rollback-"))
 const xdg = { XDG_DATA_HOME: path.join(box, "data"), XDG_CONFIG_HOME: path.join(box, "config"), XDG_STATE_HOME: path.join(box, "state"), XDG_CACHE_HOME: path.join(box, "cache") }
 const copy = { data: path.join(xdg.XDG_DATA_HOME, "codegoblin"), config: path.join(xdg.XDG_CONFIG_HOME, "codegoblin"), state: path.join(xdg.XDG_STATE_HOME, "codegoblin"), cache: path.join(xdg.XDG_CACHE_HOME, "codegoblin") }
-const env = { ...process.env, ...xdg, CODEGOBLIN_DISABLE_AUTOUPDATE: "1" } as Record<string, string>
+const env = { ...process.env, ...xdg, CODEGOBLIN_DISABLE_AUTOUPDATE: "1", CODEGOBLIN_DISABLE_INSTRUCTION_FILES: "1" } as Record<string, string>
 delete env.CODEGOBLIN_DIR
 delete env.CODEGOBLIN_TEST_HOME
 

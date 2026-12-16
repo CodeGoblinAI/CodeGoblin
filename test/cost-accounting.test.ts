@@ -105,10 +105,10 @@ describe("prices from the catalog", () => {
 
   test("they replace the hand-written prices, keeping a peak schedule", () => {
     const flash = PROVIDERS.zai!.models.find((m) => m.id === "glm-5.3-flash")!
-    const deepseek = PROVIDERS.deepseek!.models.find((m) => m.id === "deepseek-v4-flash")!
+    const deepseek = PROVIDERS.deepseek!.models.find((m) => m.id === "deepseek-flash")!
     const before = [flash.price, deepseek.price]
     try {
-      expect(applyCatalogPrices({ ...builtInPrices(raw), deepseek: { "deepseek-v4-flash": { input: 0.2, output: 0.8, cacheRead: 0.004 } }, nobody: { x: { input: 1, output: 1 } } })).toBe(2)
+      expect(applyCatalogPrices({ ...builtInPrices(raw), deepseek: { "deepseek-flash": { input: 0.2, output: 0.8, cacheRead: 0.004 } }, nobody: { x: { input: 1, output: 1 } } })).toBe(2)
       expect(flash.price).toEqual({ input: 0.2, output: 0.7, cacheRead: 0.04 })
       expect(deepseek.price).toMatchObject({ input: 0.2, output: 0.8, cacheRead: 0.004, peak: { times: 2 } })
     } finally {

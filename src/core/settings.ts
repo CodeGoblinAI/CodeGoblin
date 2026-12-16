@@ -2,6 +2,7 @@ import fs from "node:fs/promises"
 import { writeFileWhole } from "../platform/replace-file"
 import path from "node:path"
 import { Global } from "../platform/paths"
+import { currentModelId } from "./retired-models"
 import { APPEARANCES, DEFAULT_THEME, isTheme, type Appearance } from "./theme"
 
 /**
@@ -131,7 +132,7 @@ export function normalise(raw: unknown): Settings {
     mouse: typeof value.mouse === "boolean" ? value.mouse : base.mouse,
     effort: isEffort(value.effort) ? value.effort : base.effort,
     effortByModel: value.effortByModel && typeof value.effortByModel === "object" && !Array.isArray(value.effortByModel)
-      ? Object.fromEntries(Object.entries(value.effortByModel).filter(([id, level]) => modelKey(id) && isEffort(level)).slice(0, 256))
+      ? Object.fromEntries(Object.entries(value.effortByModel).filter(([id, level]) => modelKey(id) && isEffort(level)).map(([id, level]) => [currentModelId(id), level]).slice(0, 256))
       : {},
     appearance: APPEARANCES.includes(value.appearance as Appearance) ? (value.appearance as Appearance) : base.appearance,
     pasteSummary: typeof value.pasteSummary === "boolean" ? value.pasteSummary : base.pasteSummary,
@@ -155,7 +156,7 @@ export function normalise(raw: unknown): Settings {
 /** A list of model ids, cleaned: valid ids, no repeats, at most 50. */
 function modelList(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []
-  return [...new Set(raw.filter((id): id is string => typeof id === "string" && modelKey(id)))].slice(0, 50)
+  return [...new Set(raw.filter((id): id is string => typeof id === "string" && modelKey(id)).map(currentModelId))].slice(0, 50)
 }
 
 /** One word or short phrase of the vocabulary, or undefined when it cannot be one. */

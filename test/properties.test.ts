@@ -308,7 +308,7 @@ describe(`property invariants (seed=${SEED})`, () => {
     const rng = mulberry32(SEED ^ 8)
     const modes = ["ask", "approve for me", "full access"]
     const models = [
-      ["Refuseless", "DeepSeek V4.1 Flash 1017 Abliterated Fast"],
+      ["Refuseless", "DeepSeek V4.1 Flash 1214 Abliterated Fast"],
       ["Experiential Labs", "GLM 5.3 Flash (reasoning)"],
       ["Local server", "fixture"],
       ["OpenAI", "GPT-5.4 Pro Max"],

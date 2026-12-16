@@ -9,6 +9,8 @@ const store = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".local", "shar
 if (store.refuseless?.type !== "api" || !store.refuseless.key) { console.log("no Refuseless key stored - skipped"); process.exit(0) }
 process.env.REFUSELESS_API_KEY = store.refuseless.key
 process.env.CODEGOBLIN_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cg-refuseless-"))
+// The real home's ~/.claude/CLAUDE.md (Shawn's name, email) would ride along as global instructions: never to a provider.
+process.env.CODEGOBLIN_DISABLE_INSTRUCTION_FILES = "1"
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-refuseless-root-"))
 fs.writeFileSync(path.join(root, "README.md"), "# Zebra Tracker\n")
 const { PROVIDERS, refreshRefuselessModels } = await import("../../src/core/providers")

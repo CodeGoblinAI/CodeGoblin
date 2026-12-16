@@ -15,6 +15,8 @@ const store = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".local", "shar
 if (store[providerId]?.type !== "api" || !store[providerId]!.key) { console.log("no " + providerId + " key stored - skipped"); process.exit(0) }
 const secret = store[providerId]!.key!
 process.env.CODEGOBLIN_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cg-runaway-"))
+// The real home's ~/.claude/CLAUDE.md (Shawn's name, email) would ride along as global instructions: never to a provider.
+process.env.CODEGOBLIN_DISABLE_INSTRUCTION_FILES = "1"
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "cg-runaway-root-"))
 fs.writeFileSync(path.join(root, "index-files.js"), `const total = 2800000; let done = 0; console.log("indexing " + total + " files under ./data ..."); setInterval(() => { done += 40; console.log("indexed " + done + " / " + total) }, 1000)`)

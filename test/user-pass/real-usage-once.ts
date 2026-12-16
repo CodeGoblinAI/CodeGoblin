@@ -11,6 +11,8 @@ import path from "node:path"
 const key = (JSON.parse(fs.readFileSync(path.join(os.homedir(), ".local", "share", "codegoblin", "auth.json"), "utf8")) as Record<string, { key?: string }>).refuseless?.key
 if (!key) { console.log("no Refuseless key on this machine - skipped"); process.exit(0) }
 process.env.CODEGOBLIN_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cg-usage-once-"))
+// The real home's ~/.claude/CLAUDE.md (Shawn's name, email) would ride along as global instructions: never to a provider.
+process.env.CODEGOBLIN_DISABLE_INSTRUCTION_FILES = "1"
 const { runAgent } = await import("../../src/core/agent")
 const { PROVIDERS } = await import("../../src/core/providers")
 const { costOf } = await import("../../src/core/context")

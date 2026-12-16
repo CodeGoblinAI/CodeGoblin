@@ -7,10 +7,11 @@ const row = (id: string, extra: Record<string, unknown> = {}) => ({
   pricing: { currency: "USD", input_per_m: 0.01, cached_input_per_m: 0.002, output_per_m: 0.08 }, ...extra,
 })
 
-test("the eight catalog models are built in, named, priced and a million tokens wide", () => {
+test("the thirteen catalog models are built in, named, priced and a million tokens wide", () => {
   expect(REFUSELESS_BUILT_IN.map((model) => model.id)).toEqual([
-    "deepseek-v4.1-flash-abliterated", "deepseek-v4.1-flash-abliterated-fast", "deepseek-v4.1-flash-abliterated-free", "deepseek-v4.1-flash-fast",
-    "glm-5.3-abliterated", "glm-5.3-flash-abliterated", "kimi-k3.1-pro", "minimax-m3.1-flash",
+    "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-abliterated", "deepseek-v4.1-flash-abliterated-fast", "deepseek-v4.1-flash-fast",
+    "ergo-1.0", "glm-5.3-abliterated", "glm-5.3-flash-abliterated", "kimi-3.1-pro-fast", "kimi-k3.1-pro", "kimi-k3.1-pro-abliterated",
+    "minimax-m3.1-flash", "qwen4-35b", "qwen4-35b-abliterated",
   ])
   for (const model of REFUSELESS_BUILT_IN) {
     expect(model.contextWindow).toBe(1_048_576)
@@ -21,21 +22,26 @@ test("the eight catalog models are built in, named, priced and a million tokens 
   }
 })
 
-test("the route called free is priced like the paid one it mirrors", () => {
-  const free = REFUSELESS_BUILT_IN.find((model) => model.id.endsWith("-free"))!
-  expect(free.price).toEqual({ input: 0.12, output: 0.45, cacheRead: 0.019 })
+test("DeepSeek V4.1 Flash 1214: abliterated, its fast route and the original weights, each named for its snapshot", () => {
+  const by = (id: string) => REFUSELESS_BUILT_IN.find((model) => model.id === id)!
+  expect(by("deepseek-v4.1-flash-abliterated").label).toBe("DeepSeek V4.1 Flash 1214 Abliterated")
+  expect(by("deepseek-v4.1-flash-abliterated").price).toEqual({ input: 0.11, output: 0.38, cacheRead: 0.019 })
+  expect(by("deepseek-v4.1-flash-abliterated-fast").label).toBe("DeepSeek V4.1 Flash 1214 Abliterated Fast")
+  expect(by("deepseek-v4.1-flash-1214").label).toBe("DeepSeek V4.1 Flash 1214")
+  expect(by("deepseek-v4.1-flash-1214").price).toEqual({ input: 0.04, output: 0.12, cacheRead: 0.003 })
+  expect(resolveSelection("refuseless/deepseek-v4.1-flash-1214")?.model.label).toBe("DeepSeek V4.1 Flash 1214")
 })
 
-test("effort levels are the catalog's own: never medium, and off only where it is listed", () => {
+test("effort levels are each route's own, and off only where it is listed", () => {
   for (const model of REFUSELESS_BUILT_IN) {
     expect(model.reasoning).toBe(true)
-    expect(model.efforts).not.toContain("medium")
     expect(model.defaultEffort).toBe("low")
   }
   const by = (id: string) => REFUSELESS_BUILT_IN.find((model) => model.id === id)!
   expect(by("deepseek-v4.1-flash-fast").efforts).toEqual(["off", "low", "high", "max"])
-  expect(by("deepseek-v4.1-flash-abliterated-free").efforts).toEqual(["low", "high", "max"])
-  expect(by("glm-5.3-abliterated").efforts).toEqual(["low", "high", "max"])
+  expect(by("deepseek-v4.1-flash-abliterated").efforts).toEqual(["off", "low", "medium", "high", "xhigh", "max"])
+  expect(by("glm-5.3-abliterated").efforts).toEqual(["low", "medium", "high", "xhigh", "max"])
+  expect(by("kimi-k3.1-pro-abliterated").efforts).toEqual(["low", "high", "max"])
 })
 
 test("only the model the catalog says cannot see is without vision", () => {

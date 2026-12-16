@@ -17,6 +17,8 @@ const store = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".local", "shar
 if (store[providerId]?.type !== "api" || !store[providerId]!.key) { console.log("no " + providerId + " key stored - skipped"); process.exit(0) }
 const secret = store[providerId]!.key!
 process.env.CODEGOBLIN_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cg-fixes-profile-"))
+// The real home's ~/.claude/CLAUDE.md (Shawn's name, email) would ride along as global instructions: never to a provider.
+process.env.CODEGOBLIN_DISABLE_INSTRUCTION_FILES = "1"
 
 const { resolveSelection, effortFor } = await import("../../src/core/providers")
 const { runAgent } = await import("../../src/core/agent")

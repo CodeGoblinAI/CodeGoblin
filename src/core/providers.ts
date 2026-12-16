@@ -16,6 +16,7 @@
  * decides whether a prompt becomes a sentence, a picture, a sound or a mesh.
  * Absent means text in, text out - the ordinary case.
  */
+import { currentModelId } from "./retired-models"
 import { localProvider } from "./local-provider"
 import { contextFor, installedModels, readPrefs, toolsFor } from "./local-runtime"
 import { cachedExperientialModels, fetchExperientialModels } from "./experiential"
@@ -214,18 +215,11 @@ export const PROVIDERS: Record<string, Provider> = {
     // "Usually within a few hours to a few days" (api-docs.deepseek.com/guides/kv_cache); the short end.
     cacheMinutes: 120,
     models: [
-      // Both think unless told not to (DeepSeek's docs); "none" turns it off.
-      { id: "deepseek-v4-flash", label: "V4 Flash", reasoning: true, ...DEEPSEEK_EFFORT, contextWindow: 128000, price: { input: 0.15, output: 0.6, cacheRead: 0.003, peak: DEEPSEEK_PEAK }, capabilities: { input: { text: true, image: true } } },
-      { id: "deepseek-v4-pro", label: "V4 Pro", reasoning: true, ...DEEPSEEK_EFFORT, contextWindow: 128000, price: { input: 0.66, output: 1.98, cacheRead: 0.022, peak: DEEPSEEK_PEAK } },
-      {
-        id: "deepseek-v4-flash-vision-exp",
-        label: "V4 Flash Vision",
-        contextWindow: 128000,
-        price: { input: 0.15, output: 0.6, cacheRead: 0.003, peak: DEEPSEEK_PEAK },
-        // Declared, and now meant: a model called Vision that could not be
-        // shown a picture was the only kind of vision this had.
-        capabilities: { input: { text: true, image: true } },
-      },
+      // Both think unless told not to (DeepSeek's docs); "none" turns it off. deepseek-flash serves DeepSeek's newest
+      // V4.1 Flash, the 1214 snapshot since 2026-12-14 (api-docs.deepseek.com/updates): rename the label when it moves.
+      // The old deepseek-v4-flash and -vision-exp are retired names for it (retired-models.ts). 1M context, 384K out.
+      { id: "deepseek-flash", label: "V4.1 Flash 1214", reasoning: true, ...DEEPSEEK_EFFORT, contextWindow: 1_048_576, price: { input: 0.15, output: 0.6, cacheRead: 0.003, peak: DEEPSEEK_PEAK }, capabilities: { input: { text: true, image: true } } },
+      { id: "deepseek-v4-pro", label: "V4 Pro", reasoning: true, ...DEEPSEEK_EFFORT, contextWindow: 1_048_576, price: { input: 0.66, output: 1.98, cacheRead: 0.022, peak: DEEPSEEK_PEAK } },
     ],
   },
   zai: {
@@ -733,6 +727,7 @@ function firstUsable(provider: Provider): Model | undefined {
 /** Accepts "zai", "glm-5.3", or "zai/glm-5.3". */
 export function resolveSelection(input?: string): Selection | undefined {
   if (!input) return defaultSelection()
+  input = currentModelId(input)
   refreshLocalModels()
   const slash = input.indexOf("/")
   const [head, tail] = slash >= 0 ? [input.slice(0, slash), input.slice(slash + 1)] : [input, undefined]

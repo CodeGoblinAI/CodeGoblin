@@ -37,6 +37,8 @@ if (stored) {
   }
 }
 process.env.CODEGOBLIN_DIR = temp("cg-real-media-profile-")
+// The real home's ~/.claude/CLAUDE.md (Shawn's name, email) would ride along as global instructions: never to a provider.
+process.env.CODEGOBLIN_DISABLE_INSTRUCTION_FILES = "1"
 const only = new Set((argument("--only") ?? "xai,google,openai").split(","))
 
 const { runMedia } = await import("../../src/core/media")

@@ -7,26 +7,33 @@ import type { Model } from "./providers"
  * The models Refuseless serves, from its public catalog (api.refuseless.com/v1/models).
  *
  * Ported from the fork (#139). The built-in list below is that catalog as of
- * 2026-11-14 and is what shows when the catalog cannot be read - it answered
- * 403 to requests without a browser from this machine - so the provider works
- * either way; a successful read replaces it and is kept on disk.
+ * 2026-12-16 and is what shows when the catalog cannot be read - it needs a
+ * key - so the provider works either way; a successful read replaces it and is
+ * kept on disk.
  *
- * Two things the catalog says that the standard assumptions get wrong:
- * the effort levels are low/high/max (plus "off" on most DeepSeek routes), and
- * "medium" is rejected; and the route whose id ends in "-free" is priced.
+ * The effort levels are each route's own: some take low/high/max only, some
+ * medium and xhigh as well, and the DeepSeek routes add "off". The catalog has
+ * no names, so they are kept here; an id kept by Refuseless can move to a new
+ * snapshot (deepseek-v4.1-flash-abliterated went from 1017 to 1214 on
+ * 2026-12-14, per its model page), and the name moves with it.
  */
 const CATALOG = "https://api.refuseless.com/v1/models"
 const cacheFile = () => path.join(Global.Path.state, "refuseless-models.json")
 
 const NAMES: Record<string, string> = {
+  "deepseek-v4.1-flash-abliterated": "DeepSeek V4.1 Flash 1214 Abliterated",
+  "deepseek-v4.1-flash-abliterated-fast": "DeepSeek V4.1 Flash 1214 Abliterated Fast",
+  "deepseek-v4.1-flash-1214": "DeepSeek V4.1 Flash 1214",
+  "deepseek-v4.1-flash-fast": "DeepSeek V4.1 Flash 1017",
   "glm-5.3-abliterated": "GLM 5.3 Abliterated",
   "glm-5.3-flash-abliterated": "GLM 5.3 Flash Abliterated",
-  "deepseek-v4.1-flash-abliterated": "DeepSeek V4.1 Flash 1017 Abliterated",
-  "deepseek-v4.1-flash-fast": "DeepSeek V4.1 Flash 1017",
-  "minimax-m3.1-flash": "MiniMax M3.1 Flash",
+  "kimi-k3.1-pro-abliterated": "Kimi K3.1 Pro Abliterated",
   "kimi-k3.1-pro": "Kimi K3.1 Pro",
-  "deepseek-v4.1-flash-abliterated-free": "DeepSeek V4.1 Flash 1017 Abliterated (free route)",
-  "deepseek-v4.1-flash-abliterated-fast": "DeepSeek V4.1 Flash 1017 Abliterated Fast",
+  "kimi-3.1-pro-fast": "Kimi K3.1 Pro Fast",
+  "qwen4-35b-abliterated": "Qwen4 35B Abliterated",
+  "qwen4-35b": "Qwen4 35B",
+  "minimax-m3.1-flash": "MiniMax M3.1 Flash",
+  "ergo-1.0": "Ergo 1.0",
 }
 
 type Row = {
@@ -59,18 +66,25 @@ export function refuselessModels(rows: readonly unknown[]): Model[] {
 
 const THREE = ["low", "high", "max"]
 const FOUR = ["off", "low", "high", "max"]
+const FIVE = ["low", "medium", "high", "xhigh", "max"]
+const SIX = ["off", ...FIVE]
 const row = (id: string, vision: boolean, reasoning_efforts: string[], input_per_m: number, cached_input_per_m: number, output_per_m: number) =>
   ({ id, vision, context_length: 1_048_576, reasoning_efforts, reasoning_default: "low", pricing: { currency: "USD", input_per_m, cached_input_per_m, output_per_m } })
-/** The public catalog on 2026-11-14. */
+/** The catalog on 2026-12-16: id, vision, effort levels, then input, cached input and output per million tokens. */
 export const REFUSELESS_BUILT_IN: Model[] = refuselessModels([
-  row("glm-5.3-abliterated", false, THREE, 1, 0.15, 2),
-  row("glm-5.3-flash-abliterated", true, THREE, 0.12, 0.025, 0.5),
-  row("deepseek-v4.1-flash-abliterated", true, FOUR, 0.12, 0.019, 0.45),
-  row("deepseek-v4.1-flash-fast", true, FOUR, 0.01, 0.002, 0.08),
+  row("deepseek-v4.1-flash-abliterated", true, SIX, 0.11, 0.019, 0.38),
+  row("deepseek-v4.1-flash-abliterated-fast", true, SIX, 0.12, 0.025, 0.45),
+  row("deepseek-v4.1-flash-1214", true, SIX, 0.04, 0.003, 0.12),
+  row("deepseek-v4.1-flash-fast", true, FOUR, 0.014, 0.002, 0.09),
+  row("glm-5.3-abliterated", false, FIVE, 1, 0.15, 2),
+  row("glm-5.3-flash-abliterated", true, FIVE, 0.12, 0.025, 0.5),
+  row("kimi-k3.1-pro-abliterated", true, THREE, 1.4, 0.14, 2.8),
+  row("kimi-k3.1-pro", true, FIVE, 0.25, 0.15, 2.5),
+  row("kimi-3.1-pro-fast", true, THREE, 1, 0.15, 4.5),
+  row("qwen4-35b-abliterated", true, SIX, 0.05, 0.0075, 0.16),
+  row("qwen4-35b", true, THREE, 0.04, 0.007, 0.14),
   row("minimax-m3.1-flash", true, THREE, 0.02, 0.002, 0.08),
-  row("kimi-k3.1-pro", true, THREE, 0.25, 0.15, 2.5),
-  row("deepseek-v4.1-flash-abliterated-free", true, THREE, 0.12, 0.019, 0.45),
-  row("deepseek-v4.1-flash-abliterated-fast", true, FOUR, 0.12, 0.025, 0.45),
+  row("ergo-1.0", true, SIX, 1, 0.04, 3),
 ])
 
 /** The last catalog read, or the built-in list. */
