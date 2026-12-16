@@ -17,7 +17,8 @@ import { InstallationVersion } from "../platform/version"
  * that: Settings > Anonymous usage stats, DO_NOT_TRACK=1 or CODEGOBLIN_DISABLE_TELEMETRY=1 turn it off, and a
  * source checkout (a version ending in -dev, as every test run is) never sends.
  */
-const DEFAULT_URL = ""
+// The counter (telemetry/): a Cloudflare Worker on the CodeGoblin workers.dev subdomain.
+const DEFAULT_URL = "https://codegoblin-usage.codegoblin.workers.dev/v1/start"
 
 export type Surface = "terminal" | "web"
 type State = { install: string; told?: boolean; sent?: Partial<Record<Surface, string>> }

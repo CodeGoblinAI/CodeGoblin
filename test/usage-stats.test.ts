@@ -38,6 +38,11 @@ describe("when nothing is sent", () => {
     expect(usageOffBecause(true, { ...url }, "0.4.1-dev")).toContain("source checkout")
   })
 
+  test("a released build knows where the counter is, with nothing set", () => {
+    expect(usageOffBecause(true, {}, "0.4.2")).toBeUndefined()
+    expect(usageOffBecause(true, {}, "0.4.2-dev")).toContain("source checkout")
+  })
+
   test("every test run is off without being told", async () => {
     expect(await usageStartup("terminal", true)).toBe("off")
     expect(received).toHaveLength(0)
