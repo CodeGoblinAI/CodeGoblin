@@ -4877,15 +4877,11 @@ function itemsFor(text, cursor) {
   const hasArgument = text.includes(" ")
 
   if (head === "/model" && hasArgument) {
-    const q = text.slice(7).trim().toLowerCase()
-    return paletteData.models.filter((m) => !q || m.value.toLowerCase().includes(q) || m.hint.toLowerCase().includes(q))
-      .sort((a, b) => Number(b.value.toLowerCase() === "/model " + q) - Number(a.value.toLowerCase() === "/model " + q)).slice(0, 8)
+    return matchingModels(paletteData.models, text.slice(7), 7).slice(0, 8)
   }
   // The same models, to star or unstar one.
   if (head === "/favourite" && hasArgument) {
-    const q = text.slice(11).trim().toLowerCase()
-    return paletteData.models.map((m) => ({ ...m, value: "/favourite " + m.value.slice(7) }))
-      .filter((m) => !q || m.value.toLowerCase().includes(q) || m.hint.toLowerCase().includes(q)).slice(0, 8)
+    return matchingModels(paletteData.models.map((m) => ({ ...m, value: "/favourite " + m.value.slice(7) })), text.slice(11), 11).slice(0, 8)
   }
   if (head === "/theme" && hasArgument) {
     const q = text.slice(7).trim().toLowerCase()
@@ -5009,6 +5005,21 @@ function rankCommands(items, query, recent) {
     .map((entry) => ({ ...entry, score: entry.score + bonus(entry.item.value) }))
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .map((entry) => entry.item)
+}
+
+/** How well a model's row answers what was typed after /model. A copy of modelMatch in core/command-rank.ts. */
+function modelMatch(query, id, value, hint) {
+  const typed = query.trim().toLowerCase()
+  const row = value.toLowerCase() + "\n" + hint.toLowerCase()
+  if (!typed) return 1
+  if (id.toLowerCase() === typed) return 0
+  if (row.includes(typed)) return 1
+  return typed.split(/\s+/).every((word) => row.includes(word)) ? 2 : -1
+}
+/** The rows that match, best first; `skip` is how much of each value is the command. */
+function matchingModels(rows, query, skip) {
+  return rows.map((row) => ({ row, match: modelMatch(query, row.value.slice(skip), row.value, row.hint) }))
+    .filter((each) => each.match >= 0).sort((a, b) => a.match - b.match).map((each) => each.row)
 }
 
 /** A / mid-sentence offers names only, and nothing once the word is whole. A copy of midSentenceCommands in core/command-rank.ts. */

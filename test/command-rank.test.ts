@@ -4,7 +4,7 @@ import path from "node:path"
 import { COMMANDS, isCommand, startsWithPath } from "../src/core/commands"
 
 // The preload puts the app's state in a sandbox, so the recents file here is a throwaway one.
-const { commandScore, rankCommands, loadRecentCommands, noteCommandUse, midSentenceCommands } = await import("../src/core/command-rank")
+const { commandScore, rankCommands, loadRecentCommands, noteCommandUse, midSentenceCommands, modelMatch } = await import("../src/core/command-rank")
 const { Global } = await import("../src/platform/paths")
 fs.mkdirSync(Global.Path.state, { recursive: true })
 fs.writeFileSync(path.join(Global.Path.state, "recent-commands.json"), "[]")
@@ -124,4 +124,20 @@ describe("recently used commands", () => {
     expect(noteCommandUse("/two words")).toEqual(["/compact", "/browser"])
     expect(loadRecentCommands()).toEqual(["/compact", "/browser"])
   })
+})
+
+describe("finding a model by its words", () => {
+  const source = fs.readFileSync(path.join(import.meta.dir, "..", "src", "web", "app.js"), "utf8").replaceAll("\r\n", "\n")
+  const from = source.indexOf("function modelMatch(")
+  const web = new Function(source.slice(from, source.indexOf("\n}\n", from) + 3) + "; return modelMatch")() as typeof modelMatch
+  const opus = ["openrouter/anthropic/claude-opus-5.6", "/model openrouter/anthropic/claude-opus-5.6", "Text models · OpenRouter Claude Opus 5.6"] as const
+  for (const [where, match] of [["terminal", modelMatch], ["web", web]] as const)
+    test(where + ": every word counts, in any order; as typed comes before scattered, the id itself first", () => {
+      expect(match("claude 5.6", ...opus)).toBe(2)
+      expect(match("5.6 opus", ...opus)).toBe(2)
+      expect(match("Opus 5.6 ", ...opus)).toBe(1)
+      expect(match("openrouter/anthropic/claude-opus-5.6", ...opus)).toBe(0)
+      expect(match("claude 5.5", ...opus)).toBe(-1)
+      expect(match("", ...opus)).toBe(1)
+    })
 })

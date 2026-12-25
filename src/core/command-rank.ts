@@ -108,3 +108,16 @@ export function noteCommandUse(value: string): string[] {
   }
   return next
 }
+
+/**
+ * How well a model's row answers what was typed after /model: 0 the id itself, 1 the words as typed, 2 every word
+ * somewhere, -1 not at all. "claude 5.6" found nothing while Claude Opus 5.6 was in the list.
+ */
+export function modelMatch(query: string, id: string, value: string, hint: string): number {
+  const typed = query.trim().toLowerCase()
+  const row = value.toLowerCase() + "\n" + hint.toLowerCase()
+  if (!typed) return 1
+  if (id.toLowerCase() === typed) return 0
+  if (row.includes(typed)) return 1
+  return typed.split(/\s+/).every((word) => row.includes(word)) ? 2 : -1
+}

@@ -10,7 +10,7 @@ import {
 } from "../core/providers"
 import { pickerRows } from "../core/favourites"
 import { findMention } from "../core/mention"
-import { midSentenceCommands, rankCommands } from "../core/command-rank"
+import { midSentenceCommands, modelMatch, rankCommands } from "../core/command-rank"
 import { theme, dim, ansi } from "./ansi"
 import { displayWidth, truncateToWidth, truncateMiddle, padToWidth } from "./width"
 
@@ -157,14 +157,10 @@ function paletteMatches(input: string, cursor: number): PaletteItem[] | undefine
           `${favourite ? "\u2605 " : ""}${section} \u00b7 ${s.provider.label} ${s.model.label}` +
           (s.provider.local || connectedIds.has(s.provider.id) ? "" : "  \u00b7 no key"),
       }))
-      .filter(
-        (item) =>
-          kind ||
-          !query ||
-          item.value.toLowerCase().includes(query) ||
-          item.hint.toLowerCase().includes(query),
-      )
-      .sort((a, b) => Number(b.value.toLowerCase() === `/${modelCommand} ` + query) - Number(a.value.toLowerCase() === `/${modelCommand} ` + query))
+      .map((item) => ({ item, match: kind ? 1 : modelMatch(query, item.value.slice(modelCommand.length + 2), item.value, item.hint) }))
+      .filter((each) => each.match >= 0)
+      .sort((a, b) => a.match - b.match)
+      .map((each) => each.item)
       .slice(0, LIST_LIMIT)
   }
 
