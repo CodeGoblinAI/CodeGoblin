@@ -17,7 +17,7 @@ try {
   await key("/model abliterated", 800)
   // Long ids are cut in the middle, so each row still shows which route it is.
   const rows = screen().split("\n").filter((line) => /\/model refuseless\//.test(line))
-  check("the list under the prompt finds the six abliterated models", rows.length === 6, rows.length + " rows")
+  check("the list under the prompt finds the seven abliterated models", rows.length === 7, rows.length + " rows")
   check("a long id keeps its last word", rows.some((line) => /abliterated-fast\b|…fast\b|fast\b/.test(line)) && rows.some((line) => /1214\b/.test(line) || /abliterated\b/.test(line)), rows.join(" | "))
   // Ctrl+U empties the box; Escape only closes the list and leaves the text.
   await key("\x15", 300)

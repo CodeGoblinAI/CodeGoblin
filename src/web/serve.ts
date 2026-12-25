@@ -46,6 +46,7 @@ import {
   activateCatalog,
   addressNotices,
   CONNECTABLE,
+  keyPage,
   connectChoices,
 } from "../core/providers"
 import type { Model, Provider } from "../core/providers"
@@ -743,6 +744,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
       connectable: CONNECTABLE.map((entry) => ({
         ...entry,
         env: auth.envVariable(entry.id),
+        page: keyPage(entry.id),
         connected: auth.isConnected(entry.id),
       })),
       // What /connect shows before anything is typed: built-ins, featured and connected providers.

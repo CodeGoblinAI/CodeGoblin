@@ -750,7 +750,7 @@ export class BrowserPanel {
     const shown = this.tabs.get(this.shown ?? "")
     return {
       t: "state", state: this.state, error: this.error,
-      tabs: [...this.tabs.values()].map(({ id, title, url }) => ({ id, title: title || url, url })),
+      tabs: [...this.tabs.values()].map(({ id, title, url, opener }) => ({ id, title: title || url, url, ...(opener ? { popup: true } : {}) })),
       shown: this.shown, url: shown?.url ?? "",
       dialog: this.dialog ? { message: this.dialog.message, type: this.dialog.type } : undefined,
       // A sign-in page that refuses the panel: it offers to take the page out to a window.

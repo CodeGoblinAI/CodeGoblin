@@ -575,7 +575,9 @@ function stopSpinner() {
   if (spinnerTimer) clearInterval(spinnerTimer)
   spinnerTimer = undefined
 }
-let status = key !== undefined ? "" : "no key for " + selection.provider.label + " - /connect " + selection.provider.id
+let status = key !== undefined ? "" : connections().length
+  ? "no key for " + selection.provider.label + " - /connect " + selection.provider.id
+  : "no model connected yet - /connect adds an API key, /login uses a Claude or ChatGPT plan, /local runs one here"
 
 /** A question waiting on an answer. `cover` is what "Allow for this session" would approve, in words. */
 let pending: { tool: string; detail: string; cover: string; from?: string; resolve: (d: Decision) => void } | undefined
@@ -654,7 +656,13 @@ function draftBack() {
  * history, and is handed straight to the auth store. A key that is echoed
  * once is a key in a screenshot forever.
  */
-let secret: { provider: string } | undefined
+let secret: { provider: string; draft?: { text: string; cursor: number } } | undefined
+/** Leaves the key prompt, giving back the message that was half written when it opened. */
+function leaveSecret() {
+  input = secret?.draft?.text ?? ""
+  cursor = secret?.draft?.cursor ?? 0
+  secret = undefined
+}
 
 let overlay: { title: string; rows: [string, string][] } | undefined
 /** The popup, when there is one. Only ever one: dialogs replace, not stack. */
@@ -3086,9 +3094,7 @@ async function send() {
     const provider = secret.provider
     const typed = input
     // Cleared before the await, so a slow disk cannot leave it on screen.
-    input = ""
-    cursor = 0
-    secret = undefined
+    leaveSecret()
     try {
       await connect(provider, typed)
       // A models.dev provider joins the picker as soon as it has a key.
@@ -3099,6 +3105,12 @@ async function send() {
       // answering "no key" for a provider that was just connected.
       if (provider === selection.provider.id) key = apiKey(provider)
       status = "connected " + provider + " - stored in " + storePath()
+      // The model on show cannot answer (a first start opens on DeepSeek): move to the one that now can.
+      const usable = key === undefined ? resolveSelection(provider) : undefined
+      if (usable && kindOf(usable.model) === "text") {
+        await runQuick("/model " + usable.provider.id + "/" + usable.model.id)
+        status = "connected " + provider + " - now on " + selection.provider.label + " " + selection.model.label + (input.trim() ? ", enter sends your message" : "")
+      }
     } catch (error) {
       status = error instanceof Error ? error.message : "could not store the key"
     }
@@ -3716,6 +3728,8 @@ async function send() {
       " (stored in " + storePath() + "), or set " + envVariable(selection.provider.id) + " and resend."
     status = "no key for " + selection.provider.label + " - /connect " + selection.provider.id + " to add one"
     transcript.push({ kind: "tool", state: "failed", text: missing })
+    // Nothing connected at all: the list to choose from, with the message kept in the box.
+    if (!connections().length) openConnect()
     render()
     return
   }
@@ -4342,7 +4356,9 @@ async function runQuick(command: string) {
   cursor = command.length
   palette = undefined
   await send()
-  if (!input && draft.text) { input = draft.text; cursor = draft.cursor }
+  // Asking for a key: the box is the key field now, and a draft put back in it became the start of the key.
+  if (secret) secret.draft = draft
+  else if (!input && draft.text) { input = draft.text; cursor = draft.cursor }
   render()
 }
 
@@ -5201,7 +5217,7 @@ process.stdin.on("data", (chunk) => {
       case "escape":
         // The second press of a double Escape: the first already did what was meant.
         if (Date.now() - escapeUsedAt < ESCAPE_SETTLE_MS) break
-        if (secret) { secret = undefined; input = ""; cursor = 0; anchor = undefined; status = "cancelled"; dirty = true; break }
+        if (secret) { leaveSecret(); anchor = undefined; status = "cancelled"; dirty = true; break }
         if (renaming) { renaming = undefined; input = ""; cursor = 0; anchor = undefined; status = "not renamed"; dirty = true; break }
         if (anchor !== undefined) { anchor = undefined; dragged = false; dirty = true; break }
         if (input && !streaming) { historyIndex = -1; historyDraft = ""; applyComposer({ text: "", cursor: 0 }, true); dirty = true }

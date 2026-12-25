@@ -61,7 +61,7 @@ function renderModelMenu() {
       row.appendChild(tag)
       row.title = option.connectionHint || "No API key for this provider yet - add one with /connect"
     }
-    row.onclick = () => { if (setModel(option.value)) rememberRecent(option.value); closeModelMenu(true); offerEffort() }
+    row.onclick = () => chooseModel(option)
     providerMenu.appendChild(row)
   }
   if (!providerMenu.hidden) highlightModel(modelIndex)
@@ -84,6 +84,31 @@ async function toggleFavourite(value, reopen = false) {
 let lastSentModel = ""
 function rememberRecent(value) {
   void fetch("/api/recent", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: value }) }).catch(() => {})
+}
+
+/** A model picked in the list. One with no key yet asks for the key there and then. */
+function chooseModel(option) {
+  if (setModel(option.value)) rememberRecent(option.value)
+  closeModelMenu(true)
+  if (lacksKey(option) && !busy) connectForm(option.value.split("/")[0])
+  else offerEffort()
+}
+
+/** Needs an API key and has none. A command-line sign-in or a local engine is not a key: those say what they need themselves. */
+const lacksKey = (option) => Boolean(option && !option.ready && !option.connectionHint)
+/** Something that can hold a conversation is connected. While the list is still loading there is nothing to say yet. */
+const canChat = () => !modelOptions.length || modelOptions.some((option) => option.kind === "text" && option.ready)
+
+/** Asks for the chosen model's key, with the message kept in the box, instead of sending it off to be refused. */
+async function asksForKey(text) {
+  const chosen = () => modelOptions.find((option) => option.value === currentModel)
+  if (!lacksKey(chosen())) return false
+  // A key added in the terminal since this page loaded counts.
+  await loadProviders()
+  if (!lacksKey(chosen())) return false
+  if (!input.value) input.value = text
+  connectForm(currentModel.split("/")[0], "Your message is still in the box. ")
+  return true
 }
 
 function setModel(value) {
@@ -175,9 +200,8 @@ providerMenu.addEventListener("keydown", (event) => {
   if (event.key === "Escape") { closeModelMenu(true); return }
   if (event.key === "Enter" || event.key === " ") {
     const option = modelOptions[modelIndex]
-    if (option && setModel(option.value)) rememberRecent(option.value)
-    closeModelMenu(true)
-    offerEffort()
+    if (option) chooseModel(option)
+    else closeModelMenu(true)
     return
   }
   // ctrl+f stars the highlighted model, as in the terminal.
@@ -261,7 +285,10 @@ async function setMode(id) {
 
 function showMode(choice) {
   currentMode = choice.id
-  modeBtn.querySelector(".picker-label").textContent = choice.label
+  const label = modeBtn.querySelector(".picker-label")
+  label.textContent = choice.label
+  // On a phone the button says the first word, leaving the room to the model's name.
+  label.dataset.short = choice.label.split(" ")[0]
   modeBtn.classList.toggle("full", choice.id === "full")
   renderModeMenu()
 }
@@ -949,7 +976,20 @@ new MutationObserver(() => { if (!atBottom()) freshBelow = Boolean(thread.queryS
 const scrollDown = () => { thread.scrollTop = thread.scrollHeight }
 
 function emptyState() {
-  thread.innerHTML = '<div class="empty-hint"><h1>What should we work on?</h1></div>'
+  if (canChat()) { thread.innerHTML = '<div class="empty-hint"><h1>What should we work on?</h1></div>'; return }
+  // Nothing here can answer yet. A first start used to show the question anyway, then "No API key for DeepSeek."
+  thread.innerHTML = '<div class="empty-hint"><h1>Connect a model to start</h1><p>Paste an API key from any provider, use a Claude or ChatGPT plan you already pay for, or run a model on this computer.</p><div class="starters"></div></div>'
+  const row = thread.querySelector(".starters")
+  const starter = (label, quiet, action) => {
+    const button = Object.assign(document.createElement("button"), { type: "button", textContent: label, className: quiet ? "quiet" : "" })
+    button.onclick = action
+    row.appendChild(button)
+  }
+  for (const [id, label] of [["deepseek", "DeepSeek"], ["zai", "GLM"], ["openai", "OpenAI"], ["google", "Gemini"], ["explabs", "Experiential Labs"], ["refuseless", "Refuseless"], ["openrouter", "OpenRouter"]]) starter(label, false, () => connectForm(id))
+  starter("More providers", true, () => void runCommand("/connect"))
+  starter("Claude plan", true, () => void runCommand("/login claude"))
+  starter("ChatGPT plan", true, () => void runCommand("/login codex"))
+  starter("On this computer", true, () => void runCommand("/local pull"))
 }
 /** Motion is on unless the Animations setting or the system's reduce-motion choice says otherwise. */
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)")
@@ -972,7 +1012,7 @@ new MutationObserver(() => { if (hint.textContent) fadeIn(hint, 0, 180) }).obser
 // Changing over, the composer glides from where it was to where it now sits (measured before and after, then
 // played back as a slide) instead of jumping across the page.
 new MutationObserver(() => {
-  const home = thread.children.length <= 3 && [...thread.children].every((child) => child.matches(".empty-hint, .tool.note"))
+  const home = thread.children.length <= 3 && [...thread.children].every((child) => child.matches(".empty-hint, .tool.note, .permission.connect"))
   if (home === document.body.classList.contains("home")) return
   const composer = document.querySelector(".composer")
   const before = motionOn() ? composer.getBoundingClientRect().top : null
@@ -1339,7 +1379,8 @@ function permissionPrompt(event) {
     // Stop or a live mode change may have settled it while the request was in flight.
     if (box.dataset.permissionState !== "answering") return
     if (response?.ok) {
-      resolvePermission(box, chosen ? chosen.label.toLowerCase() : decision)
+      // Said as what happened: a card that ended on "reject" read like a button still to press.
+      resolvePermission(box, { once: "allowed once", always: "allowed for this session", reject: "rejected", never: "refused for this session" }[decision] || (chosen ? chosen.label.toLowerCase() : decision))
       return
     }
     if (response?.status === 404) {
@@ -2056,6 +2097,7 @@ function openSettingsDialog(startSection = "General") {
     if (!provider.id) { row("Providers", provider.label.replace(/^\u2026\s*/, ""), "Type /connect and part of a name to find any of them.", el("span")); continue }
     action("Providers", provider.label, provider.connected ? "Connected. Its models are in the model list." : provider.about, provider.connected ? "Manage" : "Connect", () => {
       modal.close()
+      if (!provider.connected) { connectForm(provider.id); return }
       input.value = "/connect " + provider.id
       input.focus()
       refreshPalette()
@@ -2657,17 +2699,28 @@ function keptMedia(result) {
  * message, never enters the thread, and is not kept anywhere in the page
  * after it is sent.
  */
-function connectForm(provider) {
+function connectForm(provider, why = "") {
+  const open = [...thread.querySelectorAll(".permission.connect")].find((each) => each.dataset.provider === provider)
+  if (open) { open.querySelector(".pkey").focus(); return }
   if (thread.querySelector(".empty-hint")) thread.innerHTML = ""
+  const entry = paletteData.connectable?.find((each) => each.id === provider)
+  const label = entry?.label || provider
   const box = document.createElement("div")
-  box.className = "permission"
+  box.className = "permission connect"
+  box.dataset.provider = provider
   box.innerHTML =
     '<div class="ptext">Connect <strong></strong><span class="pdetail"></span></div>' +
     '<div class="pactions"><input class="pkey" type="password" autocomplete="off" spellcheck="false" ' +
-    'placeholder="paste the key" /><button class="pallow">Save</button></div>'
-  box.querySelector("strong").textContent = provider
-  const environment = paletteData.connectable?.find((entry) => entry.id === provider)?.env || (provider === "cursor-api" ? "CURSOR_API_KEY" : provider.toUpperCase().replace(/[^A-Z0-9]/g, "_") + "_API_KEY")
-  box.querySelector(".pdetail").textContent = environment + " would also work, without storing anything"
+    'placeholder="paste the key" /><button class="pallow">Save</button><button class="pdeny">Cancel</button></div>'
+  box.querySelector("strong").textContent = label
+  const environment = entry?.env || (provider === "cursor-api" ? "CURSOR_API_KEY" : provider.toUpperCase().replace(/[^A-Z0-9]/g, "_") + "_API_KEY")
+  const detail = box.querySelector(".pdetail")
+  detail.textContent = why
+  if (entry?.page) {
+    const link = Object.assign(document.createElement("a"), { href: entry.page, target: "_blank", rel: "noreferrer", textContent: "Get a key" })
+    detail.append(link, ". ")
+  }
+  detail.append("It is stored on this computer; " + environment + " would also work, without storing anything.")
 
   const field = box.querySelector(".pkey")
   const save = async () => {
@@ -2679,12 +2732,23 @@ function connectForm(provider) {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ provider, key }),
-    }).then((r) => r.json()).catch(() => ({ message: "could not reach the server" }))
+    }).then(async (r) => ({ ok: r.ok, ...(await r.json()) })).catch(() => ({ message: "could not reach the server" }))
+    // Not stored: say why, and leave the field there to try again.
+    if (!result.ok) { detail.textContent = result.message; field.focus(); return }
     await Promise.all([loadCommands(), loadProviders()])
+    box.classList.remove("connect")
     box.querySelector(".pactions").innerHTML = '<span class="presolved"></span>'
     box.querySelector(".presolved").textContent = result.message
+    // The model on show could not answer: this provider's first one can.
+    const chosen = modelOptions.find((option) => option.value === currentModel)
+    const usable = modelOptions.find((option) => option.kind === "text" && option.ready && option.value.startsWith(provider + "/"))
+    if (usable && lacksKey(chosen)) { setModel(usable.value); rememberRecent(usable.value) }
+    // From the empty page, back to it: it now asks what to work on.
+    if (thread.children.length === 1 && canChat()) { emptyState(); hint.textContent = label + " is connected" + (input.value ? " - Enter sends your message" : "") }
+    input.focus()
   }
   box.querySelector(".pallow").onclick = save
+  box.querySelector(".pdeny").onclick = () => { box.remove(); if (!thread.children.length) emptyState(); input.focus() }
   field.addEventListener("keydown", (event) => { if (event.key === "Enter") save() })
 
   thread.appendChild(box)
@@ -3537,6 +3601,7 @@ async function submit() {
     note(modelCatalogState === "loading" ? "Models are still loading; your draft is kept. Try Enter again when the model name appears." : "Could not load models; your draft is kept. Reload the page to retry.")
     return
   }
+  if (!busy && !/^!\s*\S/.test(text) && (!text.startsWith("/") || startsWithPath(text)) && await asksForKey(text)) return
   // The model is waiting on its question: a message sent now is the reply, so Enter sends it now rather than queue
   // it behind the question - where it waited until the question was dismissed and the model had gone on without it.
   if (busy && sessionId && openQuestion() && !/^[/!]/.test(text)) return void steerNow()
@@ -4346,7 +4411,9 @@ async function loadProviders() {
   else if (last) setModel(last)
   else if (firstChat || modelOptions.length) setModel((firstChat || modelOptions[0]).value)
   const ready = data.providers.filter((p) => p.ready).length
-  hint.textContent = ready ? "" : "no API keys found"
+  hint.textContent = ready ? "" : "nothing connected yet"
+  // The empty page says what to do, and that has just changed: a first provider connected, or none after all.
+  if (thread.querySelector(".empty-hint") && Boolean(thread.querySelector(".starters")) === canChat()) emptyState()
 }
 
 loadProviders()
@@ -5302,7 +5369,7 @@ function bpRender() {
     button.className = "bp-tab" + (tab.id === shown ? " on" : "")
     button.title = tab.url
     const label = document.createElement("span")
-    label.textContent = tab.title || "New tab"
+    label.textContent = tab.title && tab.title !== "about:blank" ? tab.title : "New tab"
     const close = document.createElement("b")
     close.appendChild(icon("x"))
     close.title = "Close this tab"
@@ -5320,6 +5387,11 @@ function bpRender() {
     add.onclick = () => bpSend({ t: "newTab" })
     bp.tabs.appendChild(add)
   }
+  // A tab nothing was opened in. A popup is let be: a page may write into one without giving it an address.
+  bp.view.classList.toggle("off", state !== "on")
+  const blank = state === "on" && url === "about:blank" && !(tabs || []).find((tab) => tab.id === shown)?.popup
+  bp.view.classList.toggle("blank", blank)
+  if (blank) bp.status.textContent = "Type an address or a search above"
   // No page on show (the last tab closed): no picture of the one that was.
   if (state === "on" && !shown) bp.screen.removeAttribute("src")
   if (document.activeElement !== bp.url) bp.url.value = url && url !== "about:blank" ? url : ""

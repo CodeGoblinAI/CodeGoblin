@@ -871,7 +871,6 @@ export const FEATURED_CATALOG = ["openrouter", "openai", "google", "groq", "mist
 
 /** `more`: a models.dev provider that /connect lists only when searched for. */
 export const CONNECTABLE: { id: string; label: string; about: string; more?: boolean }[] = [
-  { id: "cursor-api", label: "Cursor API key", about: "SDK access; billed to the key's user or team. Browser user-plan login: /login cursor" },
   { id: "deepseek", label: "DeepSeek", about: "chat and reasoning" },
   { id: "zai", label: "GLM", about: "chat and reasoning" },
   { id: "moonshotai", label: "Kimi", about: "chat, long context" },
@@ -879,13 +878,32 @@ export const CONNECTABLE: { id: string; label: string; about: string; more?: boo
   { id: "refuseless", label: "Refuseless", about: "abliterated GLM and DeepSeek, MiniMax and Kimi; 1M context" },
   { id: "meta", label: "Meta Muse", about: "Spark, Ember and Wonder: chat and reasoning, 1M context" },
   { id: "xiaomi", label: "Xiaomi MiMo", about: "chat and reasoning, long context" },
-  { id: "google", label: "Google", about: "Gemini image generation" },
-  { id: "xai", label: "xAI", about: "Grok Imagine, image generation" },
   { id: "openai", label: "OpenAI", about: "GPT chat (API key, not ChatGPT sign-in) and GPT Image" },
+  { id: "google", label: "Google", about: "Gemini chat, pictures (Nano Banana), video and speech" },
+  { id: "xai", label: "xAI", about: "Grok chat, pictures and video" },
+  { id: "cursor-api", label: "Cursor API key", about: "SDK access; billed to the key's user or team. Browser user-plan login: /login cursor" },
   { id: "qwen", label: "Qwen", about: "Wan image generation" },
   { id: "tripo", label: "Tripo", about: "text and image to 3D" },
   { id: "elevenlabs", label: "ElevenLabs", about: "voice, speech and music" },
 ]
+
+/** Where a provider hands out its keys, for someone who does not have one yet. Pages that exist (checked 2026-12-24). */
+const KEY_PAGES: Record<string, string> = {
+  deepseek: "https://platform.deepseek.com/api_keys",
+  zai: "https://z.ai/manage-apikey/apikey-list",
+  moonshotai: "https://platform.kimi.ai/console/api-keys",
+  explabs: "https://www.experientiallabs.ai",
+  refuseless: "https://refuseless.com",
+  meta: "https://dev.meta.ai",
+  xiaomi: "https://platform.xiaomimimo.com",
+  openai: "https://platform.openai.com/api-keys",
+  google: "https://aistudio.google.com/apikey",
+  xai: "https://console.x.ai",
+  openrouter: "https://openrouter.ai/keys",
+  tripo: "https://platform.tripo3d.ai/api-keys",
+  elevenlabs: "https://elevenlabs.io/app/settings/api-keys",
+}
+export const keyPage = (id: string): string | undefined => KEY_PAGES[id]
 
 /** What a provider is called, falling back to the id for one we do not know. */
 export function providerLabel(id: string): string {

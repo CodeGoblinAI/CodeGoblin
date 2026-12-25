@@ -112,6 +112,19 @@ export function env(model, profile, extra = {}) {
   return { ...process.env, CODEGOBLIN_DIR: profile, CODEGOBLIN_LOCAL_URL: model.url, CODEGOBLIN_LOCAL_MODEL: "fixture", CODEGOBLIN_LOCAL_TOOLS: "1", GH_TOKEN: "test-token-not-real", GITHUB_TOKEN: "", CODEGOBLIN_GITHUB_API: "http://127.0.0.1:9", DO_NOT_TRACK: "1", CODEGOBLIN_USAGE_URL: "http://127.0.0.1:9/v1/start", CODEGOBLIN_DISABLE_INSTRUCTION_FILES: "1", ...extra }
 }
 
+/**
+ * The environment of someone who has just installed CodeGoblin: no keys, no Claude or Codex program, no local
+ * server, an empty home folder. Nothing in it can reach a real model. Give it as `extraEnv`, with `bare: true`.
+ */
+export function newPersonEnv() {
+  const home = tempDir("cg-new-person-")
+  const none = Object.fromEntries(Object.keys(process.env).filter((name) => /(_API_KEY|_TOKEN)$/.test(name)).map((name) => [name, ""]))
+  const pathName = Object.keys(process.env).find((name) => name.toLowerCase() === "path") ?? "PATH"
+  const programs = ["claude", "codex", "cursor-agent", "agy"].flatMap((name) => ["", ".exe", ".cmd", ".ps1"].map((end) => name + end))
+  const folders = (process.env[pathName] ?? "").split(path.delimiter).filter((folder) => folder && !programs.some((name) => fs.existsSync(path.join(folder, name))))
+  return { ...none, [pathName]: folders.join(path.delimiter), HOME: home, USERPROFILE: home, CODEGOBLIN_LOCAL_URL: "", CODEGOBLIN_LOCAL_MODEL: "", CODEGOBLIN_OLLAMA_URL: "http://127.0.0.1:9", CODEGOBLIN_LMSTUDIO_URL: "http://127.0.0.1:9" }
+}
+
 // What is started: the one entry point from source, or - with CG_BIN set to a built program - that program,
 // so every pass can be run against what is shipped.
 // `bunArgs` (a --preload, say) go to Bun before the entry point; a built program has no Bun to give them to.
@@ -140,7 +153,7 @@ export async function tui({ model, cwd, profile = tempDir("cg-pass-profile-"), c
   return api
 }
 
-export async function web({ model, cwd, profile = tempDir("cg-pass-web-"), extraEnv = {}, viewport = { width: 1280, height: 860 }, browserArgs = [], permissions = [], scale = 1, bunArgs = [], video = null }) {
+export async function web({ model, cwd, profile = tempDir("cg-pass-web-"), extraEnv = {}, viewport = { width: 1280, height: 860 }, browserArgs = [], permissions = [], scale = 1, bunArgs = [], video = null, bare = false }) {
   const server = spawn(...started(["web"], [], bunArgs), { cwd, env: env(model, profile, extraEnv), windowsHide: true })
   let log = ""
   server.stderr.on("data", (d) => log += d)
@@ -174,7 +187,8 @@ export async function web({ model, cwd, profile = tempDir("cg-pass-web-"), extra
     }
     if (!onFixture) throw new Error("web: could not select local/fixture; label is " + (await current()))
   }
-  await fixture()
+  // bare: as someone new finds it, on no fake model (newPersonEnv).
+  if (!bare) await fixture()
   return {
     page, url, errors, profile, box, fixture,
     async send(text, wait = 900) {

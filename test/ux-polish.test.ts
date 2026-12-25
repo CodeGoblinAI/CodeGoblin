@@ -76,7 +76,7 @@ describe("the web page", () => {
   })
 
   test("a command's note on the empty page does not send the composer to the bottom", () => {
-    expect(app).toContain('child.matches(".empty-hint, .tool.note")')
+    expect(app).toContain('child.matches(".empty-hint, .tool.note, .permission.connect")')
   })
 
   test("icon-only buttons keep a name, and activity starts closed", () => {

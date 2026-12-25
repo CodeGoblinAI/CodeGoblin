@@ -73,7 +73,7 @@ export const COMMANDS = [
   { name: "/import", description: "copy a conversation for this project as text: /import codex, claude, antigravity, cursor or codegoblin (0.3)" },
   { name: "/help", description: "show these commands" },
   { name: "/clear", description: "start a fresh conversation" },
-  { name: "/model", description: "switch provider: /model zai" },
+  { name: "/model", description: "choose the model that answers" },
   { name: "/favourite", description: "star a model so it sits at the top of the picker: /favourite, or pick one" },
   { name: "/project", description: "switch project (web): recent projects, or /project <folder>" },
   { name: "/worktree", description: "git worktrees: /worktree lists them, /worktree new <name> makes one on cg/<name>" },
