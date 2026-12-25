@@ -25,12 +25,11 @@ const root = path.resolve(import.meta.dir, "..")
 /**
  * Programs a release does not publish, and the published version people there get instead.
  *
- * npm's malware scan took the Mac program of 0.4.1 and 0.4.2 down on 2026-12-16 (GHSA-68qw-ccv3-2w2w), in a month when
- * it did the same to Mac programs of several other projects. Until that is answered, or the Mac program is signed with
- * an Apple developer certificate, Macs keep 0.4.0, which npm still has. It is still built and tested on a Mac each
- * release. Remove the line to publish it again.
+ * Empty since 0.4.4. npm's malware scan took the unsigned Mac program of 0.4.1 and 0.4.2 down on 2026-12-16
+ * (GHSA-68qw-ccv3-2w2w), so 0.4.3 gave Macs 0.4.0; the Mac program is signed and checked by Apple now
+ * (script/sign-mac.sh). To hold a platform back again: { "darwin-arm64": "0.4.0" }.
  */
-const HELD: Record<string, string> = { "darwin-arm64": "0.4.0" }
+const HELD: Record<string, string> = {}
 
 const argv = process.argv.slice(2)
 const flag = (name: string) => { const at = argv.indexOf(name); return at >= 0 ? argv[at + 1] : undefined }

@@ -1,6 +1,6 @@
 {
   "name": "codegoblin",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "private": true,
   "type": "module",
   "description": "Local-first AI coding agent with image, 3D and voice generation.",
