@@ -88,9 +88,53 @@ export function target(word, current, tags) {
   return choices.sort((a, b) => (newer(a, b) ? -1 : 1))[0]
 }
 
+const registry = () => process.env.CODEGOBLIN_REGISTRY_URL || "https://registry.npmjs.org"
+
+/**
+ * Whether npm has a program package at `version`: true, false, or nothing when npm could not be asked. The installer
+ * and the programs are separate packages, and one program can be missing while the rest are out: npm checks each by
+ * itself, and took the Mac one of 0.4.1 and 0.4.2 down after they were published (2026-12-16).
+ */
+export async function programPublished(name, version, fetcher = fetch) {
+  try {
+    const response = await fetcher(`${registry()}/${name}/${version}`, { signal: AbortSignal.timeout(6000) })
+    await response.body?.cancel()
+    return response.ok ? true : response.status === 404 ? false : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The version of a program package that npm calls its latest. */
+async function latestProgram(name) {
+  try {
+    const response = await fetch(`${registry()}/${name}/latest`, { signal: AbortSignal.timeout(6000) })
+    const version = response.ok ? (await response.json()).version : undefined
+    return parse(version ?? "") ? version : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Why there is no program to start, and what to type. */
+async function missingProgram(name, self) {
+  const again = "This happens when optional packages are skipped. Install again without --no-optional / --omit=optional:"
+  let version = ""
+  try { version = JSON.parse(fs.readFileSync(path.join(path.dirname(self), "..", "package.json"), "utf8")).version } catch {}
+  if (version && (await programPublished(name, version)) === false) {
+    const older = await latestProgram(name)
+    const what = `CodeGoblin ${version} is not on npm for this computer at the moment (${name} ${version} is missing there).`
+    if (older && older !== version) {
+      const [, commandArgs] = installCommand(installedBy(self), older)
+      return `${what}\nThe newest one that is:\n  ${installedBy(self)} ${commandArgs.join(" ")}`
+    }
+    return `${what} Please try again later.`
+  }
+  return `CodeGoblin's program for this computer (${name}) was not installed with it.\n${again}\n  npm install -g ${PACKAGE}`
+}
+
 async function publishedTags() {
-  const registry = process.env.CODEGOBLIN_REGISTRY_URL || "https://registry.npmjs.org"
-  const response = await fetch(`${registry}/${PACKAGE.replace("/", "%2f")}`, { headers: { accept: "application/vnd.npm.install-v1+json" }, signal: AbortSignal.timeout(15000) })
+  const response = await fetch(`${registry()}/${PACKAGE.replace("/", "%2f")}`, { headers: { accept: "application/vnd.npm.install-v1+json" }, signal: AbortSignal.timeout(15000) })
   if (!response.ok) throw new Error("the npm registry answered " + response.status)
   return (await response.json())["dist-tags"] ?? {}
 }
@@ -112,6 +156,12 @@ async function upgrade(args, self) {
   if (!wanted) {
     console.log(`CodeGoblin ${current} is the newest version.`)
     return 0
+  }
+  const program = platformPackage()
+  if (program && (await programPublished(program, wanted)) === false) {
+    console.log(`CodeGoblin ${wanted} is out, but not for this computer yet: ${program} ${wanted} is not on npm. Staying on ${current}.`)
+    // Asked for by number, it could not be done; otherwise there is simply nothing newer to have yet.
+    return words[0] && parse(words[0]) ? 1 : 0
   }
   const manager = installedBy(self)
   const [command, commandArgs] = installCommand(manager, wanted)
@@ -158,9 +208,10 @@ async function main() {
   const program = process.env.CODEGOBLIN_BIN_PATH || (name && findProgram(path.dirname(self), name))
   if (!program) {
     console.error(name
-      ? `CodeGoblin's program for this computer (${name}) was not installed with it.\nThis happens when optional packages are skipped. Install again without --no-optional / --omit=optional:\n  npm install -g ${PACKAGE}`
+      ? await missingProgram(name, self)
       : `CodeGoblin has no program for ${os.platform()}/${os.arch()} yet. It runs on Windows, Linux and macOS (Apple chips), on x64 and arm64.`)
-    process.exit(1)
+    process.exitCode = 1
+    return
   }
   start(program, args)
 }

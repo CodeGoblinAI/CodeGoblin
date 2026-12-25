@@ -51,6 +51,8 @@ test("asks the registry once a day, answers from memory in between, and says not
   fs.rmSync(file, { force: true })
   let asked = 0
   const registry = (tags: object) => (async (url: string | URL | Request) => {
+    // Found one: is this computer's program out too? Counted apart from the check itself.
+    if (String(url).startsWith("https://registry.npmjs.org/codegoblin-")) return new Response("{}")
     asked++
     expect(String(url)).toBe("https://registry.npmjs.org/@codegoblin-io%2fcodegoblin")
     return new Response(JSON.stringify({ "dist-tags": tags }))
@@ -76,6 +78,60 @@ test("asks the registry once a day, answers from memory in between, and says not
   expect(await availableUpdate({ current: "0.4.0", now: t0, fetcher: down, allowed: true })).toBeUndefined()
   expect(updateLine("0.4.2")).toContain("codegoblin upgrade")
   fs.rmSync(file, { force: true })
+})
+
+// npm took the Mac program of 0.4.1 and 0.4.2 down after they came out, and Macs were still told to upgrade to it.
+test("a version whose program for this computer is not on npm is never offered", async () => {
+  requireSandbox(Global.Path.state, "update tests")
+  const file = path.join(Global.Path.state, "update.json")
+  fs.rmSync(file, { force: true })
+  const asked: string[] = []
+  const registry = (program: number) => (async (url: string | URL | Request) => {
+    asked.push(String(url))
+    return /codegoblin-\w+-\w+\/0\.4\.2$/.test(String(url)) ? new Response("{}", { status: program }) : new Response(JSON.stringify({ "dist-tags": { latest: "0.4.2" } }))
+  }) as unknown as typeof fetch
+  const t0 = 1_800_000_000_000, day = 25 * 3_600_000
+  expect(await availableUpdate({ current: "0.4.0", now: t0, fetcher: registry(404), allowed: true })).toBeUndefined()
+  expect(asked.length).toBe(2)
+  // Remembered for the day, then asked again; once the program is there it is offered. A registry hiccup is not a no.
+  expect(await availableUpdate({ current: "0.4.0", now: t0 + 1000, fetcher: registry(200), allowed: true })).toBeUndefined()
+  expect(await availableUpdate({ current: "0.4.0", now: t0 + day, fetcher: registry(503), allowed: true })).toBe("0.4.2")
+  expect(await availableUpdate({ current: "0.4.0", now: t0 + 2 * day, fetcher: registry(200), allowed: true })).toBe("0.4.2")
+  fs.rmSync(file, { force: true })
+})
+
+test("launcher: with its program missing from npm, `upgrade` stays put and a start says which version works", async () => {
+  const name = launcher.platformPackage()
+  if (!name) return
+  const served = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(request) {
+    const at = new URL(request.url).pathname
+    if (at === `/${name}/latest`) return Response.json({ version: "0.4.0" })
+    if (at.startsWith(`/${name}/`)) return new Response("version not found", { status: at.endsWith("/0.4.0") ? 200 : 404 })
+    return Response.json({ "dist-tags": { latest: "0.4.2" } })
+  } })
+  // An installer with no program beside it, as npm leaves a Mac.
+  const make = (version: string) => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "cg-no-program-"))
+    fs.mkdirSync(path.join(base, "bin"))
+    fs.copyFileSync(path.join(import.meta.dir, "..", "npm", "launcher.mjs"), path.join(base, "bin", "codegoblin.mjs"))
+    fs.writeFileSync(path.join(base, "package.json"), JSON.stringify({ name: launcher.PACKAGE, version }))
+    return path.join(base, "bin", "codegoblin.mjs")
+  }
+  const run = async (file: string, ...args: string[]) => {
+    const child = Bun.spawn(["node", file, ...args], { env: { ...process.env, CODEGOBLIN_REGISTRY_URL: `http://127.0.0.1:${served.port}`, CODEGOBLIN_BIN_PATH: "" }, stdout: "pipe", stderr: "pipe" })
+    const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
+    return { said: out + err, code }
+  }
+  try {
+    const [start, upgrade, asked, skipped] = await Promise.all([run(make("0.4.2")), run(make("0.4.0"), "upgrade"), run(make("0.4.0"), "upgrade", "0.4.2"), run(make("0.4.0"))])
+    expect(start.said).toContain(`CodeGoblin 0.4.2 is not on npm for this computer at the moment`)
+    expect(start.said).toContain("install -g @codegoblin-io/codegoblin@0.4.0")
+    expect(start.code).toBe(1)
+    expect(upgrade).toEqual({ said: `CodeGoblin 0.4.2 is out, but not for this computer yet: ${name} 0.4.2 is not on npm. Staying on 0.4.0.\n`, code: 0 })
+    expect(asked.code).toBe(1)
+    // The program is on npm and simply was not installed: the old advice is the right one.
+    expect(skipped.said).toContain("optional packages are skipped")
+  } finally { served.stop(true) }
 })
 
 test("`upgrade` and `update` are both the upgrade command", () => {

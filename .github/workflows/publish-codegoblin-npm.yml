@@ -139,7 +139,8 @@ jobs:
   publish:
     needs: [build, verify]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Long enough to wait for npm's own checks between the programs and the installer.
+    timeout-minutes: 90
     permissions:
       contents: read
       # Lets npm see which repository and workflow this is. It is the whole credential.
@@ -178,6 +179,19 @@ jobs:
             if npm view "$name@$VERSION" version >/dev/null 2>&1; then
               echo "$name@$VERSION is already published - left as it is"
               continue
+            fi
+            # The installer is what moves "latest", so it waits until npm shows all five programs. npm checks each
+            # package by itself, and one can be held or refused: 0.4.1 and 0.4.2 went out with no Mac program.
+            if [ "$dir" = "codegoblin" ] && [ "$DRY_RUN" != "true" ]; then
+              waited_until=$((SECONDS + 2700))
+              for program in codegoblin-windows-x64 codegoblin-windows-arm64 codegoblin-linux-x64 codegoblin-linux-arm64 codegoblin-darwin-arm64; do
+                while [ "$SECONDS" -lt "$waited_until" ]; do
+                  if [ "$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$program/$VERSION")" = "200" ]; then echo "$program@$VERSION is on npm"; continue 2; fi
+                  sleep 30
+                done
+                echo "::error::$program@$VERSION is still not on npm after 45 minutes. The installer was not published, so nobody is offered $VERSION. Run this again once it is there."
+                exit 1
+              done
             fi
             if [ "$DRY_RUN" = "true" ]; then
               (cd "dist/$dir" && npm publish --access public --tag "$TAG" --dry-run)

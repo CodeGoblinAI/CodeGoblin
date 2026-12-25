@@ -75,7 +75,26 @@ export function checksAllowed(env: NodeJS.ProcessEnv = process.env, version = In
   return config?.autoupdate !== false
 }
 
-type Saved = { checkedAt: number; tags: Record<string, unknown> }
+/** The npm package with the program for this computer (npm/launcher.mjs has the full list). */
+const programPackage = () => `codegoblin-${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`
+
+/**
+ * Whether npm has this computer's program at `version`. Only a clear "no such version" counts as no. npm took the
+ * Mac program of 0.4.1 and 0.4.2 down hours after they came out (2026-12-16) while the installer stayed, and
+ * everyone on a Mac was still told to upgrade - to a CodeGoblin that could not start.
+ */
+export async function programPublished(version: string, fetcher: typeof fetch = fetch): Promise<boolean> {
+  try {
+    const response = await fetcher(`${REGISTRY()}/${programPackage()}/${version}`, { signal: AbortSignal.timeout(4000) })
+    await response.body?.cancel()
+    return response.status !== 404
+  } catch {
+    return true
+  }
+}
+
+/** `missing`: the offered version whose program for this computer was not on npm at the last check. */
+type Saved = { checkedAt: number; tags: Record<string, unknown>; missing?: string }
 
 /**
  * The newer version, if there is one - asking the registry at most once a
@@ -93,14 +112,17 @@ export async function availableUpdate(options: { current?: string; now?: number;
   } catch {}
   if (!saved || now - saved.checkedAt > DAY || now < saved.checkedAt) {
     try {
-      saved = { checkedAt: now, tags: await publishedTags(options.fetcher) }
+      const tags = await publishedTags(options.fetcher)
+      const found = offered(current, tags)
+      saved = { checkedAt: now, tags, ...(found && !(await programPublished(found, options.fetcher)) ? { missing: found } : {}) }
       await fs.mkdir(Global.Path.state, { recursive: true })
       await fs.writeFile(file(), JSON.stringify(saved), "utf8")
     } catch {
       // Keep what was known; try again next start.
     }
   }
-  return saved ? offered(current, saved.tags) : undefined
+  const found = saved && offered(current, saved.tags)
+  return found && found !== saved?.missing ? found : undefined
 }
 
 /** The one line shown when there is something newer. */
