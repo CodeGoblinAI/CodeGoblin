@@ -8,7 +8,8 @@ import { BrowserConsent } from "../src/web/consent"
  * for the life of the conversation, so the second question went nowhere.
  */
 const shell = (command: string) => JSON.stringify({ command })
-type Sent = { id: string; tool?: string; cover?: string; type?: string }
+type Sent = { id: string; tool?: string; cover?: string; type?: string; decision?: string }
+const asks = (events: Sent[]) => events.filter((event) => event.type === "permission").length
 
 describe("asking the browser for consent", () => {
   test("changing mode releases pending requests only for that conversation", async () => {
@@ -34,7 +35,7 @@ describe("asking the browser for consent", () => {
 
     const one = consent.forSession("s1", (event) => first.push(event as Sent))
     const asked = one.decide("shell", shell("git status"))
-    expect(first.length).toBe(1)
+    expect(asks(first)).toBe(1)
     // Answered the way /api/permission answers it.
     consent.answer(first[0]!.id, "once")
     expect((await asked).allowed).toBe(true)
@@ -44,10 +45,27 @@ describe("asking the browser for consent", () => {
     const two = consent.forSession("s1", (event) => second.push(event as Sent))
     expect(two).toBe(one)
     const again = two.decide("shell", shell("npm test"))
-    expect(second.length).toBe(1)
-    expect(first.length).toBe(1)
+    expect(asks(second)).toBe(1)
+    expect(asks(first)).toBe(1)
     consent.answer(second[0]!.id, "once")
     expect((await again).allowed).toBe(true)
+  })
+
+  test("a page that starts watching late gets what is still waiting, and the others hear it was answered", async () => {
+    const consent = new BrowserConsent()
+    const sent: Sent[] = []
+    const permissions = consent.forSession("late", (event) => sent.push(event as Sent))
+    const asked = permissions.decide("shell", shell("git push"))
+    const replied = consent.askerFor("late", (event) => sent.push(event as Sent))({ question: "Which?", options: [{ label: "A" }, { label: "B" }] } as never)
+    expect(consent.unanswered("late")).toEqual(sent)
+    expect(consent.unanswered("late")).toHaveLength(2)
+    expect(consent.unanswered("another")).toEqual([])
+    consent.answer(sent[0]!.id, "once")
+    expect((await asked).allowed).toBe(true)
+    expect(sent.at(-1)).toEqual({ type: "permission_answered", id: sent[0]!.id, decision: "once" })
+    consent.answerQuestion(sent[1]!.id, ["A"])
+    expect(await replied).toEqual(["A"])
+    expect(consent.unanswered("late")).toEqual([])
   })
 
   test("an approval lasts the whole conversation, across messages", async () => {

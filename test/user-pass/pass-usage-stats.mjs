@@ -2,6 +2,7 @@
 // the first start says what is sent and sends nothing, keeping it on sends one message a day per app with only the
 // five fields, turning it off sends nothing, and /status says which it is. Both apps.
 // Shawn, 2026-12-12: "set up that tracker... make it very clear that it's set up. like super duper clear."
+import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import http from "node:http"
 import path from "node:path"
@@ -15,7 +16,9 @@ const counter = http.createServer((request, response) => {
 })
 await new Promise((resolve) => counter.listen(0, "127.0.0.1", resolve))
 // The harness turns usage stats off for every pass (DO_NOT_TRACK=1); this one acts as a released build instead.
-const released = { CODEGOBLIN_VERSION: "0.4.1", DO_NOT_TRACK: "", CODEGOBLIN_USAGE_URL: `http://127.0.0.1:${counter.address().port}/v1/start`, CODEGOBLIN_DISABLE_AUTOUPDATE: "1" }
+// A built program (CG_BIN) reports its own version, whatever the environment says.
+const VERSION = process.env.CG_BIN ? execFileSync(process.env.CG_BIN, ["--version"], { encoding: "utf8" }).trim() : "0.4.1"
+const released = { CODEGOBLIN_VERSION: VERSION, DO_NOT_TRACK: "", CODEGOBLIN_USAGE_URL: `http://127.0.0.1:${counter.address().port}/v1/start`, CODEGOBLIN_DISABLE_AUTOUPDATE: "1" }
 const model = await fakeModel(async () => ({ text: "ok" }))
 const screenOf = (t) => plain(t.out.split("\x1b[2J").at(-1)).replace(/\r/g, "")
 const waitFor = async (test, ms) => { for (let waited = 0; waited < ms; waited += 100) { if (test()) return true; await delay(100) } return test() }
@@ -39,7 +42,7 @@ try {
   await waitFor(() => received.length >= 1, 8000)
   await delay(800)
   check("terminal, second start: no dialog this time", !/Keep it on/.test(screenOf(t)))
-  check("terminal, second start: one message, with only the five fields", received.length === 1 && JSON.stringify(Object.keys(received[0]).sort()) === FIELDS && received[0].surface === "terminal" && received[0].version === "0.4.1", JSON.stringify(received))
+  check("terminal, second start: one message, with only the five fields", received.length === 1 && JSON.stringify(Object.keys(received[0]).sort()) === FIELDS && received[0].surface === "terminal" && received[0].version === VERSION, JSON.stringify(received))
   t.write("/status"); await delay(300); t.write("\r"); await delay(900)
   check("terminal /status: usage stats on, and what that means", /usage stats\s+on - one anonymous "app started" a day/.test(screenOf(t)), screenOf(t).split("\n").filter((line) => /usage/.test(line)).join(" | "))
   t.kill(); await delay(800)

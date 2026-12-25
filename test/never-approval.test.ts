@@ -79,6 +79,7 @@ describe('"never for this session"', () => {
     expect(consent.answer(events[0]!.id, "never")).toBe(true)
     expect((await waiting).allowed).toBe(false)
     expect((await permissions.decide("shell", shell("git push"))).allowed).toBe(false)
-    expect(events.length).toBe(1)
+    // Asked once; the other event says it was answered.
+    expect(events.filter((event) => (event as { type?: string }).type === "permission").length).toBe(1)
   })
 })
