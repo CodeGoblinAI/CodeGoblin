@@ -65,7 +65,7 @@ function navigation(fetcher: (url: string) => Promise<unknown>, catalog = async 
     const setModel = () => true, showUsage = () => {}, turn = () => {}, emptyState = () => {}
     const activityReset = () => {}, refreshSessions = () => {}, note = text => notices.push(text)
     const unread = new Set()
-    const busy = false, followTurn = async () => {}, typedRow = () => {}, showMedia = () => {}, earlierNotice = () => ""
+    const busy = false, canLeaveAnswer = () => false, leaveAnswer = () => true, followTurn = async () => {}, typedRow = () => {}, showMedia = () => {}, earlierNotice = () => ""
     ${openSource}
     ${drawSource}
     return { openSession, cancel: () => sessionNavigation.cancel(), state: () => ({

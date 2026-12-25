@@ -10,7 +10,8 @@ const project = tempDir("cg-webeffort-project-")
 const outside = fs.mkdtempSync(path.join(os.tmpdir(), "cg desktop-"))
 const shot = path.join(outside, "screen shot.png")
 fs.writeFileSync(shot, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"))
-const w = await web({ model, cwd: project })
+// With a key (never used here: nothing is sent on it) - without one, choosing the model asks for the key first.
+const w = await web({ model, cwd: project, extraEnv: { REFUSELESS_API_KEY: "test-key-not-real" } })
 // By provider and name: a live list can add a model of the same name under another provider, listed first.
 // Experiential Labs added its own MiniMax M3.1 Flash (no effort levels), and the plain name picked that one.
 const pick = async (name) => {

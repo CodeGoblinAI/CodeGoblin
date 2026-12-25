@@ -1469,6 +1469,7 @@ async function handle(request: Request, server?: Bun.Server<TerminalSocket["data
           try { controller.close() } catch {}
         }
         push({ type: "following", id })
+        for (const event of consent.unanswered(id)) push(event)
         void active.done.then(() => setTimeout(end, 20))
         request.signal.addEventListener("abort", end)
       },

@@ -657,6 +657,10 @@ let deferredFront = false
  * the "interjected" event shows each where it joined - or the answer ends first and they go as their own.
  */
 const steering = new Map()
+// Taken by the model before the page heard its message had arrived (a question's reply is read at once): without this
+// the message was then listed as still waiting, and sent a second time when the answer ended.
+const takenEarly = new Set()
+let steersOnTheWay = 0
 let sentNowAt = 0
 let draining = false
 /** `message`: what was typed, for a queued message - so it can be taken back into the box (renderQueued). */
@@ -1380,7 +1384,7 @@ function permissionPrompt(event) {
     if (box.dataset.permissionState !== "answering") return
     if (response?.ok) {
       // Said as what happened: a card that ended on "reject" read like a button still to press.
-      resolvePermission(box, { once: "allowed once", always: "allowed for this session", reject: "rejected", never: "refused for this session" }[decision] || (chosen ? chosen.label.toLowerCase() : decision))
+      resolvePermission(box, ANSWERED[decision] || (chosen ? chosen.label.toLowerCase() : decision))
       return
     }
     if (response?.status === 404) {
@@ -1512,6 +1516,8 @@ function questionPrompt(event) {
   } else updateJump()
 }
 
+const ANSWERED = { once: "allowed once", always: "allowed for this session", reject: "rejected", never: "never for this session" }
+const cardFor = (id) => [...thread.querySelectorAll(".permission")].find((box) => (box.dataset.permission || box.dataset.question) === id)
 function resolvePermission(box, label) {
   box.dataset.permissionState = "resolved"
   const done = document.createElement("span")
@@ -1817,7 +1823,9 @@ function earlierNotice(hidden, archived) {
 }
 
 async function openSession(id) {
-  if (deferUntilIdle(() => openSession(id), "open conversation")) return
+  // Already open and working: there is nothing to open.
+  if (busy && id === sessionId) { closeMobilePanels(false); return }
+  if (!canLeaveAnswer() && deferUntilIdle(() => openSession(id), "open conversation")) return
   closeMobilePanels(false)
   const request = sessionNavigation.begin()
   updateSessionNavigation()
@@ -1827,6 +1835,8 @@ async function openSession(id) {
     if (!data?.session) { note("Could not open that conversation. Your current conversation and draft are unchanged; try again."); return }
     if (data.selection && !modelOptions.some((option) => option.value === data.selection)) await loadProviders()
     if (!sessionNavigation.current(request)) return
+    // Left only now that the other one is here to show; a message may have been queued meanwhile.
+    if (busy && !leaveAnswer()) { deferUntilIdle(() => openSession(id), "open conversation"); return }
     sessionId = id
     unread.delete(id)
     currentAgent = data.session.agent || ""
@@ -3758,6 +3768,28 @@ async function submit() {
   await readTurn(response, request, turnStarted)
 }
 
+// The answer this page is reading now (its AbortController), while readTurn runs.
+let reading = null
+/**
+ * Stops watching the running answer without stopping it, to look at another conversation: the server works on, the
+ * list marks it working, and opening it again follows it. False when this page has to stay - messages wait here for
+ * the answer's end and would go to the wrong conversation, or what runs is not an answer (a picture, /compact).
+ */
+const canLeaveAnswer = () => Boolean(busy && reading && sessionId && !stopRequested && !deferredActions.length && !steering.size && !steersOnTheWay)
+function leaveAnswer() {
+  if (!canLeaveAnswer()) return false
+  const left = sessionId
+  reading.left = true
+  reading.abort()
+  reading = null
+  controller = null
+  setBusy(false)
+  endedHereAt = 0
+  runningElsewhere.add(left)
+  paintSessionStates()
+  return true
+}
+
 /** The live events of the answer running in a conversation, or null when none is running there. */
 async function followStream(id, signal) {
   const response = await fetch("/api/follow?session=" + encodeURIComponent(id), { cache: "no-store", signal }).catch(() => null)
@@ -3801,6 +3833,7 @@ async function redrawSaved(id) {
  * when it ends.
  */
 async function readTurn(response, request, turnStarted, followed = false) {
+  reading = request
   let body = null
   let raw = ""
   // An answer is drawn at most once a frame, four times a second once it is long. Re-rendering the whole
@@ -3947,7 +3980,7 @@ async function readTurn(response, request, turnStarted, followed = false) {
           foldThinking(stepThinking); body = null; thinking = null; stepThinking = null
           ;(event.ids || []).forEach((id, index) => {
             const sent = steering.get(id)
-            steering.delete(id)
+            if (!steering.delete(id)) takenEarly.add(id)
             turn("user", sent?.text ?? String(event.shown?.[index] ?? ""), sent?.images)
           })
           renderQueued()
@@ -3969,8 +4002,14 @@ async function readTurn(response, request, turnStarted, followed = false) {
         if (event.type === "attached") note("attached " + event.files.join(", "))
         if (event.type === "usage") showUsage(event)
         if (event.type === "plan") { planItems = event.todos; renderActivity() }
-        if (event.type === "permission") { body = null; permissionPrompt(event) }
-        if (event.type === "question") { body = null; questionPrompt(event); void answerWithQueued() }
+        // Sent again to a page that starts following: a card it already shows is not drawn twice.
+        if (event.type === "permission" && !cardFor(event.id)) { body = null; permissionPrompt(event) }
+        if (event.type === "question" && !cardFor(event.id)) { body = null; questionPrompt(event); void answerWithQueued() }
+        // Answered in another window.
+        if (event.type === "permission_answered") {
+          const box = cardFor(event.id)
+          if (box?.dataset.permissionState === "pending") resolvePermission(box, ANSWERED[event.decision] || "rejected")
+        }
         // Answered by a message sent to the model while it waited (steerMessage): the card says so and closes.
         if (event.type === "question_resolved") questionAnsweredInChat(event.id)
         if (event.type === "permission_resolved") {
@@ -4082,6 +4121,8 @@ async function readTurn(response, request, turnStarted, followed = false) {
   } catch {
     interrupted = true
   }
+  // Another conversation is open now (leaveAnswer): nothing of this one is drawn into it.
+  if (request.left) { clearTimeout(drawTimer); return }
 
   // The stream broke but the answer may well be running still: the server works on whether or not a page watches.
   // Followed again, it keeps its Stop and what is sent meanwhile waits for it, instead of an idle page whose every
@@ -4089,6 +4130,7 @@ async function readTurn(response, request, turnStarted, followed = false) {
   let again = null
   if (!stopRequested && !request.signal.aborted && (interrupted || !finished)) {
     again = sessionId ? await followStream(sessionId) : null
+    if (request.left) { void again?.body?.cancel().catch(() => {}); return }
     if (!again) turn("agent", chatFailure(false, true).message)
   }
   drawNow()
@@ -4104,6 +4146,7 @@ async function readTurn(response, request, turnStarted, followed = false) {
   if (followed && sessionId) {
     stopRequested = false
     await redrawSaved(sessionId)
+    if (request.left) return
     refreshSessions()
   }
   // The server can close the stream before the abort lands, so the read loop
@@ -4120,6 +4163,7 @@ async function readTurn(response, request, turnStarted, followed = false) {
   drawNow()
   foldThinking(stepThinking)
   stopRequested = false
+  reading = null
   setBusy(false)
   controller = null
 }
@@ -4177,11 +4221,14 @@ async function steerMessage(message) {
   const text = message.text || ""
   const sending = message.images || []
   const sendingPastes = message.pastes || []
+  steersOnTheWay++
   const answer = await fetch("/api/steer", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ sessionId, text, images: sending.filter((each) => each.dataUrl), files: sending.filter((each) => each.text !== undefined), pastes: sendingPastes }),
   }).then((response) => response.json()).catch(() => ({ ok: false }))
+  steersOnTheWay--
+  if (answer.ok && answer.id && takenEarly.delete(answer.id)) return
   if (answer.ok && answer.id) {
     steering.set(answer.id, message)
     renderQueued()
@@ -4366,7 +4413,7 @@ input.onkeydown = (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (busy && enterSendsNow() && input.value.trim()) void steerNow(); else submit() }
 }
 document.getElementById("new-session").onclick = () => {
-  if (!deferUntilIdle(() => runCommand("/clear"), "new conversation")) void runCommand("/clear")
+  if (leaveAnswer() || !deferUntilIdle(() => runCommand("/clear"), "new conversation")) void runCommand("/clear")
 }
 
 /**
@@ -4581,17 +4628,22 @@ let terminal = null
 let terminalSocket = null
 let terminalFit = null
 
+// One promise per file: a second press while it was still on its way took "asked for" as "here", and the terminal
+// then stayed broken until a reload.
+const vendorFiles = new Map()
 function loadOnce(tag, attrs) {
-  return new Promise((resolve, reject) => {
-    const key = attrs.src || attrs.href
-    if (document.querySelector(`[data-vendor="${key}"]`)) return resolve()
+  const key = attrs.src || attrs.href
+  if (vendorFiles.has(key)) return vendorFiles.get(key)
+  const loading = new Promise((resolve, reject) => {
     const el = document.createElement(tag)
     Object.assign(el, attrs)
     el.dataset.vendor = key
     el.onload = () => resolve()
-    el.onerror = () => reject(new Error("could not load " + key))
+    el.onerror = () => { vendorFiles.delete(key); el.remove(); reject(new Error("could not load " + key)) }
     document.head.appendChild(el)
   })
+  vendorFiles.set(key, loading)
+  return loading
 }
 
 async function openTerminal() {
@@ -4606,6 +4658,9 @@ async function openTerminal() {
     note("The terminal could not load: " + error.message)
     return
   }
+  // Closed again, or opened by a second press, while its files were on their way.
+  if (terminalPanel.hidden) return
+  if (terminalSocket) { terminal?.focus(); return }
   const view = document.getElementById("terminal-view")
   if (!terminal) {
     terminal = new window.Terminal({ fontSize: 13, cursorBlink: true, convertEol: false, scrollback: 5000, theme: { background: "#0b0e0c" } })

@@ -58,6 +58,16 @@ try {
   check("and the queue is empty", await page.evaluate(() => document.getElementById("queued").hidden))
   const sentTwice = model.seen.filter((body) => text(body.messages.at(-1)?.content) === "queued thought").length
   check("it reached the model once", sentTwice === 1, String(sentTwice))
+
+  // The model takes the reply before the page hears it arrived: it used to go again as a message of its own.
+  await page.route("**/api/steer", async (route) => { const response = await route.fetch(); await delay(1500); await route.fulfill({ response }) })
+  await w.send("ask me once more", 1200)
+  await w.box.fill("late receipt"); await page.keyboard.press("Enter")
+  await delay(3500)
+  await page.unroute("**/api/steer")
+  const late = model.seen.filter((body) => text(body.messages.at(-1)?.content) === "late receipt").length
+  check("a slow receipt does not send it twice", late === 1, String(late))
+  await until(async () => !(await busy()), 3000)
   check("no page errors", w.errors.length === 0, w.errors.join(" | "))
 } catch (error) { check("question reply pass", false, error.stack || error.message) } finally { await w.close() }
 model.close()

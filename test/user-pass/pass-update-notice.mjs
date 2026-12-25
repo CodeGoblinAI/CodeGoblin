@@ -12,9 +12,14 @@ process.env.CG_BIN ??= path.join(root, "dist", `codegoblin-${names[process.platf
 if (!fs.existsSync(process.env.CG_BIN)) { console.log("no built program - run: bun script/build.ts"); process.exit(1) }
 const { check, failed, fakeModel, tempDir, tui, web, delay } = await import("./harness.mjs")
 
-let asked = 0
+let asked = 0, askedProgram = 0
 const tags = { latest: "9.9.9" }
-const registry = http.createServer((request, response) => { asked++; response.setHeader("content-type", "application/json"); response.end(JSON.stringify({ "dist-tags": tags })) })
+let programThere = true
+// The second look is whether this computer's program of that version is on npm: a release can lack one.
+const registry = http.createServer((request, response) => {
+  if (/codegoblin-(windows|linux|darwin)/.test(request.url)) { askedProgram++; response.statusCode = programThere ? 200 : 404; return response.end("{}") }
+  asked++; response.setHeader("content-type", "application/json"); response.end(JSON.stringify({ "dist-tags": tags }))
+})
 await new Promise((resolve) => registry.listen(0, "127.0.0.1", resolve))
 const extraEnv = { CODEGOBLIN_REGISTRY_URL: "http://127.0.0.1:" + registry.address().port, CODEGOBLIN_DISABLE_AUTOUPDATE: "" }
 const model = await fakeModel(() => ({ text: "hello" }))
@@ -33,7 +38,7 @@ const LINE = /CodeGoblin 9\.9\.9 is out - run `codegoblin upgrade` when you want
     check("TUI: it is gone once the conversation starts", !LINE.test(t.screen()), t.screen().slice(-300))
   } catch (error) { check("TUI pass", false, error.message) } finally { t.kill() }
 }
-check("the registry was asked once", asked === 1, "asked " + asked)
+check("the registry was asked once, and once for the program", asked === 1 && askedProgram === 1, `asked ${asked}, program ${askedProgram}`)
 {
   // Same profile, same day: answered from memory.
   const w = await web({ model, cwd: project, profile, extraEnv })
@@ -44,7 +49,7 @@ check("the registry was asked once", asked === 1, "asked " + asked)
     check("web: no console errors", w.errors.length === 0, w.errors.join(" | "))
   } catch (error) { check("web pass", false, error.message) } finally { await w.close() }
 }
-check("a second start the same day did not ask again", asked === 1, "asked " + asked)
+check("a second start the same day did not ask again", asked === 1 && askedProgram === 1, `asked ${asked}, program ${askedProgram}`)
 {
   // Switched off: silent, and the registry never hears from it.
   const t = await tui({ model, cwd: project, profile: tempDir("cg-update-off-"), extraEnv: { ...extraEnv, CODEGOBLIN_DISABLE_AUTOUPDATE: "1" } })
@@ -54,12 +59,21 @@ check("a second start the same day did not ask again", asked === 1, "asked " + a
   } catch (error) { check("off pass", false, error.message) } finally { t.kill() }
 }
 {
+  // Newer, but npm has no program for this computer (0.4.1 and 0.4.2 on a Mac): nothing to offer.
+  programThere = false
+  const t = await tui({ model, cwd: project, profile: tempDir("cg-update-missing-"), extraEnv })
+  try {
+    await delay(3000)
+    check("newer, but not for this computer: it says nothing", !/is out/.test(t.screen()) && asked === 2, "asked " + asked)
+  } catch (error) { check("missing pass", false, error.message) } finally { t.kill() }
+}
+{
   // Already newest: silent.
   tags.latest = "0.0.1"
   const t = await tui({ model, cwd: project, profile: tempDir("cg-update-same-"), extraEnv })
   try {
     await delay(3000)
-    check("nothing newer: it asks and says nothing", !/is out/.test(t.screen()) && asked === 2, "asked " + asked)
+    check("nothing newer: it asks and says nothing", !/is out/.test(t.screen()) && asked === 3, "asked " + asked)
   } catch (error) { check("newest pass", false, error.message) } finally { t.kill() }
 }
 registry.close(); model.close()

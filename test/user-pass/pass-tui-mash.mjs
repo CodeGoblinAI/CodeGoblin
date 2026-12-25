@@ -120,15 +120,15 @@ try {
   t.write(ctrl("u")); await delay(200)
   await type(t, "slow three"); t.write(ENTER)
   await waitFor(t, () => /esc to stop/.test(screenOf(t)), 5000)
-  await type(t, "the follow up"); t.write(ENTER); await delay(300)
-  check("queue: a message typed during an answer waits, then is sent by itself", /queued/.test(screenOf(t)) && await sent(t, "the follow up", 12000))
+  await type(t, "the follow up"); t.write(ENTER)
+  check("queue: a message typed during an answer waits, then is sent by itself", await waitFor(t, () => /queued/.test(screenOf(t)), 2500) && await sent(t, "the follow up", 12000))
 
   // ---- Ctrl+C once ----
   await delay(800)
-  await type(t, "a draft"); t.write(ctrl("c")); await delay(300)
-  const clearedByC = empty(t)
-  t.write(ctrl("z")); await delay(250)
-  check("Ctrl+C: once, it clears the draft (Ctrl+Z brings it back) and the app stays", clearedByC && boxOf(t) === "a draft" && /Ctrl\+C again quits|ask ·/.test(screenOf(t)), boxOf(t))
+  await type(t, "a draft"); await waitFor(t, () => boxOf(t) === "a draft", 2500); t.write(ctrl("c"))
+  const clearedByC = await waitFor(t, () => empty(t), 2500)
+  t.write(ctrl("z"))
+  check("Ctrl+C: once, it clears the draft (Ctrl+Z brings it back) and the app stays", clearedByC && await waitFor(t, () => boxOf(t) === "a draft", 2500) && /Ctrl\+C again quits|ask ·/.test(screenOf(t)), boxOf(t))
   t.write(ctrl("u")); await delay(200)
 
   // ---- keys with no job here ----
@@ -146,7 +146,7 @@ try {
   for (const [cols, rows] of [[60, 20], [200, 60], [30, 10], [120, 30], [45, 50], [180, 15], [80, 24], [140, 42]]) { t.term.resize(cols, rows); await delay(60) }
   await delay(600)
   await type(t, "after resize"); t.write(ENTER)
-  check("resize: thrashing the window size leaves it working", await sent(t, "after resize") && /ask ·/.test(screenOf(t)))
+  check("resize: thrashing the window size leaves it working", await sent(t, "after resize") && await waitFor(t, () => /ask ·/.test(screenOf(t)), 3000))
 
   // ---- mouse ----
   for (let n = 0; n < 40; n++) {

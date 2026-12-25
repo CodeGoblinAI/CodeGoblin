@@ -27,7 +27,7 @@ try {
   const before = model.seen.length
   await delay(800)
   t.write("plain question\r"); await t.until(() => model.seen.length > before, 10000, "second"); await delay(500)
-  check("TUI: the next ordinary message has no subagents again", !last.tools.includes("task"), last.tools.join(","))
+  check("TUI: the next ordinary message is not told to start a subagent", !/Start the explore subagent/.test(last.user) && /plain question/.test(last.user), last.user.slice(0, 200))
 } catch (error) { check("TUI pass", false, error.message) } finally { t.kill() }
 
 // --- Web ---

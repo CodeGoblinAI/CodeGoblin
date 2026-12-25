@@ -19,7 +19,7 @@ import type { Answer, AskUser } from "../core/question"
 export class BrowserConsent {
   private permissions = new Map<string, Permissions>()
   private streams = new Map<string, (event: unknown) => void>()
-  private waiting = new Map<string, { sessionId: string; tool: string; detail: string; resolve: (decision: Decision) => void }>()
+  private waiting = new Map<string, { sessionId: string; tool: string; detail: string; event: unknown; resolve: (decision: Decision) => void }>()
   /** Makes every question's id its own: a subagent and the main agent can ask about the same tool at once. */
   private asked = 0
 
@@ -39,10 +39,11 @@ export class BrowserConsent {
       (tool, detail, cover, from) =>
         new Promise<Decision>((resolve) => {
           const id = sessionId + ":" + tool + ":" + ++this.asked
-          this.waiting.set(id, { sessionId, tool, detail, resolve })
           // `asked` is the same readable summary the TUI shows; `detail` stays raw.
           // `label` is the tool as a person reads it: "browser: click", not mcp__browser__click.
-          this.streams.get(sessionId)?.({ type: "permission", id, tool, label: toolLabel(tool), detail, asked: askedFor(tool, detail), cover, ...(from ? { from } : {}) })
+          const event = { type: "permission", id, tool, label: toolLabel(tool), detail, asked: askedFor(tool, detail), cover, ...(from ? { from } : {}) }
+          this.waiting.set(id, { sessionId, tool, detail, event, resolve })
+          this.streams.get(sessionId)?.(event)
         }),
     )
     this.permissions.set(sessionId, created)
@@ -59,6 +60,8 @@ export class BrowserConsent {
     const waiting = this.waiting.get(id)
     if (!waiting) return false
     this.waiting.delete(id)
+    // The other windows on this conversation show the same card: it closes there too.
+    this.streams.get(waiting.sessionId)?.({ type: "permission_answered", id, decision })
     waiting.resolve(DECISIONS.some((choice) => choice.id === decision) ? (decision as Decision) : "reject")
     return true
   }
@@ -83,7 +86,15 @@ export class BrowserConsent {
     return [...this.waiting.keys()]
   }
 
-  private questions = new Map<string, { sessionId: string; resolve: (answer: Answer) => void }>()
+  private questions = new Map<string, { sessionId: string; event: unknown; resolve: (answer: Answer) => void }>()
+
+  /**
+   * What a conversation is waiting on, as it was first asked, for a page that starts watching now. It was only ever
+   * sent once, so a page reloaded or opened while the model waited showed no card, and the answer hung until Stop.
+   */
+  unanswered(sessionId: string): unknown[] {
+    return [...this.waiting.values(), ...this.questions.values()].filter((each) => each.sessionId === sessionId).map((each) => each.event)
+  }
 
   /**
    * The model's question tool for a conversation: the question goes down the
@@ -96,9 +107,10 @@ export class BrowserConsent {
       new Promise((resolve) => {
         if (signal?.aborted) return resolve(undefined)
         const id = sessionId + ":question:" + ++this.asked
-        this.questions.set(id, { sessionId, resolve })
+        const event = { type: "question", id, question }
+        this.questions.set(id, { sessionId, event, resolve })
         signal?.addEventListener("abort", () => { if (this.questions.delete(id)) resolve(undefined) }, { once: true })
-        this.streams.get(sessionId)?.({ type: "question", id, question })
+        this.streams.get(sessionId)?.(event)
       })
   }
 
