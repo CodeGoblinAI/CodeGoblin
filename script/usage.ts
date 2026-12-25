@@ -4,18 +4,26 @@
 // Needs Wrangler logged in to the Cloudflare account that holds codegoblin-usage (npx wrangler login), and
 // CLOUDFLARE_ACCOUNT_ID when that login has more than one account.
 import { spawnSync } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 
 const days = Math.max(1, Number(process.argv[2]) || 30)
 const since = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10)
 
+/** The newest Wrangler npx has already fetched, or one in node_modules. npx itself refuses to run a cached copy once a newer version is out. */
+function wrangler(): string {
+  const cache = process.platform === "win32" ? path.join(process.env.LOCALAPPDATA ?? "", "npm-cache", "_npx") : path.join(os.homedir(), ".npm", "_npx")
+  const places = [path.join(import.meta.dir, "..")].concat(fs.existsSync(cache) ? fs.readdirSync(cache).map((name) => path.join(cache, name)) : [])
+  const found = places.map((place) => path.join(place, "node_modules", "wrangler", "bin", "wrangler.js")).filter((file) => fs.existsSync(file))
+  if (!found.length) throw new Error("Wrangler is not on this computer yet. Run: npx wrangler login")
+  return found.sort((x, y) => fs.statSync(y).mtimeMs - fs.statSync(x).mtimeMs)[0]!
+}
+
 function query(sql: string): Record<string, unknown>[] {
-  // npx is a .cmd on Windows, so it goes through the shell there - which splits an unquoted argument at its spaces.
-  const command = process.platform === "win32" ? '"' + sql + '"' : sql
-  const run = spawnSync("npx", ["--no-install", "wrangler", "d1", "execute", "codegoblin-usage", "--remote", "--json", "--command", command], {
+  const run = spawnSync("node", [wrangler(), "d1", "execute", "codegoblin-usage", "--remote", "--json", "--command", sql], {
     cwd: path.join(import.meta.dir, "..", "telemetry"),
     encoding: "utf8",
-    shell: process.platform === "win32",
     env: { ...process.env, WRANGLER_HIDE_BANNER: "true" },
   })
   if (run.status !== 0) throw new Error((run.stderr || run.stdout).trim().split("\n").slice(-3).join("\n"))
