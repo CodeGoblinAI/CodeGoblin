@@ -16,6 +16,10 @@ test("a saved pick of a retired model opens the model that replaced it", () => {
     const selection = resolveSelection(old)!
     expect(selection.provider.id + "/" + selection.model.id).toBe("deepseek/deepseek-flash")
   }
+  // Xiaomi's dead V2.5 and V2 ids go to the V2.6 model at the same price; the Ultraspeed one has no equal and is not guessed at.
+  expect(resolveSelection("xiaomi/mimo-v2.5")?.model.id).toBe("mimo-v2.6-flash")
+  expect(resolveSelection("xiaomi/mimo-v2-pro")?.model.id).toBe("mimo-v2.6-pro")
+  expect(resolveSelection("xiaomi/mimo-v2.5-pro-ultraspeed")).toBeUndefined()
   expect(currentModelId("zai/glm-5.3-flash")).toBe("zai/glm-5.3-flash")
   expect(currentModelId("refuseless/deepseek-v4.1-flash-abliterated")).toBe("refuseless/deepseek-v4.1-flash-abliterated")
 })

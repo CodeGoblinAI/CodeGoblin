@@ -22,7 +22,7 @@ import { contextFor, installedModels, readPrefs, toolsFor } from "./local-runtim
 import { cachedExperientialModels, fetchExperientialModels } from "./experiential"
 import { cachedRefuselessModels, fetchRefuselessModels } from "./refuseless"
 import { EFFORT_NAMES } from "./settings"
-import { acceptAddress, addressNotices, asProvider, catalogPrices, catalogVision, loadCatalog, rememberCatalogEnv, type CatalogProvider } from "./catalog"
+import { acceptAddress, addressNotices, asProvider, catalogContexts, catalogPrices, catalogVision, loadCatalog, rememberCatalogEnv, type CatalogProvider } from "./catalog"
 import type { Price } from "./context"
 
 export type Capabilities = {
@@ -228,15 +228,18 @@ export const PROVIDERS: Record<string, Provider> = {
     baseUrl: "https://api.z.ai/api/paas/v4/chat/completions",
     models: [
       // Unpriced, these were never stopped by the spend brake - it only counts what has a price.
-      { id: "glm-5.3-flash", label: "5.3 Flash", reasoning: true, ...ZAI_EFFORT, contextWindow: 128000, price: { input: 0.15, output: 0.5, cacheRead: 0.03 }, capabilities: { input: { text: true, image: true } } },
+      // Context from each model's page on docs.z.ai (2026-12-24): 1M since 5.2, 200K before. They were listed as 128K,
+      // so a long GLM conversation was summarised at an eighth of what the model could still read.
+      { id: "glm-5.3-flash", label: "5.3 Flash", reasoning: true, ...ZAI_EFFORT, contextWindow: 1_000_000, price: { input: 0.15, output: 0.5, cacheRead: 0.03 }, capabilities: { input: { text: true, image: true } } },
+      { id: "glm-5.3-flashx", label: "5.3 FlashX", reasoning: true, ...ZAI_EFFORT, contextWindow: 1_000_000, price: { input: 0.37, output: 1.25, cacheRead: 0.075 }, capabilities: { input: { text: true, image: true } } },
       { id: "glm-5.4", label: "5.4", reasoning: true, ...ZAI_EFFORT, contextWindow: 1_000_000, price: { input: 1.4, output: 4.4, cacheRead: 0.26 }, capabilities: { input: { text: true, image: true } } },
-      { id: "glm-5.3", label: "5.3", reasoning: true, ...ZAI_EFFORT, contextWindow: 200000, price: { input: 1.4, output: 4.4, cacheRead: 0.26 } },
-      { id: "glm-5.2", label: "5.2", reasoning: true, ...ZAI_EFFORT, contextWindow: 128000, price: { input: 1.4, output: 4.4, cacheRead: 0.26 } },
-      { id: "glm-5.1", label: "5.1", reasoning: true, ...ZAI_EFFORT, contextWindow: 128000, price: { input: 1.4, output: 4.4, cacheRead: 0.26 } },
-      { id: "glm-5", label: "5", reasoning: true, ...ZAI_EFFORT, contextWindow: 128000, price: { input: 1, output: 3.2, cacheRead: 0.2 } },
-      { id: "glm-5-turbo", label: "5 Turbo", reasoning: true, ...ZAI_EFFORT, contextWindow: 128000, price: { input: 1.2, output: 4, cacheRead: 0.24 } },
-      { id: "glm-4.7", label: "4.7", reasoning: true, ...ZAI_EFFORT, contextWindow: 128000, price: { input: 0.6, output: 2.2, cacheRead: 0.11 } },
-      { id: "glm-4.6", label: "4.6", reasoning: true, ...ZAI_EFFORT, contextWindow: 128000, price: { input: 0.6, output: 2.2, cacheRead: 0.11 } },
+      { id: "glm-5.3", label: "5.3", reasoning: true, ...ZAI_EFFORT, contextWindow: 1_000_000, price: { input: 1.4, output: 4.4, cacheRead: 0.26 } },
+      { id: "glm-5.2", label: "5.2", reasoning: true, ...ZAI_EFFORT, contextWindow: 1_000_000, price: { input: 1.4, output: 4.4, cacheRead: 0.26 } },
+      { id: "glm-5.1", label: "5.1", reasoning: true, ...ZAI_EFFORT, contextWindow: 200_000, price: { input: 1.4, output: 4.4, cacheRead: 0.26 } },
+      { id: "glm-5", label: "5", reasoning: true, ...ZAI_EFFORT, contextWindow: 200_000, price: { input: 1, output: 3.2, cacheRead: 0.2 } },
+      { id: "glm-5-turbo", label: "5 Turbo", reasoning: true, ...ZAI_EFFORT, contextWindow: 200_000, price: { input: 1.2, output: 4, cacheRead: 0.24 } },
+      { id: "glm-4.7", label: "4.7", reasoning: true, ...ZAI_EFFORT, contextWindow: 200_000, price: { input: 0.6, output: 2.2, cacheRead: 0.11 } },
+      { id: "glm-4.6", label: "4.6", reasoning: true, ...ZAI_EFFORT, contextWindow: 200_000, price: { input: 0.6, output: 2.2, cacheRead: 0.11 } },
     ],
   },
   moonshotai: {
@@ -244,13 +247,11 @@ export const PROVIDERS: Record<string, Provider> = {
     label: "Kimi",
     baseUrl: "https://api.moonshot.ai/v1/chat/completions",
     models: [
+      // The K2 models are closed to new accounts since 2026-10-31 and retired at the end of December 2026
+      // (platform.kimi.ai/docs/pricing/chat, read 2026-12-24). K3.2 Flash is out in Kimi's own apps, not on its API yet.
       { id: "kimi-k3.1-pro", label: "K3.1 Pro", reasoning: true, contextWindow: 1_048_576, price: { input: 2, output: 10, cacheRead: 0.2 }, capabilities: { input: { text: true, image: true } } },
       { id: "kimi-k3.1-pro-highspeed", label: "K3.1 Pro Highspeed", reasoning: true, contextWindow: 1_048_576, price: { input: 4, output: 20, cacheRead: 0.2 }, capabilities: { input: { text: true, image: true } } },
-      { id: "kimi-k3", label: "K3", contextWindow: 256000, price: { input: 3, output: 15, cacheRead: 0.3 }, capabilities: { input: { text: true, image: true } } },
-      { id: "kimi-k2.7-code", label: "K2.7 Code", contextWindow: 256000, price: { input: 0.95, output: 4, cacheRead: 0.19 }, capabilities: { input: { text: true, image: true } } },
-      { id: "kimi-k2.7-code-highspeed", label: "K2.7 Code Highspeed", contextWindow: 256000, price: { input: 1.9, output: 8, cacheRead: 0.38 }, capabilities: { input: { text: true, image: true } } },
-      { id: "kimi-k2.6", label: "K2.6", contextWindow: 128000, price: { input: 0.95, output: 4, cacheRead: 0.16 }, capabilities: { input: { text: true, image: true } } },
-      { id: "kimi-k2.5", label: "K2.5", contextWindow: 128000 },
+      { id: "kimi-k3", label: "K3", contextWindow: 1_048_576, price: { input: 3, output: 15, cacheRead: 0.3 }, capabilities: { input: { text: true, image: true } } },
     ],
   },
   google: {
@@ -262,14 +263,19 @@ export const PROVIDERS: Record<string, Provider> = {
     // Asked for, or a streamed answer carries no token counts: no cost shown and the spend brake blind to it.
     usageOnStream: true,
     models: [
-      { id: "gemini-4-carbon", label: "Gemini 4 Carbon", reasoning: true, contextWindow: 1_048_576, price: { input: 2, output: 10, cacheRead: 0.1 }, capabilities: { input: { text: true, image: true } } },
+      // Prices from Google's own list (aistudio.google.com/docs/pricing, 2026-12-24); the daily catalog keeps them current.
+      // Helium comes first: it replaced Hydrogen at the same price, and a bare "google" takes the first chat model.
+      { id: "gemini-helium", label: "Gemini Helium", reasoning: true, contextWindow: 1_048_576, price: { input: 1.5, output: 7.5, cacheRead: 0.075 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gemini-4-carbon", label: "Gemini 4 Carbon", reasoning: true, contextWindow: 1_048_576, price: { input: 4, output: 20, cacheRead: 0.2 }, capabilities: { input: { text: true, image: true } } },
       { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", reasoning: true, contextWindow: 1_048_576, price: { input: 1.5, output: 7.5, cacheRead: 0.075 }, capabilities: { input: { text: true, image: true } } },
       { id: "gemini-4-neon", label: "Gemini 4 Neon", reasoning: true, contextWindow: 1_048_576, price: { input: 3, output: 15, cacheRead: 0.15 }, capabilities: { input: { text: true, image: true } } },
-      { id: "gemini-4-argon", label: "Gemini 4 Argon", reasoning: true, contextWindow: 1_048_576, price: { input: 2, output: 10, cacheRead: 0.1 }, capabilities: { input: { text: true, image: true } } },
-      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", reasoning: true, contextWindow: 1_048_576, price: { input: 0.75, output: 3.75, cacheRead: 0.075 }, capabilities: { input: { text: true, image: true } } },
-      { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", reasoning: true, contextWindow: 1_048_576, price: { input: 1.5, output: 9, cacheRead: 0.15 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gemini-4-argon", label: "Gemini 4 Argon", reasoning: true, contextWindow: 1_048_576, price: { input: 4, output: 20, cacheRead: 0.2 }, capabilities: { input: { text: true, image: true } } },
+      // Half this until 2026-12-31, Google's launch offer; the lasting price is kept, so a cost shown is never too low.
+      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", reasoning: true, contextWindow: 1_048_576, price: { input: 1.5, output: 7.5, cacheRead: 0.15 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", reasoning: true, contextWindow: 1_048_576, price: { input: 1.5, output: 7.5, cacheRead: 0.15 }, capabilities: { input: { text: true, image: true } } },
       { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite", reasoning: true, contextWindow: 1_048_576, price: { input: 0.3, output: 2.5, cacheRead: 0.03 }, capabilities: { input: { text: true, image: true } } },
       // Nano Banana: Google's picture models, newest first.
+      { id: "gemini-nano-banana-3", label: "Nano Banana 3", contextWindow: 0, capabilities: { input: { text: true, image: true }, output: { image: true } } },
       { id: "gemini-nano-banana-2.1", label: "Nano Banana 2.1", contextWindow: 0, capabilities: { input: { text: true, image: true }, output: { image: true } } },
       { id: "gemini-3.1-flash-image", label: "Nano Banana 2 (Gemini 3.1 Flash Image)", contextWindow: 0, capabilities: { input: { text: true, image: true }, output: { image: true } } },
       { id: "gemini-3-pro-image", label: "Nano Banana Pro (Gemini 3 Pro Image)", contextWindow: 0, capabilities: { input: { text: true, image: true }, output: { image: true } } },
@@ -334,10 +340,11 @@ export const PROVIDERS: Record<string, Provider> = {
     cacheMinutes: 30,
     usageOnStream: true,
     models: [
-      { id: "gpt-5.6", label: "GPT-5.6", reasoning: true, contextWindow: 1_050_000, price: { input: 4, output: 20, cacheRead: 0.4 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gpt-5.6", label: "GPT-5.6", reasoning: true, contextWindow: 1_050_000, price: { input: 5, output: 30, cacheRead: 0.5 }, capabilities: { input: { text: true, image: true } } },
       { id: "gpt-5.6-terra", label: "GPT-5.6 Terra", reasoning: true, contextWindow: 1_050_000, price: { input: 2, output: 12, cacheRead: 0.2 }, capabilities: { input: { text: true, image: true } } },
       { id: "gpt-5.6-luna", label: "GPT-5.6 Luna", reasoning: true, contextWindow: 1_050_000, price: { input: 0.2, output: 1.2, cacheRead: 0.02 }, capabilities: { input: { text: true, image: true } } },
-      { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", reasoning: true, contextWindow: 1_050_000, price: { input: 4, output: 20, cacheRead: 0.4 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", reasoning: true, contextWindow: 1_050_000, price: { input: 5, output: 30, cacheRead: 0.5 }, capabilities: { input: { text: true, image: true } } },
+      { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", reasoning: true, contextWindow: 1_050_000, price: { input: 8, output: 40, cacheRead: 0.4 }, capabilities: { input: { text: true, image: true } } },
       { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", reasoning: true, contextWindow: 1_050_000, price: { input: 8, output: 40, cacheRead: 0.4 }, capabilities: { input: { text: true, image: true } } },
       { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", reasoning: true, contextWindow: 1_050_000, price: { input: 2, output: 10, cacheRead: 0.1 }, capabilities: { input: { text: true, image: true } } },
       { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", reasoning: true, contextWindow: 1_050_000, price: { input: 1, output: 5, cacheRead: 0.05 }, capabilities: { input: { text: true, image: true } } },
@@ -373,12 +380,6 @@ export const PROVIDERS: Record<string, Provider> = {
       { id: "mimo-v2.6-pro", label: "V2.6 Pro", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 0.435, output: 0.87, cacheRead: 0.0036 }, capabilities: { input: { text: true, image: true } } },
       { id: "mimo-v2.6-flash", label: "V2.6 Flash", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 0.14, output: 0.28, cacheRead: 0.0028 }, capabilities: { input: { text: true, image: true } } },
       { id: "mimo-v2.6-pro-ultraspeed", label: "V2.6 Pro Ultraspeed", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 4.35, output: 8.7, cacheRead: 0.036 }, capabilities: { input: { text: true, image: true } } },
-      { id: "mimo-v2.5-pro", label: "V2.5 Pro", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 0.435, output: 0.87, cacheRead: 0.0036 } },
-      { id: "mimo-v2.5", label: "V2.5", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 0.14, output: 0.28, cacheRead: 0.0028 }, capabilities: { input: { text: true, image: true } } },
-      { id: "mimo-v2.5-pro-ultraspeed", label: "V2.5 Pro Ultraspeed", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 1.305, output: 2.61, cacheRead: 0.0108 } },
-      { id: "mimo-v2-pro", label: "V2 Pro", reasoning: true, effort: false, contextWindow: 1_048_576, price: { input: 0.435, output: 0.87 } },
-      { id: "mimo-v2-flash", label: "V2 Flash", reasoning: true, effort: false, contextWindow: 262_144, price: { input: 0.14, output: 0.28 } },
-      { id: "mimo-v2-omni", label: "V2 Omni", reasoning: true, effort: false, contextWindow: 262_144, price: { input: 0.14, output: 0.28 }, capabilities: { input: { text: true, image: true } } },
     ],
   },
   meta: {
@@ -555,8 +556,8 @@ export function refreshRefuselessModels(fetcher?: typeof fetch, key?: string): P
   return refuselessRefresh
 }
 
-/** Listed by /models but not chat: speech, images, transcription, embeddings. */
-const NOT_CHAT = /(asr|tts|voice|transcribe|whisper|embed|image|dall-e|sam-\d|moderation|realtime|audio)/i
+/** Listed by /models but not chat: speech, images, video, transcription, embeddings. */
+const NOT_CHAT = /(asr|tts|voice|transcribe|whisper|embed|image|dall-e|sam-\d|moderation|realtime|audio|video)/i
 
 /**
  * The models a provider's key may actually call, for providers marked liveModels.
@@ -593,6 +594,7 @@ export function refreshCatalog(keyFor: (id: string) => string | undefined, load:
     catalog = loaded
     applyCatalogPrices(catalogPrices())
     applyCatalogVision(catalogVision())
+    applyCatalogContexts(catalogContexts())
     rememberCatalogEnv(loaded)
     for (const entry of loaded) {
       if (PROVIDERS[entry.id] || CONNECTABLE.some((each) => each.id === entry.id)) continue
@@ -619,8 +621,26 @@ export function applyCatalogPrices(prices: Record<string, Record<string, Price>>
   for (const [providerId, models] of Object.entries(prices)) {
     for (const model of PROVIDERS[providerId]?.models ?? []) {
       const fresh = models[model.id]
-      if (!fresh) continue
+      // A picture, voice or video model is billed by its own rules, not by the token.
+      if (!fresh || model.capabilities?.output) continue
       model.price = { ...fresh, ...(model.price?.peak ? { peak: model.price.peak } : {}) }
+      changed++
+    }
+  }
+  return changed
+}
+
+/**
+ * The built-in chat models' context sizes, from the catalog. By hand they went stale: GLM 5.3 Flash stood at 128K
+ * for months after it could read 1M. Returns how many models changed.
+ */
+export function applyCatalogContexts(contexts: Record<string, Record<string, number>>): number {
+  let changed = 0
+  for (const [providerId, models] of Object.entries(contexts)) {
+    for (const model of PROVIDERS[providerId]?.models ?? []) {
+      const fresh = models[model.id]
+      if (!fresh || model.capabilities?.output || model.contextWindow <= 0 || model.contextWindow === fresh) continue
+      model.contextWindow = fresh
       changed++
     }
   }

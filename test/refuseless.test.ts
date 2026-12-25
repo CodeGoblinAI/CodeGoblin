@@ -10,8 +10,8 @@ const row = (id: string, extra: Record<string, unknown> = {}) => ({
 test("the thirteen catalog models are built in, named, priced and a million tokens wide", () => {
   expect(REFUSELESS_BUILT_IN.map((model) => model.id)).toEqual([
     "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-abliterated", "deepseek-v4.1-flash-abliterated-fast", "deepseek-v4.1-flash-fast",
-    "ergo-1.0", "glm-5.3-abliterated", "glm-5.3-flash-abliterated", "kimi-3.1-pro-fast", "kimi-k3.1-pro", "kimi-k3.1-pro-abliterated",
-    "minimax-m3.1-flash", "qwen4-35b", "qwen4-35b-abliterated",
+    "ergo-1.0", "glm-5.3-abliterated", "glm-5.3-flash-abliterated", "glm-5.4-abliterated", "kimi-3.1-pro-fast", "kimi-k3.1-pro", "kimi-k3.1-pro-abliterated",
+    "minimax-m3.1-flash", "qwen4-35b-abliterated",
   ])
   for (const model of REFUSELESS_BUILT_IN) {
     expect(model.contextWindow).toBe(1_048_576)
@@ -30,6 +30,7 @@ test("DeepSeek V4.1 Flash 1214: abliterated, its fast route and the original wei
   expect(by("deepseek-v4.1-flash-1214").label).toBe("DeepSeek V4.1 Flash 1214")
   expect(by("deepseek-v4.1-flash-1214").price).toEqual({ input: 0.04, output: 0.12, cacheRead: 0.003 })
   expect(resolveSelection("refuseless/deepseek-v4.1-flash-1214")?.model.label).toBe("DeepSeek V4.1 Flash 1214")
+  expect(by("glm-5.4-abliterated")).toMatchObject({ label: "GLM 5.4 Abliterated", price: { input: 1.2, output: 2.2, cacheRead: 0.16 }, efforts: ["low", "high", "max"] })
 })
 
 test("effort levels are each route's own, and off only where it is listed", () => {

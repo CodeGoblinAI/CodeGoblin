@@ -48,7 +48,7 @@ test("a picture's size is read from its header", () => {
 })
 
 test("the models the catalog says take pictures are ones a picture is sent to", () => {
-  for (const id of ["deepseek/deepseek-flash", "zai/glm-5.3-flash", "moonshotai/kimi-k3", "moonshotai/kimi-k2.6"]) expect(acceptsImages(resolveSelection(id)!)).toBe(true)
+  for (const id of ["deepseek/deepseek-flash", "zai/glm-5.3-flash", "moonshotai/kimi-k3", "moonshotai/kimi-k3.1-pro"]) expect(acceptsImages(resolveSelection(id)!)).toBe(true)
   expect(acceptsImages(resolveSelection("zai/glm-5.3")!)).toBe(false)
 })
 

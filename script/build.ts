@@ -19,7 +19,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import pkg from "../package.json"
-import { usableCatalog, builtInPrices, builtInVision } from "../src/core/catalog"
+import { usableCatalog, builtInContexts, builtInPrices, builtInVision } from "../src/core/catalog"
 
 const root = path.resolve(import.meta.dir, "..")
 const argv = process.argv.slice(2)
@@ -55,7 +55,7 @@ async function catalogue(): Promise<string> {
     if (!providers.length) throw new Error("models.dev listed nothing usable")
     console.log(`catalogue: ${providers.length} providers, ${providers.reduce((sum, provider) => sum + provider.models.length, 0)} models`)
     // `at` 0: carried data is always treated as stale, so a run with a connection refreshes it.
-    return JSON.stringify({ at: 0, providers, prices: builtInPrices(raw), vision: builtInVision(raw) })
+    return JSON.stringify({ at: 0, providers, prices: builtInPrices(raw), vision: builtInVision(raw), contexts: builtInContexts(raw) })
   } catch (error) {
     if (argv.includes("--require-catalog")) { console.error("catalogue: " + (error instanceof Error ? error.message : String(error))); process.exit(1) }
     console.warn("catalogue: not carried (" + (error instanceof Error ? error.message : String(error)) + ") - a first run will need a connection to list providers")

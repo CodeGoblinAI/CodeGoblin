@@ -54,8 +54,10 @@ export function formatContext(context: Usage): string {
  * `peak` is for a provider that charges more at set hours (DeepSeek doubles
  * its prices for part of each weekday): the price is multiplied by `times`
  * inside any of the UTC hour ranges, Monday to Friday.
+ * `long` is for a provider that charges more once a prompt passes a size (OpenAI over 272K tokens, xAI over
+ * 200K: double the input, and more for the output). The whole request is then at the long prices.
  */
-export type Price = { input: number; output: number; cacheRead?: number; peak?: { times: number; hoursUtc: [number, number][] } }
+export type Price = { input: number; output: number; cacheRead?: number; long?: { over: number; input: number; output: number; cacheRead?: number }; peak?: { times: number; hoursUtc: [number, number][] } }
 
 /** What a turn used, as the provider reported it. `cached` is the part of `input` read from the provider's cache. */
 export type Spend = { input: number; output: number; cached?: number; dollars?: number; unpriced?: boolean }
@@ -148,8 +150,9 @@ export function priceOf(
 ): number | undefined {
   if (!price) return undefined
   const cached = Math.min(usage.input, Math.max(0, usage.cached ?? 0))
+  const rates = price.long && usage.input > price.long.over ? price.long : price
   // A cache price nobody has published is the full price: over, never under.
-  const dollars = ((usage.input - cached) * price.input + cached * (price.cacheRead ?? price.input) + usage.output * price.output) / 1_000_000
+  const dollars = ((usage.input - cached) * rates.input + cached * (rates.cacheRead ?? rates.input) + usage.output * rates.output) / 1_000_000
   return atPeak(price, now) ? dollars * price.peak!.times : dollars
 }
 

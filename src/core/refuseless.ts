@@ -25,6 +25,7 @@ const NAMES: Record<string, string> = {
   "deepseek-v4.1-flash-abliterated-fast": "DeepSeek V4.1 Flash 1214 Abliterated Fast",
   "deepseek-v4.1-flash-1214": "DeepSeek V4.1 Flash 1214",
   "deepseek-v4.1-flash-fast": "DeepSeek V4.1 Flash 1017",
+  "glm-5.4-abliterated": "GLM 5.4 Abliterated",
   "glm-5.3-abliterated": "GLM 5.3 Abliterated",
   "glm-5.3-flash-abliterated": "GLM 5.3 Flash Abliterated",
   "kimi-k3.1-pro-abliterated": "Kimi K3.1 Pro Abliterated",
@@ -70,19 +71,23 @@ const FIVE = ["low", "medium", "high", "xhigh", "max"]
 const SIX = ["off", ...FIVE]
 const row = (id: string, vision: boolean, reasoning_efforts: string[], input_per_m: number, cached_input_per_m: number, output_per_m: number) =>
   ({ id, vision, context_length: 1_048_576, reasoning_efforts, reasoning_default: "low", pricing: { currency: "USD", input_per_m, cached_input_per_m, output_per_m } })
-/** The catalog on 2026-12-16: id, vision, effort levels, then input, cached input and output per million tokens. */
+/**
+ * The catalog on 2026-12-25: id, vision, effort levels, then input, cached input and output per million tokens.
+ * These are the regular prices. The two 1214 models were discounted that day with no end date given; the live
+ * catalog, read with a key, has the price of the moment.
+ */
 export const REFUSELESS_BUILT_IN: Model[] = refuselessModels([
   row("deepseek-v4.1-flash-abliterated", true, SIX, 0.11, 0.019, 0.38),
   row("deepseek-v4.1-flash-abliterated-fast", true, SIX, 0.12, 0.025, 0.45),
   row("deepseek-v4.1-flash-1214", true, SIX, 0.04, 0.003, 0.12),
   row("deepseek-v4.1-flash-fast", true, FOUR, 0.014, 0.002, 0.09),
+  row("glm-5.4-abliterated", true, THREE, 1.2, 0.16, 2.2),
   row("glm-5.3-abliterated", false, FIVE, 1, 0.15, 2),
   row("glm-5.3-flash-abliterated", true, FIVE, 0.12, 0.025, 0.5),
   row("kimi-k3.1-pro-abliterated", true, THREE, 1.4, 0.14, 2.8),
   row("kimi-k3.1-pro", true, FIVE, 0.25, 0.15, 2.5),
   row("kimi-3.1-pro-fast", true, THREE, 1, 0.15, 4.5),
   row("qwen4-35b-abliterated", true, SIX, 0.05, 0.0075, 0.16),
-  row("qwen4-35b", true, THREE, 0.04, 0.007, 0.14),
   row("minimax-m3.1-flash", true, THREE, 0.02, 0.002, 0.08),
   row("ergo-1.0", true, SIX, 1, 0.04, 3),
 ])

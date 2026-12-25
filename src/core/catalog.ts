@@ -45,7 +45,7 @@ export type CatalogProvider = { id: string; label: string; env: string[]; baseUr
 
 type RawModel = {
   id?: unknown; name?: unknown; reasoning?: unknown; tool_call?: unknown; status?: unknown
-  limit?: { context?: unknown }; cost?: { input?: unknown; output?: unknown; cache_read?: unknown }
+  limit?: { context?: unknown }; cost?: { input?: unknown; output?: unknown; cache_read?: unknown; tiers?: unknown }
   modalities?: { input?: unknown; output?: unknown }
 }
 type RawProvider = { id?: unknown; name?: unknown; env?: unknown; npm?: unknown; api?: unknown; doc?: unknown; models?: Record<string, RawModel> }
@@ -55,11 +55,24 @@ const str = (value: unknown, max = 200) => (typeof value === "string" && value.l
 function priceFrom(cost: RawModel["cost"]): Price | undefined {
   if (!cost || typeof cost.input !== "number" || typeof cost.output !== "number" || cost.input < 0 || cost.output < 0) return undefined
   const read = cost.cache_read
-  return { input: cost.input, output: cost.output, ...(typeof read === "number" && read >= 0 && read <= cost.input ? { cacheRead: read } : {}) }
+  const long = longPrompt(cost.tiers, cost.input, cost.output)
+  return { input: cost.input, output: cost.output, ...(typeof read === "number" && read >= 0 && read <= cost.input ? { cacheRead: read } : {}), ...(long ? { long } : {}) }
 }
 
-/** The hand-written providers whose prices the catalog keeps current. */
-const PRICED_BUILT_INS = ["deepseek", "zai", "moonshotai", "openai", "xiaomi", "meta"]
+/** The first price step for a long prompt. A step that is not dearer, or has no size, is a mistake in the data. */
+function longPrompt(tiers: unknown, input: number, output: number): Price["long"] {
+  if (!Array.isArray(tiers)) return undefined
+  const steps = (tiers as { input?: unknown; output?: unknown; cache_read?: unknown; tier?: { type?: unknown; size?: unknown } }[]).flatMap((step) => {
+    if (step?.tier?.type !== "context" || typeof step.tier.size !== "number" || !(step.tier.size > 0)) return []
+    if (typeof step.input !== "number" || typeof step.output !== "number" || step.input < input || step.output < output) return []
+    const read = step.cache_read
+    return [{ over: step.tier.size, input: step.input, output: step.output, ...(typeof read === "number" && read >= 0 && read <= step.input ? { cacheRead: read } : {}) }]
+  })
+  return steps.sort((a, b) => a.over - b.over)[0]
+}
+
+/** The hand-written providers whose prices and context sizes the catalog keeps current. */
+const PRICED_BUILT_INS = ["deepseek", "zai", "moonshotai", "openai", "google", "xai", "xiaomi", "meta"]
 
 /** Prices for the built-in providers' models, by provider and model id. A free or unpriced entry is left out. */
 export function builtInPrices(raw: unknown): Record<string, Record<string, Price>> {
@@ -90,6 +103,22 @@ export function builtInVision(raw: unknown): Record<string, string[]> {
       return modelId && Array.isArray(model.modalities?.input) && (model.modalities!.input as unknown[]).includes("image") ? [modelId] : []
     })
     if (seeing.length) out[id] = seeing
+  }
+  return out
+}
+
+/** The built-in providers' context sizes in tokens, by provider and model id. */
+export function builtInContexts(raw: unknown): Record<string, Record<string, number>> {
+  const out: Record<string, Record<string, number>> = {}
+  if (!raw || typeof raw !== "object") return out
+  for (const id of PRICED_BUILT_INS) {
+    const models = (raw as Record<string, RawProvider>)[id]?.models
+    if (!models || typeof models !== "object") continue
+    for (const model of Object.values(models)) {
+      const modelId = str(model?.id)
+      const context = model?.limit?.context
+      if (modelId && typeof context === "number" && context >= 8_000 && context <= 20_000_000) (out[id] ??= {})[modelId] = context
+    }
   }
   return out
 }
@@ -129,14 +158,14 @@ export function usableCatalog(raw: unknown): CatalogProvider[] {
   return out.sort((a, b) => a.label.localeCompare(b.label))
 }
 
-type Cached = { at: number; providers: CatalogProvider[]; prices?: Record<string, Record<string, Price>>; vision?: Record<string, string[]> }
+type Cached = { at: number; providers: CatalogProvider[]; prices?: Record<string, Record<string, Price>>; vision?: Record<string, string[]>; contexts?: Record<string, Record<string, number>> }
 function readCache(): Cached | undefined {
   try {
     const cached = JSON.parse(fs.readFileSync(cacheFile(), "utf8")) as { at?: unknown; providers?: unknown; prices?: unknown }
     if (typeof cached.at !== "number" || !Array.isArray(cached.providers)) return undefined
     const prices = cached.prices && typeof cached.prices === "object" ? (cached.prices as Cached["prices"]) : undefined
-    const vision = (cached as { vision?: unknown }).vision
-    return { at: cached.at, providers: cached.providers as CatalogProvider[], ...(prices ? { prices } : {}), ...(vision && typeof vision === "object" ? { vision: vision as Record<string, string[]> } : {}) }
+    const { vision, contexts } = cached as { vision?: unknown; contexts?: unknown }
+    return { at: cached.at, providers: cached.providers as CatalogProvider[], ...(prices ? { prices } : {}), ...(vision && typeof vision === "object" ? { vision: vision as Record<string, string[]> } : {}), ...(contexts && typeof contexts === "object" ? { contexts: contexts as Record<string, Record<string, number>> } : {}) }
   } catch {
     return undefined
   }
@@ -146,7 +175,7 @@ function readCache(): Cached | undefined {
 function bundledCatalog(): Cached | undefined {
   const carried = snapshot as unknown as Partial<Cached>
   if (!Array.isArray(carried.providers) || !carried.providers.length) return undefined
-  return { at: typeof carried.at === "number" ? carried.at : 0, providers: carried.providers, prices: carried.prices ?? {}, vision: carried.vision ?? {} }
+  return { at: typeof carried.at === "number" ? carried.at : 0, providers: carried.providers, prices: carried.prices ?? {}, vision: carried.vision ?? {}, contexts: carried.contexts ?? {} }
 }
 
 /** Built-in providers' prices from the last catalog that loaded; empty until one has. */
@@ -159,6 +188,11 @@ let vision: Record<string, string[]> = {}
 export function catalogVision() {
   return vision
 }
+/** Built-in models' context sizes, from the last catalog that loaded. */
+let contexts: Record<string, Record<string, number>> = {}
+export function catalogContexts() {
+  return contexts
+}
 
 /** The usable catalog: from the cache when it is fresh, else fetched (and cached), else whatever cache there is. */
 export async function loadCatalog(options: { fetch?: typeof fetch; now?: number; force?: boolean } = {}): Promise<CatalogProvider[]> {
@@ -168,8 +202,9 @@ export async function loadCatalog(options: { fetch?: typeof fetch; now?: number;
   const cached = readCache() ?? bundledCatalog()
   prices = cached?.prices ?? {}
   vision = cached?.vision ?? {}
-  // A cache written before prices or vision were kept is refetched once, to get them.
-  if (cached?.prices && cached.vision && !options.force && now - cached.at < MAX_AGE_MS) return cached.providers
+  contexts = cached?.contexts ?? {}
+  // A cache written before prices, vision or context sizes were kept is refetched once, to get them.
+  if (cached?.prices && cached.vision && cached.contexts && !options.force && now - cached.at < MAX_AGE_MS) return cached.providers
   try {
     const response = await (options.fetch ?? fetch)(URL_, { signal: AbortSignal.timeout(15_000), redirect: "error" })
     if (!response.ok) throw new Error(String(response.status))
@@ -178,8 +213,9 @@ export async function loadCatalog(options: { fetch?: typeof fetch; now?: number;
     if (providers.length) {
       prices = builtInPrices(raw)
       vision = builtInVision(raw)
+      contexts = builtInContexts(raw)
       fs.mkdirSync(path.dirname(cacheFile()), { recursive: true })
-      fs.writeFileSync(cacheFile(), JSON.stringify({ at: now, providers, prices, vision }))
+      fs.writeFileSync(cacheFile(), JSON.stringify({ at: now, providers, prices, vision, contexts }))
     }
     return providers.length ? providers : cached?.providers ?? []
   } catch {
