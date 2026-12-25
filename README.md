@@ -9,7 +9,7 @@ npm install -g @codegoblin-io/codegoblin
 codegoblin
 ```
 
-Windows, Linux and macOS (Apple chips), x64 and arm64. The install needs Node 18 or later to start the program; nothing else.
+Windows, Linux and macOS (Apple chips), x64 and arm64. The install needs Node 18 or later to start the program; nothing else. On a Mac it installs the 0.4.0 program for now: npm's scan took the newer Mac builds down, and they come back once that is settled.
 
 > **Status: beta.** 0.4 is a new codebase, written from scratch, and the one npm installs. It is used daily by its author and has a large test suite, but expect rough edges. The previous codebase is still there as `npm install -g @codegoblin-io/codegoblin@0.3.12`. See [Coming from 0.3](#coming-from-03).
 

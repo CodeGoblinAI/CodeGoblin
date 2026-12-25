@@ -185,8 +185,16 @@ async function upgrade(args, self) {
   return result.status ?? 1
 }
 
-function start(program, args) {
-  const child = childProcess.spawn(program, args, { stdio: "inherit", env: { ...process.env, CODEGOBLIN_CLI_NAME: process.env.CODEGOBLIN_CLI_NAME || "codegoblin", CODEGOBLIN_LAUNCHER: "npm" } })
+/** The version in the package.json of the package `file` is in the bin folder of. */
+function versionBeside(file) {
+  try { return JSON.parse(fs.readFileSync(path.join(path.dirname(file), "..", "package.json"), "utf8")).version } catch { return undefined }
+}
+
+function start(program, args, self) {
+  // A computer whose newest program is older than this installer (HELD in script/build.ts) has nothing to upgrade to:
+  // without this the program saw the installer's version on npm and offered it on every start.
+  const behind = newer(versionBeside(self), versionBeside(program))
+  const child = childProcess.spawn(program, args, { stdio: "inherit", env: { ...process.env, ...(behind ? { CODEGOBLIN_DISABLE_AUTOUPDATE: "1" } : {}), CODEGOBLIN_CLI_NAME: process.env.CODEGOBLIN_CLI_NAME || "codegoblin", CODEGOBLIN_LAUNCHER: "npm" } })
   child.on("error", (error) => { console.error("CodeGoblin could not start: " + error.message); process.exit(1) })
   // Ctrl+C goes to everything in the window, so the program already has it and decides what it means; this
   // only has to outlive it. The other two are sent to this process alone and are passed on.
@@ -213,7 +221,7 @@ async function main() {
     process.exitCode = 1
     return
   }
-  start(program, args)
+  start(program, args, self)
 }
 
 const direct = process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))

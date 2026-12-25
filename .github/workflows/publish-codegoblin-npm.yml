@@ -176,6 +176,11 @@ jobs:
             name="$(node -p "require('./dist/$dir/package.json').name")"
             built="$(node -p "require('./dist/$dir/package.json').version")"
             if [ "$built" != "$VERSION" ]; then echo "::error::$name was built as $built, not $VERSION"; exit 1; fi
+            # A program held back at an older version (HELD in script/build.ts) is not published.
+            if [ "$dir" != "codegoblin" ]; then
+              pinned="$(node -p "require('./dist/codegoblin/package.json').optionalDependencies['$dir']")"
+              if [ "$pinned" != "$VERSION" ]; then echo "$name stays at $pinned - not published"; continue; fi
+            fi
             if npm view "$name@$VERSION" version >/dev/null 2>&1; then
               echo "$name@$VERSION is already published - left as it is"
               continue
@@ -185,11 +190,12 @@ jobs:
             if [ "$dir" = "codegoblin" ] && [ "$DRY_RUN" != "true" ]; then
               waited_until=$((SECONDS + 2700))
               for program in codegoblin-windows-x64 codegoblin-windows-arm64 codegoblin-linux-x64 codegoblin-linux-arm64 codegoblin-darwin-arm64; do
+                at="$(node -p "require('./dist/codegoblin/package.json').optionalDependencies['$program']")"
                 while [ "$SECONDS" -lt "$waited_until" ]; do
-                  if [ "$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$program/$VERSION")" = "200" ]; then echo "$program@$VERSION is on npm"; continue 2; fi
+                  if [ "$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$program/$at")" = "200" ]; then echo "$program@$at is on npm"; continue 2; fi
                   sleep 30
                 done
-                echo "::error::$program@$VERSION is still not on npm after 45 minutes. The installer was not published, so nobody is offered $VERSION. Run this again once it is there."
+                echo "::error::$program@$at is still not on npm after 45 minutes. The installer was not published, so nobody is offered $VERSION. Run this again once it is there."
                 exit 1
               done
             fi

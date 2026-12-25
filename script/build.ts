@@ -22,6 +22,16 @@ import pkg from "../package.json"
 import { usableCatalog, builtInContexts, builtInPrices, builtInVision } from "../src/core/catalog"
 
 const root = path.resolve(import.meta.dir, "..")
+/**
+ * Programs a release does not publish, and the published version people there get instead.
+ *
+ * npm's malware scan took the Mac program of 0.4.1 and 0.4.2 down on 2026-12-16 (GHSA-68qw-ccv3-2w2w), in a month when
+ * it did the same to Mac programs of several other projects. Until that is answered, or the Mac program is signed with
+ * an Apple developer certificate, Macs keep 0.4.0, which npm still has. It is still built and tested on a Mac each
+ * release. Remove the line to publish it again.
+ */
+const HELD: Record<string, string> = { "darwin-arm64": "0.4.0" }
+
 const argv = process.argv.slice(2)
 const flag = (name: string) => { const at = argv.indexOf(name); return at >= 0 ? argv[at + 1] : undefined }
 
@@ -120,6 +130,7 @@ for (const target of wanted) {
     "",
     "This package is a small launcher. npm installs the CodeGoblin program for your computer beside it: Windows, Linux and macOS (Apple chips), x64 and arm64. Needs Node 18 or later to start; nothing else.",
     "",
+    ...(HELD["darwin-arm64"] && HELD["darwin-arm64"] !== version ? [`On a Mac this installs the ${HELD["darwin-arm64"]} program for now: npm's scan took the newer Mac builds down, and they come back once that is settled.`, ""] : []),
     "https://github.com/CodeGoblinAI/CodeGoblin",
     "",
   ].join("\n"))
@@ -136,7 +147,7 @@ for (const target of wanted) {
     bin: { codegoblin: "bin/codegoblin.mjs", cg: "bin/codegoblin.mjs" },
     files: ["bin", "README.md", "LICENSE"],
     engines: { node: ">=18" },
-    optionalDependencies: Object.fromEntries(TARGETS.map((target) => ["codegoblin-" + target.name, version])),
+    optionalDependencies: Object.fromEntries(TARGETS.map((target) => ["codegoblin-" + target.name, HELD[target.name] ?? version])),
   }, null, 2) + "\n")
   console.log(`wrote the installer package @codegoblin-io/codegoblin ${version}`)
 }

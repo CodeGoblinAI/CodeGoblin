@@ -26,7 +26,12 @@ const sh = (command, args, options = {}) => {
 if (!fs.existsSync(path.join(dist, "codegoblin", "package.json")) || !fs.existsSync(path.join(dist, program, "package.json"))) {
   console.error("Nothing built for this computer. Run: bun script/build.ts"); process.exit(1)
 }
-const version = JSON.parse(fs.readFileSync(path.join(dist, "codegoblin", "package.json"), "utf8")).version
+const installerPackage = JSON.parse(fs.readFileSync(path.join(dist, "codegoblin", "package.json"), "utf8"))
+const version = installerPackage.version
+// The version this computer's program should answer with: this one, unless it is held back (HELD in script/build.ts).
+// Then npm gets the older one from the registry, as it will for the people there.
+const answers = installerPackage.optionalDependencies[program]
+const held = answers !== version
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "cg-install-"))
 const prefix = path.join(work, "prefix")
 const cache = path.join(work, "npm-cache")
@@ -45,7 +50,7 @@ check("the program package holds the program", !native.error && native.files.som
 // 2. Install into a prefix of its own. The other platforms' programs are not on the registry at this version;
 //    they are optional, so npm leaves them out, as it does for every platform but one on a real install.
 const env = { ...process.env, npm_config_prefix: prefix, npm_config_cache: cache, npm_config_update_notifier: "false", npm_config_fund: "false", npm_config_audit: "false", CODEGOBLIN_DIR: path.join(work, "profile"), CODEGOBLIN_DISABLE_AUTOUPDATE: "1" }
-const installed = installer.file && native.file ? sh("npm", ["install", "-g", installer.file, native.file], { env }) : { code: 1, out: "nothing packed" }
+const installed = installer.file && native.file ? sh("npm", ["install", "-g", installer.file, ...(held ? [] : [native.file])], { env }) : { code: 1, out: "nothing packed" }
 check("npm installs it", installed.code === 0, installed.out.slice(-400))
 const bin = windows ? prefix : path.join(prefix, "bin")
 const command = (name) => path.join(bin, windows ? name + ".cmd" : name)
@@ -54,9 +59,9 @@ check("npm made the `codegoblin` and `cg` commands", fs.existsSync(command("code
 // 3. Start it by name.
 const quoted = (name) => (windows ? `"${command(name)}"` : command(name))
 const shown = sh(quoted("codegoblin"), ["--version"], { env })
-check("`codegoblin --version` is the built program answering", shown.code === 0 && shown.out.trim() === version, shown.out)
+check(held ? `\`codegoblin --version\` is the ${answers} program held for this computer` : "`codegoblin --version` is the built program answering", shown.code === 0 && shown.out.trim() === answers, shown.out)
 const short = sh(quoted("cg"), ["--help"], { env })
-check("`cg --help` lists the commands", short.code === 0 && /codegoblin upgrade/.test(short.out) && short.out.includes(version), short.out.slice(0, 300))
+check("`cg --help` lists the commands", short.code === 0 && /codegoblin upgrade/.test(short.out) && short.out.includes(answers), short.out.slice(0, 300))
 const exits = sh(quoted("codegoblin"), ["run"], { env })
 check("an exit code comes back through the launcher", exits.code !== 0 && exits.code !== null, `exit ${exits.code}: ${exits.out.slice(0, 160)}`)
 
@@ -88,7 +93,7 @@ const hostile = await later(["upgrade", "--dry-run"])
 check("upgrade: a registry answer that is not a version never reaches a command line", hostile.code === 0 && hostile.out.includes("is the newest version") && !hostile.out.includes("calc"), hostile.out)
 registry.close()
 const after = sh(quoted("codegoblin"), ["--version"], { env })
-check("the installed copy is unchanged after all of that", after.out.trim() === version, after.out)
+check("the installed copy is unchanged after all of that", after.out.trim() === answers, after.out)
 
 // A hundred megabytes or so of packed and installed program: to the Recycle Bin, never a permanent delete.
 let left = work
