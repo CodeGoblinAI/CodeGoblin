@@ -103,10 +103,44 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The Mac program, signed and checked by Apple; npm took unsigned ones down as malware (GHSA-68qw-ccv3-2w2w).
+  sign:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 60
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: codegoblin-dist
+          path: dist
+
+      - name: Sign it and have Apple check it
+        id: sign
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: bash script/sign-mac.sh dist/codegoblin-darwin-arm64/bin/codegoblin
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.sign.outputs.signed == 'true'
+        with:
+          name: codegoblin-dist
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
   # The very files that will be published, started on the system they are for: the program on its own, then
   # installed with npm and started by name.
   verify:
-    needs: build
+    needs: [build, sign]
     strategy:
       fail-fast: false
       matrix:
@@ -130,6 +164,12 @@ jobs:
         if: runner.os != 'Windows'
         run: chmod +x dist/*/bin/*
 
+      - name: The Mac program carries Apple's approval
+        if: runner.os == 'macOS' && needs.sign.outputs.signed == 'true'
+        run: |
+          codesign --verify --strict --check-notarization -R="notarized" --verbose=2 dist/codegoblin-darwin-arm64/bin/codegoblin
+          codesign --display --verbose=2 dist/codegoblin-darwin-arm64/bin/codegoblin
+
       - name: The program runs on its own
         run: node test/user-pass/pass-binary.mjs
 
@@ -137,7 +177,7 @@ jobs:
         run: node test/user-pass/pass-install.mjs
 
   publish:
-    needs: [build, verify]
+    needs: [build, sign, verify]
     runs-on: ubuntu-latest
     # Long enough to wait for npm's own checks between the programs and the installer.
     timeout-minutes: 90
@@ -168,9 +208,15 @@ jobs:
         env:
           VERSION: ${{ needs.build.outputs.version }}
           TAG: ${{ inputs.tag || 'next' }}
+          MAC_SIGNED: ${{ needs.sign.outputs.signed }}
           # A real publish takes all three: started by hand, "dry_run" switched off, and the repository npm trusts.
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == false && github.repository == 'CodeGoblinAI/CodeGoblin' && 'false' || 'true' }}
         run: |
+          # npm took unsigned Mac programs down as malware, so one is never published again. Looked at before anything goes out.
+          mac="$(node -p "require('./dist/codegoblin/package.json').optionalDependencies['codegoblin-darwin-arm64']")"
+          if [ "$mac" = "$VERSION" ] && [ "$MAC_SIGNED" != "true" ]; then
+            echo "::error::The Mac program is not signed. Hold it (HELD in script/build.ts) or set the signing secrets."; exit 1
+          fi
           # The programs first: the installer names them at this exact version, so they must exist before it does.
           for dir in codegoblin-windows-x64 codegoblin-windows-arm64 codegoblin-linux-x64 codegoblin-linux-arm64 codegoblin-darwin-arm64 codegoblin; do
             name="$(node -p "require('./dist/$dir/package.json').name")"
