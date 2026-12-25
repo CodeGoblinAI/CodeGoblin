@@ -215,3 +215,34 @@ test("a refusal from the provider says what happened and what to do, and keeps t
   expect(providerError(p, 503, "")).toContain("returned 503)")
   expect(providerError(p, 418, "teapot")).toBe("Z.ai returned 418: teapot.")
 })
+
+// An empty Kimi account answers 429, like a busy server. It was asked four times over twelve seconds before the
+// person was told to top up (tried against the real API, 2026-12-24).
+test("a 429 about money is said at once; one that passes is waited out, as long as the provider asks", async () => {
+  const { quotaRefusal } = await import("../src/core/agent")
+  const kimi = JSON.stringify({ error: { message: "Your account is suspended due to insufficient balance, please recharge your account or check your plan and billing details", type: "exceeded_current_quota_error" } })
+  const zai = JSON.stringify({ error: { code: "1113", message: "Insufficient balance or no resource package. Please recharge." } })
+  const google = JSON.stringify([{ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "You exceeded your current quota, please check your plan and billing details.", details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "0.02s" }] } }])
+  expect(quotaRefusal(kimi)).toBe(true)
+  expect(quotaRefusal(zai)).toBe(true)
+  expect(quotaRefusal(google)).toBe(false)
+  expect(quotaRefusal(JSON.stringify({ error: { message: "Rate limit reached for requests per minute" } }))).toBe(false)
+  const said = (detail: string) => providerError({ id: "p", label: "P" }, 429, detail)
+  expect(said(kimi)).toContain("run out of credit")
+  expect(said(google)).toContain("turning requests away for now")
+
+  const real = globalThis.fetch
+  const run = async (body: string) => {
+    let asked = 0
+    globalThis.fetch = (async () => { asked++; return new Response(body, { status: 429 }) }) as unknown as typeof fetch
+    const provider: Provider = { id: "p", label: "P", baseUrl: "https://example.invalid/v1/chat/completions", models: [{ id: "m", label: "m", contextWindow: 100_000 }] }
+    const waits: number[] = []
+    try { for await (const event of runAgent({ provider, modelId: "m", apiKey: "k", messages: [{ role: "user", content: "go" }], root: process.cwd(), maxTurns: 1, retryWaits: [5, 5] })) if (event.type === "retry") waits.push(event.waitMs) } catch {}
+    return { asked, waits }
+  }
+  try {
+    expect(await run(kimi)).toEqual({ asked: 1, waits: [] })
+    // The body asks for a second at least (rounded up), more than our own 5 ms.
+    expect((await run(google)).waits).toEqual([1000, 1000])
+  } finally { globalThis.fetch = real }
+})

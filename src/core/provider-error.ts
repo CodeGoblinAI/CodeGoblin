@@ -53,7 +53,9 @@ export function providerError(provider: { id: string; label: string }, status: n
   if (status === 401 || (status === 403 && /key|auth|credential|token/.test(about))) {
     return `${provider.label} refused the key (returned ${status})${tail} /connect ${provider.id} stores a new one.`
   }
-  if (status === 402 || /insufficient|balance|credit|quota exceeded|billing|payment/.test(about)) {
+  // Google words a per-minute or per-day limit as "exceeded your current quota, please check your plan and billing".
+  const passing = status === 429 && /"retryDelay"|RESOURCE_EXHAUSTED|per ?(minute|hour|day)/i.test(detail) && !/insufficient|balance|prepay|depleted/.test(about)
+  if (!passing && (status === 402 || /insufficient|balance|credit|quota exceeded|billing|payment/.test(about))) {
     return `${provider.label} says the account has run out of credit (returned ${status})${tail} Top it up with them, or switch with /model.`
   }
   if ((status === 400 || status === 413 || status === 422) && /context|too long|too many tokens|maximum.*tokens|token limit|reduce the length/.test(about)) {

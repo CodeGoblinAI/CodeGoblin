@@ -14,14 +14,18 @@ const RETRY_STATUS = new Set([408, 429, 500, 502, 503, 504, 529])
 /**
  * A 429 about money rather than load: credit or a spend cap is gone, or a free allowance is used up and the
  * same request sent again is charged (Experiential Labs' promo_credits_now: "resend to continue on credits").
- * The person decides that, so it is never sent again by itself.
+ * The person decides that, so it is never sent again by itself. An empty account is the same: Kimi and Z.ai answer
+ * 429 for it, and it was asked four times over twelve seconds before anyone was told to top up. Only plain words
+ * count - Google's "exceeded your current quota, check your billing" is a per-minute limit that does pass.
  */
 export function quotaRefusal(body: string): boolean {
   try {
-    const parsed = JSON.parse(body) as { error?: { code?: unknown; type?: unknown } | string; code?: unknown; type?: unknown }
+    const parsed = JSON.parse(body) as { error?: { code?: unknown; type?: unknown; message?: unknown } | string; code?: unknown; type?: unknown; message?: unknown }
     const error = parsed?.error && typeof parsed.error === "object" ? parsed.error : parsed
     const words = [error?.code, error?.type, typeof parsed?.error === "string" ? parsed.error : undefined]
-    return words.some((word) => typeof word === "string" && /^(insufficient_quota|promo_credits_now|promotion_ended)$/.test(word))
+    const said = typeof error?.message === "string" ? error.message : typeof parsed?.error === "string" ? parsed.error : ""
+    return words.some((word) => typeof word === "string" && /^(insufficient_quota|promo_credits_now|promotion_ended|exceeded_current_quota_error|1113)$/.test(word))
+      || /insufficient (account )?(balance|credit|funds)|please recharge/i.test(said)
   } catch {
     return false
   }
@@ -703,9 +707,12 @@ async function* runTurns(input: {
       try { got = yield* patiently(send(signal), () => silent.abort(), input.provider.label, { endless: Boolean(input.provider.local) }) } catch (error) { failure = error }
       // A 429 is read first: some say money, not busy, and asking again is what spends it.
       let spendsIfAsked = false
+      // Google says when to come back in the body, not in a retry-after header.
+      let askedInBody = NaN
       if (got?.status === 429) {
         const said = await got.text().catch(() => "")
         spendsIfAsked = quotaRefusal(said)
+        askedInBody = Math.ceil(Number(/"retryDelay"\s*:\s*"([\d.]+)s"/.exec(said)?.[1] ?? NaN))
         got = new Response(said, { status: got.status, statusText: got.statusText, headers: got.headers })
       }
       const again = !input.provider.local && !input.signal?.aborted && attempt < waits.length && !spendsIfAsked && (got ? RETRY_STATUS.has(got.status) : true)
@@ -714,7 +721,8 @@ async function* runTurns(input: {
         response = got
         break
       }
-      const asked = got ? Number(got.headers.get("retry-after")) : NaN
+      const header = got ? Number(got.headers.get("retry-after")) : NaN
+      const asked = Number.isFinite(header) && header > 0 ? header : askedInBody
       const waitMs = Math.min(30_000, Number.isFinite(asked) && asked > 0 ? asked * 1000 : waits[attempt]!)
       await got?.body?.cancel().catch(() => {})
       yield { type: "retry", attempt: attempt + 1, of: waits.length, waitMs, reason: got ? "HTTP " + got.status : failure instanceof Stalled ? "no reply" : "no connection" }
